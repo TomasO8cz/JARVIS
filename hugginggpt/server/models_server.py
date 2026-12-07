@@ -238,10 +238,41 @@ def status(model_id):
         print(f"[ check {model_id} ] failed")
         return jsonify({"loaded": False})
 
+def watch_game_mode(every_seconds=10):
+    """Jarvis' game mode (modes/signal.py): the game gets the GPU and RAM, so loaded expert
+    models are unloaded and no model runs until the game ends (Jarvis runs tasks online)."""
+    try:
+        from modes.signal import game_active
+    except ImportError as e:
+        print(f"[ game mode watcher ] off: {e}")
+        return
+    def watch():
+        while True:
+            try:
+                if game_active():
+                    for model_id in list(CACHE.status()["loaded"]):
+                        if not CACHE.loaded.get(model_id, {}).get("using"):
+                            CACHE.unload(model_id, "game mode")
+            except Exception as e:  # never let the watcher die
+                print(f"[ game mode watcher ] {e}")
+            time.sleep(every_seconds)
+    threading.Thread(target=watch, daemon=True).start()
+
+watch_game_mode()
+
+def game_mode_on():
+    try:
+        from modes.signal import game_active
+        return game_active()
+    except ImportError:
+        return False
+
 @app.route('/models/<path:model_id>', methods=['POST'])
 def models(model_id):
     if model_id not in USE_LOCKS:
         return jsonify({"error": {"message": "model not found"}})
+    if game_mode_on():
+        return jsonify({"error": {"message": "Game mode is on: local expert models wait until the game ends."}})
     with USE_LOCKS[model_id]:  # one request per model at a time
         try:
             entry = CACHE.get(model_id, mark_using=True)

@@ -41,6 +41,8 @@ class FakeSystem:
         self.toasts, self.closed, self.started, self.log = [], [], [], []
         self.foreground = None
         self.toast_fails = False
+        self.suspended = set()
+        self.services = {}
 
     def add(self, pid, name, exe=None, cmdline=None):
         self.procs.append({"pid": pid, "name": name, "exe": exe or f"C:\\Apps\\{name}", "cmdline": cmdline or [name]})
@@ -60,6 +62,25 @@ class FakeSystem:
     def set_priority(self, pid, level):
         self.log.append(("priority", pid, level))
         self.priorities[pid] = level
+
+    def suspend(self, pid):
+        self.log.append(("suspend", pid))
+        self.suspended.add(pid)
+
+    def resume(self, pid):
+        self.log.append(("resume", pid))
+        self.suspended.discard(pid)
+
+    def service_running(self, name):
+        return self.services.get(name)
+
+    def stop_service(self, name):
+        self.log.append(("stop", name))
+        self.services[name] = False
+
+    def start_service(self, name):
+        self.log.append(("start", name))
+        self.services[name] = True
 
     def close_app(self, name):
         self.closed.append(name)
@@ -125,7 +146,7 @@ class Clock:
 
 def manager(tmp, system=None, clock=None, settings=None, calendar_source=None, phone=True):
     clock = clock or Clock(at(2026, 12, 7, 16, 0))  # Monday afternoon
-    s = {"data_dir": tmp, "language": "cs", "game": {"games": ["hra.exe"], "power_plan": "high", "close_apps": [],
+    s = {"data_dir": tmp, "signal_file": os.path.join(tmp, "game_mode.json"), "language": "cs", "game": {"games": ["hra.exe"], "power_plan": "high", "close_apps": [],
                                                        "unload_local_llm": False}}
     for key, value in (settings or {}).items():
         if isinstance(value, dict) and isinstance(s.get(key), dict):
@@ -335,6 +356,24 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(self.system.started, [r"C:\Users\T\AppData\Local\Microsoft\OneDrive\OneDrive.exe"])
         self.assertFalse(os.path.exists(self.journal))
 
+    def test_pause_training_and_services(self):
+        self.system.add(60, "python.exe", r"C:\Python\python.exe", ["python", "finetune/train_lora.py"])
+        self.system.add(61, "svchost.exe")
+        self.system.add(62, "backup.exe")
+        self.system.services = {"WSearch": True, "Spooler": False}
+        settings = {**self.settings, "close_apps": [], "suspend_while_gaming": ["train_lora.py", "backup.exe", "svchost.exe"],
+                    "stop_services_while_gaming": ["WSearch", "Spooler", "Missing"]}
+        o = Optimizer(settings, self.system, self.journal, LOG)
+        notes = o.apply(self.game)
+        self.assertEqual(self.system.suspended, {60, 62})  # never svchost, never the game
+        self.assertIn("paused:backup.exe,train_lora.py", notes)
+        self.assertIn("services:WSearch", notes)  # Spooler was not running, Missing does not exist
+        self.assertFalse(self.system.services["WSearch"])
+        o.restore()
+        self.assertEqual(self.system.suspended, set())
+        self.assertTrue(self.system.services["WSearch"])
+        self.assertFalse(self.system.services["Spooler"])
+
     def test_restore_after_crash_from_file(self):
         Optimizer(self.settings, self.system, self.journal, LOG).apply(self.game)
         fresh = Optimizer(self.settings, self.system, self.journal, LOG)  # JARVIS restarted
@@ -488,6 +527,7 @@ class ManagerTests(unittest.TestCase):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "config.pc.yaml"), encoding="utf-8") as f:
             config = yaml.safe_load(f)["modes"]
         config["data_dir"] = self.tmp
+        config["signal_file"] = os.path.join(self.tmp, "game_mode.json")
         clock = Clock(at(2026, 12, 7, 23, 30))
         m = ModeManager(config, LOG, system=FakeSystem(), now=clock, monotonic=clock.monotonic)
         m.phone = FakePhone()
@@ -565,6 +605,44 @@ class ManagerTests(unittest.TestCase):
     def test_bad_destination_in_config(self):
         with self.assertRaises(ValueError):
             manager(self.tmp, settings={"modes": {"school": {"notifications": {"email": "telefon"}}}})
+
+
+class SignalTests(unittest.TestCase):
+    def test_shared_signal(self):
+        from modes import signal
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "game_mode.json")
+            self.assertFalse(signal.game_active(path))
+            system = FakeSystem()
+            m, clock = manager(tmp, system, settings={"signal_file": path})
+            m.tick()
+            self.assertEqual(signal.read_signal(path)["mode"], "normal")
+            system.add(10, "hra.exe", r"C:\Games\hra.exe")
+            m.tick()
+            body = signal.read_signal(path)
+            self.assertTrue(body["game_active"])
+            self.assertEqual(body["game"], {"pid": 10, "name": "hra.exe", "exe": r"C:\Games\hra.exe"})
+            self.assertTrue(signal.game_active(path))
+            # a stale signal (server stopped) counts as off
+            body["updated"] = "2020-01-01T00:00:00+00:00"
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(body, f)
+            self.assertFalse(signal.game_active(path))
+            system.kill("hra.exe")
+            m.tick()
+            clock.advance(seconds=20)
+            m.tick()
+            self.assertFalse(signal.game_active(path))
+            self.assertEqual(signal.read_signal(path)["mode"], "normal")
+
+    def test_train_lora_waits_for_the_game(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "finetune"))
+        import train_lora
+        states = iter([True, True, False])
+        with mock.patch("modes.signal.game_active", side_effect=lambda *a: next(states)), \
+                mock.patch.object(train_lora.time, "sleep") as sleep:
+            train_lora.wait_while_gaming()
+        self.assertEqual(sleep.call_count, 1)
 
 
 class NtfyTests(unittest.TestCase):

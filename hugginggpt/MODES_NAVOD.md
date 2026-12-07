@@ -44,6 +44,9 @@ Každý krok jde vypnout v `modes.game`. Všechno se po hře vrátí, i když me
 - **Práce na pozadí čeká** (např. hlídání e-mailů s tabulkami).
 - **Plán napájení Vysoký výkon**, po hře zpět ten původní (pokud sis ho mezitím nezměnil sám).
 - **Hra dostane vyšší prioritu** (`high`, nikdy „realtime“), Jarvis, Ollama a models_server nižší. Hry s anti-cheatem změnu priority někdy odmítnou, to nevadí.
+- **Pozastaví těžkou práci na pozadí** (`suspend_while_gaming`): výchozí je trénování lokálního modelu (`train_lora.py`), přidat jde libovolný program. Proces se jen uspí a po hře pokračuje, nic se neztratí. Trénování, které by se mělo spustit během hry, počká.
+- **Expertní modely** v `models_server.py` se během hry uvolní z paměti a žádný se nenačte.
+- **Zastaví vybrané služby Windows** (`stop_services_while_gaming`, např. `[WSearch]`), jen když Jarvis běží jako správce, a po hře je zase spustí. Výchozí seznam je prázdný.
 - **Zavře vybrané aplikace** (`close_apps`, např. `[OneDrive.exe]`), slušně jako křížkem, aby si uložily práci; po hře je znovu otevře. Systémové procesy nezavře nikdy.
 - Pošle na iPhone jedno oznámení „Herní režim zapnut“ (`announce`).
 
@@ -91,6 +94,8 @@ Krátké příkazy Jarvis vyřídí hned, bez volání Clauda. Anglicky to jde t
 Pořadí, když platí víc věcí: ruční příkaz nebo spuštěná hra (co bylo později) → směna v kalendáři → rozvrh → normální.
 
 ## 6. Pro další programy
+
+Sdílený signál `data/modes/game_mode.json` říká, jaký režim běží a jestli se hraje (`game_active`). Čtou ho `models_server.py`, `train_lora.py` a ovládání PC (`from modes.signal import game_active`). Obnovuje se každých 30 s; když Jarvis neběží, signál po 90 s propadne a nic nečeká donekonečna.
 
 Jarvis server (`awesome_chat.py --mode server`) má na `127.0.0.1:8004`:
 

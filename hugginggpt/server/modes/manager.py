@@ -22,6 +22,7 @@ from . import commands
 from .game import GameList, GameWatcher, Optimizer, exe_key
 from .notify import CATEGORIES, DESTINATIONS, Ntfy
 from .schedule import CalendarTrigger, Schedule, fold
+from .signal import DEFAULT_PATH as SIGNAL_PATH, HEARTBEAT_SECONDS, write_signal
 from .system import WindowsSystem
 
 DEFAULT_MODES = {
@@ -117,6 +118,9 @@ class ModeManager:
         self.last_unload = 0.0
         self.monotonic = monotonic
         self.thread = None
+        self.signal_path = self.s.get("signal_file") or SIGNAL_PATH
+        self.last_signal = None
+        self.since = None
 
     # --- which mode ---
     def _manual(self, now):
@@ -168,10 +172,23 @@ class ModeManager:
                     self.optimizer.apply(game)  # a new game process (e.g. launcher -> game)
                 self._keep_vram_free()
             self.reason = reason
+            if self.last_signal is None or self.monotonic() - self.last_signal >= HEARTBEAT_SECONDS:
+                self._write_signal()
             if first and not self._optimizes(mode) and self.optimizer.active:
                 self.logger.info("modes: restoring the PC after an unfinished game mode")
                 self.optimizer.restore()
             return mode
+
+    def _write_signal(self):
+        """The shared mode signal for other processes (modes/signal.py)."""
+        game = self.watcher.game if self.current == "game" else None
+        try:
+            write_signal({"mode": self.current, "reason": self.reason, "game_active": self.current == "game",
+                          "game": {k: game[k] for k in ("pid", "name", "exe")} if game else None,
+                          "since": self.since}, self.signal_path)
+            self.last_signal = self.monotonic()
+        except OSError as e:
+            self.logger.warning(f"modes: could not write the mode signal: {e}")
 
     def _optimizes(self, mode):
         return bool(self.modes.get(mode, {}).get("optimize", mode == "game"))
@@ -195,7 +212,10 @@ class ModeManager:
             if problems:
                 self.logger.warning(f"game mode: could not undo: {problems}")
         self.current = new
-        self.state.put("modes", "current", {"mode": new, "reason": reason, "at": self.now().isoformat()})
+        self.reason = reason
+        self.since = self.now().isoformat(timespec="seconds")
+        self.state.put("modes", "current", {"mode": new, "reason": reason, "at": self.since})
+        self._write_signal()
         if old:
             self._flush_held(old)
         if new == "game" and self.game_cfg.get("announce", True) and self.phone.configured:
@@ -485,6 +505,10 @@ class ModeManager:
                 parts.append(tr(f"{self.name} a pomocné programy běží s nižší prioritou ({value})", f"{self.name} and helpers at lower priority ({value})"))
             elif kind == "game":
                 parts.append(tr(f"hra má prioritu {value}", f"the game has priority {value}"))
+            elif kind == "paused":
+                parts.append(tr(f"pozastaveno do konce hry: {value}", f"paused until the game ends: {value}"))
+            elif kind == "services":
+                parts.append(tr(f"zastavené služby: {value}", f"stopped services: {value}"))
             elif kind == "closed":
                 parts.append(tr(f"zavřeno: {value} (po hře se znovu otevře)", f"closed: {value} (reopened after the game)"))
             else:

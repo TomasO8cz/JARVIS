@@ -102,6 +102,32 @@ class WindowsSystem:
             raise ValueError(f"priority {level} is not allowed")
         _psutil().Process(pid).nice(_priority_constants()[level])
 
+    def suspend(self, pid):
+        """Pause a process (its threads stop; nothing is lost). resume() continues it."""
+        _psutil().Process(pid).suspend()
+
+    def resume(self, pid):
+        _psutil().Process(pid).resume()
+
+    def service_running(self, name):
+        """True/False, or None if the service does not exist (Windows only)."""
+        if not IS_WINDOWS:
+            return None
+        try:
+            return _psutil().win_service_get(name).status() == "running"
+        except Exception:
+            return None
+
+    def stop_service(self, name):
+        result = self._run(["sc.exe", "stop", name], timeout=30)
+        if result.returncode != 0:  # 5 = access denied: JARVIS is not running as administrator
+            raise RuntimeError((result.stdout or result.stderr).strip()[-200:] or f"sc stop exit {result.returncode}")
+
+    def start_service(self, name):
+        result = self._run(["sc.exe", "start", name], timeout=30)
+        if result.returncode != 0:
+            raise RuntimeError((result.stdout or result.stderr).strip()[-200:] or f"sc start exit {result.returncode}")
+
     def close_app(self, name):
         """Ask the app to close, as clicking X would (taskkill without /F), so it can save its work."""
         result = self._run(["taskkill", "/IM", name])

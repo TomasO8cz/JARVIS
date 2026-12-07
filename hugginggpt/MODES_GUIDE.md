@@ -30,6 +30,7 @@ While a game runs (each step can be switched off in `modes.game`, and all of it 
 - Expert models run online instead of on the GPU; background work (e-mail watcher) waits.
 - High performance power plan; the previous plan comes back unless you changed it meanwhile.
 - The game gets `high` priority (never realtime); JARVIS, Ollama and models_server get below normal.
+- Heavy background work is paused (suspended, then resumed): LoRA training (`train_lora.py`) by default, plus anything in `suspend_while_gaming`; a training that would start waits. models_server.py unloads its expert models. Windows services in `stop_services_while_gaming` are stopped (administrator only) and started again.
 - Apps in `close_apps` are closed politely (like clicking X) and reopened afterwards; system processes are never closed.
 
 No registry edits, no overclocking, no services stopped. For other apps' notifications turn on Windows' own *Settings → System → Notifications → Turn on do not disturb automatically → When playing a game*; JARVIS does not change that setting (Windows has no supported API for it).
@@ -41,5 +42,7 @@ No registry edits, no overclocking, no services stopped. For other apps' notific
 - Precedence: a command or a game starting (whichever came later) → calendar → schedule → normal. "automatic mode" drops the command.
 
 ## 4. For other programs
+
+The shared signal `data/modes/game_mode.json` (`modes/signal.py`: `game_active()`, `read_signal()`) says which mode is on and whether a game runs; models_server.py, train_lora.py and PC control read it. It is refreshed every 30 s and counts as off after 90 s without a refresh.
 
 `POST /notify` (`{"category", "title", "text", "priority"}`) and `GET /mode` on the JARVIS server. Tests: `python -m pytest tests -q` in `server`.

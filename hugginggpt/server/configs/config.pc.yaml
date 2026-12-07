@@ -26,6 +26,13 @@ language: cs # language of JARVIS: cs (default) or en
 subscriptions: # what you pay for; nothing is required. Sets the presets marked `auto` below (tiers.py)
   claude: pro # none, free, pro, max5, max20 or api (Claude Free has no Claude Code, so it counts as none)
   chatgpt: go # none, free, go, plus, pro or api (Free and Go are tried; set aside if the plan cannot use the Codex CLI)
+profile: # Jarvis learns your preferences and habits from conversations (the local model does it, no subscription usage)
+  enabled: true
+  file: data/profile.json # everything it learned; you can read, edit or delete it. Say "zapomeň, že ..." to remove a fact
+  max_facts: 60
+  min_habit_count: 3 # a topic counts as a habit after this many requests at that time of day
+  memory: true # keep every conversation (data/memory.jsonl) and recall related ones
+  lessons: true # learn lessons from mistakes and follow them
 primary_provider: auto # who leads: auto (from subscriptions), claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
@@ -57,7 +64,8 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
   advise_stages: [parse_task, response_results] # hard stages where the leading model first gives the local model guidance
   lead_stages: [app_command, pc_command] # stages that act on the PC or in apps: the leading model does them even in local_first
   max_claude_input_tokens: 4000 # larger requests go to the local model to save Claude Pro limits; 0 = no limit
-  fallback_order: [claude, chatgpt, local] # after the preferred backend; Claude checks every ChatGPT and local answer
+  decider: claude # with primary_provider both: claude decides, guides, reviews and edits and ChatGPT only suggests ideas; chatgpt = the mirror image
+  # fallback_order: [claude, chatgpt, local] # backends after the preferred one; default: decider, the other one, local
   stages: auto # auto (from subscriptions) or, per stage, claude (= the leading model) or local, e.g.
   #   {parse_task: claude, choose_model: local, response_results: claude, chitchat: local}
   cooldown_seconds: 300 # how long to skip a backend that is offline or has no credentials (a Pro usage limit waits until its reset)

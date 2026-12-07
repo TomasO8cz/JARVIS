@@ -176,3 +176,6 @@ hugginggpt/server/logs/
 hugginggpt/web/node_modules/
 hugginggpt/web/package-lock.json
 hugginggpt/web/dist/
+hugginggpt/server/data/memory.jsonl
+hugginggpt/server/data/profile.json
+hugginggpt/server/data/finetune/

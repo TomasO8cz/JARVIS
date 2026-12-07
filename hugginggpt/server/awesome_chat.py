@@ -50,6 +50,17 @@ config = load_config(args.config)
 # Presets for the user's subscriptions (none needed) and hardware (also a Mac's unified memory): see tiers.py.
 import tiers
 config = tiers.apply(config)
+# A local model fine-tuned on the leading model's corrections (finetune/train_lora.py) replaces
+# its base model, as long as the base model is still the one configured.
+_finetuned_file = os.path.join(((config.get("routing") or {}).get("learning") or {}).get("dataset_dir", "data/distill"), "finetuned.json")
+if config.get("local") and os.path.exists(_finetuned_file):
+    try:
+        _finetuned = json.load(open(_finetuned_file, "r", encoding="utf-8"))
+        if _finetuned.get("base") == config["local"].get("model") and _finetuned.get("model"):
+            print(f"using the fine-tuned local model {_finetuned['model']} (base {_finetuned['base']})")
+            config["local"]["model"] = _finetuned["model"]
+    except (OSError, ValueError):
+        pass
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -396,7 +407,12 @@ _backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
 PRIMARY_PROVIDER = (config.get("primary_provider")
                     or ("both" if (config.get("chatgpt") or {}).get("enabled") else "claude")).lower()
 assert PRIMARY_PROVIDER in ["claude", "chatgpt", "both", "local"], "primary_provider must be claude, chatgpt, both or local"
-LEAD = "chatgpt" if PRIMARY_PROVIDER == "chatgpt" else "claude"
+# decider (in "both"): who decides, guides, reviews and edits; the other one only suggests ideas
+# and takes over during an outage. claude (default) or chatgpt.
+DECIDER = str((config.get("routing") or {}).get("decider") or "claude").lower()
+assert DECIDER in ["claude", "chatgpt"], "routing.decider must be claude or chatgpt"
+LEAD = "chatgpt" if PRIMARY_PROVIDER == "chatgpt" or (PRIMARY_PROVIDER == "both" and DECIDER == "chatgpt") else "claude"
+OTHER = "claude" if LEAD == "chatgpt" else "chatgpt"  # the ideas source and outage fallback in "both"
 
 def chatgpt_enabled():
     return PRIMARY_PROVIDER in ["chatgpt", "both"]
@@ -443,7 +459,7 @@ def choose_backends(stage, data):
             preferred = "local"
     # Fallback order after the preferred backend, e.g. [claude, chatgpt, local]: when Claude's
     # budget is used up, ChatGPT takes the work before the local model does.
-    fallback = routing.get("fallback_order") or ["claude", "chatgpt", "local"]
+    fallback = routing.get("fallback_order") or [LEAD, OTHER, "local"]
     if preferred == "chatgpt" and LEAD == "claude":
         fallback = ["local", "claude"]  # a simple stage for the ChatGPT helper: the local model backs it up, not Claude
     order = [preferred] + [b for b in fallback if b != preferred]
@@ -520,6 +536,18 @@ def local_self_check(stage, data, answer):
             pass
     return answer
 
+# What Jarvis learns about the user's preferences and habits (user_profile.py, data/profile.json).
+from user_profile import ProfileStore
+from local_learning import last_user_text
+PROFILE = ProfileStore(config.get("profile"), logger)
+
+def profile_prompt(query=""):
+    try:
+        return PROFILE.prompt(query)
+    except Exception as e:
+        logger.warning(f"profile: {e}")
+        return ""
+
 LEARNING = LearningStore((config.get("routing") or {}).get("learning"), logger) if config.get("routing") else None
 # Weekly Claude budget (routing.budget), e.g. to stay inside a Claude Pro weekly limit.
 BUDGET = ClaudeBudget(config["routing"]["budget"], logger) if (config.get("routing") or {}).get("budget") else None
@@ -547,7 +575,7 @@ def unverified(stage, answer):
 def choose_reviewer(backend, skip=(), stage=None):
     """The leading model reviews; in "both" ChatGPT reviews only when Claude cannot."""
     # Claude reviews and edits everything; ChatGPT only when Claude is unavailable (outage fallback).
-    order = ["claude", "chatgpt"] if PRIMARY_PROVIDER == "both" else [LEAD]
+    order = [LEAD, OTHER] if PRIMARY_PROVIDER == "both" else [LEAD]
     for reviewer in order:
         if reviewer == backend or reviewer in skip or not backend_enabled(reviewer) or not is_backend_available(reviewer):
             continue
@@ -559,7 +587,7 @@ def choose_reviewer(backend, skip=(), stage=None):
 
 def outage_mark(stage, reviewer, answer):
     """In "both", a ChatGPT review is only the outage fallback: the answer still counts as unchecked by Claude."""
-    return unverified(stage, answer) if PRIMARY_PROVIDER == "both" and reviewer == "chatgpt" else answer
+    return unverified(stage, answer) if PRIMARY_PROVIDER == "both" and reviewer != LEAD else answer
 
 def review_local_answer(stage, data, answer, api_key, backend="local"):
     """The leading model (Claude or ChatGPT) checks an answer of another model. Returns the answer to use."""
@@ -616,7 +644,7 @@ IDEAS_INSTRUCTION = (
 )
 IDEAS_NOTE = ("\n\nSuggestions from another assistant (often useful but may contain mistakes; keep only what "
               "is correct and helpful):\n{ideas}")
-UNVETTED_NOTE = "Unchecked suggestions (Claude is unavailable; they may contain mistakes, use your own judgement):\n"
+UNVETTED_NOTE = "Unchecked suggestions (the main assistant is unavailable; they may contain mistakes, use your own judgement):\n"
 
 def ask_advice(adviser, request, api_key):
     """One call to Claude or ChatGPT; returns text or None (and marks an unavailable backend down)."""
@@ -642,16 +670,28 @@ def get_advice(stage, data, api_key):
         return None
     ideas = None
     if PRIMARY_PROVIDER == "both":
-        ideas = ask_advice("chatgpt", dict(data, messages=list(data["messages"]) + [{"role": "user", "content": IDEAS_INSTRUCTION}]), api_key)
+        ideas = ask_advice(OTHER, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": IDEAS_INSTRUCTION}]), api_key)
     instruction = ADVICE_INSTRUCTION + (IDEAS_NOTE.format(ideas=ideas) if ideas else "")
     advice = ask_advice(LEAD, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": instruction}]), api_key)
     if advice:
-        logger.info(f"stage {stage}: {LEAD} gave the local model guidance" + (" (with ChatGPT's ideas)" if ideas else ""))
+        logger.info(f"stage {stage}: {LEAD} gave the local model guidance" + (f" (with {OTHER}'s ideas)" if ideas else ""))
         return advice
     if ideas:
-        logger.info(f"stage {stage}: Claude unavailable, passing ChatGPT's ideas on as unchecked suggestions")
+        logger.info(f"stage {stage}: {LEAD} unavailable, passing {OTHER}'s ideas on as unchecked suggestions")
         return UNVETTED_NOTE + ideas
     return None
+
+def with_examples(stage, data):
+    """Worked examples from earlier answers and corrections of the leading model, shown to the
+    local model before the request (learning from examples, no training needed)."""
+    examples = LEARNING.similar_examples(stage, data["messages"]) if LEARNING is not None else []
+    if not examples:
+        return data
+    shots = []
+    for question, answer in examples:
+        shots += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+    logger.info(f"stage {stage}: showing the local model {len(examples)} earlier corrected example(s)")
+    return dict(data, messages=list(data["messages"][:-1]) + shots + [data["messages"][-1]])
 
 def with_advice(data, advice):
     if not advice:
@@ -676,7 +716,7 @@ def route_request(data, api_key):
         elif backend == "chatgpt":
             result = send_chatgpt_request(dict(data))
         else:
-            result = send_local_request(with_advice(data, get_advice(stage, data, api_key)))
+            result = send_local_request(with_advice(with_examples(stage, data), get_advice(stage, data, api_key)))
         if not isinstance(result, dict):
             logger.info(f"stage {stage} answered by {backend}")
             ROUTE_INFO.backend = backend
@@ -767,7 +807,13 @@ def get_id_reason(choose_str):
     choose = {"id": id, "reason": reason}
     return id.strip(), reason.strip(), choose
 
+REQUEST_PROBLEMS = {}  # user input -> what went wrong while answering it (for learning from mistakes)
+
 def record_case(success, **args):
+    if not success and isinstance(args.get("input"), str):
+        problems = REQUEST_PROBLEMS.setdefault(args["input"], [])
+        if len(problems) < 5:
+            problems.append(str(args.get("reason", ""))[:300])
     if success:
         f = open("logs/log_success.jsonl", "a")
     else:
@@ -832,7 +878,7 @@ def unfold(tasks):
 def chitchat(messages, api_key, api_type, api_endpoint):
     data = {
         "model": LLM,
-        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION}] + [m for m in messages if m["role"] != "system"],
+        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION + profile_prompt(last_user_text(messages))}] + [m for m in messages if m["role"] != "system"],
         "api_key": api_key,
         "api_type": api_type,
         "api_endpoint": api_endpoint,
@@ -843,7 +889,9 @@ def chitchat(messages, api_key, api_type, api_endpoint):
 def parse_task(context, input, api_key, api_type, api_endpoint):
     demos_or_presteps = parse_task_demos_or_presteps
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": parse_task_tprompt})
+    preferences = profile_prompt(input)
+    messages.insert(0, {"role": "system", "content": parse_task_tprompt + (
+        "\nUse the following only to fill in task arguments the user leaves open:" + preferences if preferences else "")})
 
     # cut chat logs
     start = 0
@@ -912,7 +960,7 @@ def response_results(input, results, api_key, api_type, api_endpoint):
         "processes": results
     })
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": response_results_tprompt})
+    messages.insert(0, {"role": "system", "content": response_results_tprompt + profile_prompt(input)})
     messages.append({"role": "user", "content": prompt})
     logger.debug(messages)
     data = {
@@ -1674,7 +1722,30 @@ def force_local(messages, api_type, api_endpoint):
     logger.info("the owner asked for the local model for this request")
     return messages, "local", f"{config['local']['endpoint'].rstrip('/')}/v1/chat/completions"
 
+def learn_from_conversation(question, answer, previous="", problems=()):
+    """The local model picks out preferences and habits in the background (no subscription usage)."""
+    def ask_local(prompt):
+        if not config.get("local") or not is_backend_available("local"):
+            return None  # the conversation is still remembered; only the extraction is skipped
+        reply = send_local_request({"messages": [{"role": "user", "content": prompt}], "temperature": 0})
+        return reply if isinstance(reply, str) else None
+    PROFILE.learn(question, answer, ask_local, previous=previous, problems=problems)
+
 def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
+    try:
+        result = _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning, return_results)
+    except Exception as e:  # a crash is a mistake to learn from too
+        REQUEST_PROBLEMS.setdefault(messages[-1].get("content"), []).append(f"crash: {e}")
+        result = {"message": f"Error: {e}"}
+        logger.exception("chat failed")
+    content = messages[-1].get("content")
+    problems = REQUEST_PROBLEMS.pop(content, []) if isinstance(content, str) else []
+    if not return_planning and not return_results and isinstance(result, dict) and isinstance(content, str):
+        previous = next((m.get("content") for m in reversed(messages[:-1]) if m.get("role") == "assistant"), "")
+        learn_from_conversation(LOCAL_PREFIX.sub("", content, count=1), result.get("message", ""), previous, problems)
+    return result
+
+def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
     messages, api_type, api_endpoint = force_local(messages, api_type, api_endpoint)
     start = time.time()
     context = messages[:-1]

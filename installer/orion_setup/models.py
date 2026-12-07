@@ -1,14 +1,14 @@
 """Expert models: download (resumable) or copy from an offline bundle, split between a fast and a slow drive.
 
 The model lists and the file selection come from hugginggpt/server/models/download.py, so the
-installer fetches exactly what Jarvis loads. Models in the `standard` tier (Stable Diffusion,
+installer fetches exactly what ORION loads. Models in the `standard` tier (Stable Diffusion,
 ControlNet, Whisper, detection...) are the ones used most and go to the fast drive (SSD); the
-rest of `full` goes to the slow drive (HDD) when there is one. Jarvis finds them through
+rest of `full` goes to the slow drive (HDD) when there is one. ORION finds them through
 `models_dirs` in the config.
 
-Runs in Jarvis' Python environment (.venv, needs huggingface_hub):
-    python -m jarvis_setup.models --server <server dir> --tier full --fast D:/Jarvis/models --slow E:/Jarvis/models
-    python -m jarvis_setup.models ... --bundle F:/JarvisBundle      # copy from a USB drive, download what is missing
+Runs in ORION's Python environment (.venv, needs huggingface_hub):
+    python -m orion_setup.models --server <server dir> --tier full --fast D:/ORION/models --slow E:/ORION/models
+    python -m orion_setup.models ... --bundle F:/ORIONBundle      # copy from a USB drive, download what is missing
 """
 import argparse
 import importlib.util
@@ -21,7 +21,7 @@ import time
 
 def load_download(server_dir):
     path = os.path.join(server_dir, "models", "download.py")
-    spec = importlib.util.spec_from_file_location("jarvis_download", path)
+    spec = importlib.util.spec_from_file_location("orion_download", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

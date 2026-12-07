@@ -23,7 +23,7 @@ Full system access (`system_access: full`, on by default for Tomáš): HKLM regi
 Windows and program folders, drivers and admin commands. A restore point is made before the first system change of a task;
 registry values are backed up and services remembered so "undo" works; deep changes still ask; disk formatting, deleting
 restore points, Windows passwords (SAM), essential services and the assistant's own config and log stay forbidden.
-Run `start_as_admin.ps1` once as administrator so it starts elevated at sign-in without UAC prompts.
+Run `start_as_admin.ps1` once as administrator so it starts elevated at sign-in without UAC prompts. The installer (`ORIONSetup.exe`) sets up the same "ORION (spravce)" task itself unless you opt out.
 
 Performance monitor (`pc_control.monitor`): every 15 s CPU, RAM, disks, GPU load/temperature/VRAM/throttling, CPU temperature
 (with LibreHardwareMonitor) and frozen windows. Reversible fixes run on their own and are put back once the PC is fine

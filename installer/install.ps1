@@ -1,12 +1,12 @@
-# Jarvis installer for Windows (bootstrap). One line in PowerShell:
+# ORION installer for Windows (bootstrap). One line in PowerShell:
 #
 #   irm https://raw.githubusercontent.com/TomasO8cz/JARVIS/main/installer/install.ps1 | iex
 #
 # or with options:
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasO8cz/JARVIS/main/installer/install.ps1))) -Lang en
 #
-# It gets Git and uv (Python manager) if missing, downloads the Jarvis code (or takes it from a
-# USB bundle), installs Python 3.10 and hands over to the installer wizard (installer/jarvis_setup),
+# It gets Git and uv (Python manager) if missing, downloads the ORION code (or takes it from a
+# USB bundle), installs Python 3.10 and hands over to the installer wizard (installer/orion_setup),
 # which asks a few questions and sets up everything else. Safe to run again: it continues where it
 # stopped. No administrator rights needed (Windows may ask once for a program such as Git).
 #
@@ -39,22 +39,22 @@ function Fail([string]$cs, [string]$en) {
     Write-Host ""
     if ($script:Lang -eq "en") { Write-Host $en -ForegroundColor Red } else { Write-Host $cs -ForegroundColor Red }
     if ($Pause) { Read-Host "Enter" | Out-Null }
-    if ($script:Piped) { throw "Jarvis install stopped." } else { exit 1 }
+    if ($script:Piped) { throw "ORION install stopped." } else { exit 1 }
 }
 function Refresh-Path {
     $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
     $user = [Environment]::GetEnvironmentVariable("Path", "User")
-    $extra = @("$env:USERPROFILE\.local\bin", "$env:ProgramFiles\Git\cmd", "$env:LOCALAPPDATA\Jarvis\mingit\cmd")
+    $extra = @("$env:USERPROFILE\.local\bin", "$env:ProgramFiles\Git\cmd", "$env:LOCALAPPDATA\ORION\mingit\cmd")
     $env:Path = (@($machine, $user) + $extra + @($env:Path) | Where-Object { $_ }) -join ";"
 }
 function Have([string]$name) { return [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
 # --- language -----------------------------------------------------------------------------
 if (-not $Lang) {
-    if ($env:JARVIS_LANG) { $Lang = $env:JARVIS_LANG }
+    if ($env:ORION_LANG) { $Lang = $env:ORION_LANG }
     else {
         Write-Host ""
-        Write-Host "Jarvis - instalace / install"
+        Write-Host "ORION - instalace / install"
         Write-Host "  1) Cestina"
         Write-Host "  2) English"
         $choice = Read-Host "1/2 [1]"
@@ -62,12 +62,12 @@ if (-not $Lang) {
     }
 }
 $Lang = if ($Lang -like "en*") { "en" } else { "cs" }
-$env:JARVIS_LANG = $Lang
+$env:ORION_LANG = $Lang
 
-if (-not [Environment]::Is64BitOperatingSystem) { Fail "Jarvis potrebuje 64bitova Windows." "Jarvis needs 64-bit Windows." }
-if ([Environment]::OSVersion.Version.Major -lt 10) { Fail "Jarvis potrebuje Windows 10 nebo 11." "Jarvis needs Windows 10 or 11." }
+if (-not [Environment]::Is64BitOperatingSystem) { Fail "ORION potrebuje 64bitova Windows." "ORION needs 64-bit Windows." }
+if ([Environment]::OSVersion.Version.Major -lt 10) { Fail "ORION potrebuje Windows 10 nebo 11." "ORION needs Windows 10 or 11." }
 
-Say "`n== Jarvis: priprava instalace ==" "`n== Jarvis: preparing the install =="
+Say "`n== ORION: priprava instalace ==" "`n== ORION: preparing the install =="
 Refresh-Path
 
 # --- offline bundle (USB) ----------------------------------------------------------------
@@ -87,12 +87,12 @@ if (-not (Have git)) {
     }
     if (-not (Have git)) {
         # portable MinGit, no installer and no admin rights
-        $rel = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest" -Headers @{ "User-Agent" = "jarvis-installer" }
+        $rel = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest" -Headers @{ "User-Agent" = "orion-installer" }
         $asset = $rel.assets | Where-Object { $_.name -match '^MinGit-[\d\.]+-64-bit\.zip$' } | Select-Object -First 1
         if (-not $asset) { Fail "Git se nepodarilo stahnout. Nainstaluj ho z https://git-scm.com a spust instalaci znovu." "Could not download Git. Install it from https://git-scm.com and run the install again." }
         $zip = Join-Path $env:TEMP "mingit.zip"
         Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing
-        $target = "$env:LOCALAPPDATA\Jarvis\mingit"
+        $target = "$env:LOCALAPPDATA\ORION\mingit"
         New-Item -ItemType Directory -Force $target | Out-Null
         Expand-Archive $zip -DestinationPath $target -Force
         $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -110,37 +110,37 @@ if (-not (Have uv)) {
     Refresh-Path
     if (-not (Have uv)) { Fail "uv se nepodarilo nainstalovat (https://docs.astral.sh/uv)." "Could not install uv (https://docs.astral.sh/uv)." }
 }
-$env:JARVIS_UV = (Get-Command uv).Source
+$env:ORION_UV = (Get-Command uv).Source
 & uv python install 3.10 | Out-Host
 $python = (& uv python find 3.10).Trim()
 if (-not $python -or -not (Test-Path $python)) { Fail "Python 3.10 se nepodarilo nainstalovat." "Could not install Python 3.10." }
 
-# --- the Jarvis code ---------------------------------------------------------------------
+# --- the ORION code ---------------------------------------------------------------------
 $here = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { "" }
-if (-not $InstallDir -and $here -and (Test-Path (Join-Path $here ".git")) -and (Test-Path (Join-Path $PSScriptRoot "jarvis_setup"))) {
-    $InstallDir = $here  # run from an existing Jarvis folder
+if (-not $InstallDir -and $here -and (Test-Path (Join-Path $here ".git")) -and (Test-Path (Join-Path $PSScriptRoot "orion_setup"))) {
+    $InstallDir = $here  # run from an existing ORION folder
 }
-if (-not $InstallDir) { $InstallDir = "$env:SystemDrive\Jarvis" }
+if (-not $InstallDir) { $InstallDir = "$env:SystemDrive\ORION" }
 try { New-Item -ItemType Directory -Force $InstallDir | Out-Null }
-catch { $InstallDir = "$env:USERPROFILE\Jarvis"; New-Item -ItemType Directory -Force $InstallDir | Out-Null }
+catch { $InstallDir = "$env:USERPROFILE\ORION"; New-Item -ItemType Directory -Force $InstallDir | Out-Null }
 
 if (-not $Branch) {
     $Branch = "main"
-    try { Invoke-WebRequest "$RawBase/main/installer/jarvis_setup/main.py" -Method Head -UseBasicParsing | Out-Null }
+    try { Invoke-WebRequest "$RawBase/main/installer/orion_setup/main.py" -Method Head -UseBasicParsing | Out-Null }
     catch { $Branch = $FallbackBranch }
 }
 
 if (-not (Test-Path (Join-Path $InstallDir ".git"))) {
     if ((Get-ChildItem $InstallDir -Force | Measure-Object).Count -gt 0) {
-        Fail "Slozka $InstallDir neni prazdna. Zvol jinou: -InstallDir D:\Jarvis" "Folder $InstallDir is not empty. Pick another one: -InstallDir D:\Jarvis"
+        Fail "Slozka $InstallDir neni prazdna. Zvol jinou: -InstallDir D:\ORION" "Folder $InstallDir is not empty. Pick another one: -InstallDir D:\ORION"
     }
     if ($Bundle -and (Test-Path (Join-Path $Bundle "repo.bundle"))) {
-        Say "Kopiruji kod Jarvise z USB..." "Copying the Jarvis code from the USB drive..."
+        Say "Kopiruji kod ORIONa z USB..." "Copying the ORION code from the USB drive..."
         git -c core.longpaths=true clone (Join-Path $Bundle "repo.bundle") $InstallDir
         if ($LASTEXITCODE -ne 0) { Fail "Kopie kodu selhala." "Copying the code failed." }
         git -C $InstallDir remote set-url origin $Repo
     } else {
-        Say "Stahuji kod Jarvise ($Branch)..." "Downloading the Jarvis code ($Branch)..."
+        Say "Stahuji kod ORIONa ($Branch)..." "Downloading the ORION code ($Branch)..."
         git -c core.longpaths=true clone --branch $Branch $Repo $InstallDir
         if ($LASTEXITCODE -ne 0) { Fail "Stazeni kodu selhalo (internet?). Spust instalaci znovu." "Downloading the code failed (internet?). Run the install again." }
     }
@@ -150,7 +150,7 @@ if (-not (Test-Path (Join-Path $InstallDir ".git"))) {
 # --- hand over to the wizard ---------------------------------------------------------------
 $env:PYTHONPATH = Join-Path $InstallDir "installer"
 $env:PYTHONUTF8 = "1"
-$arguments = @("-m", "jarvis_setup", $Command, "--root", $InstallDir, "--lang", $Lang)
+$arguments = @("-m", "orion_setup", $Command, "--root", $InstallDir, "--lang", $Lang)
 if ($Bundle) { $arguments += @("--bundle", $Bundle) }
 if ($Rest) { $arguments += $Rest }
 & $python @arguments

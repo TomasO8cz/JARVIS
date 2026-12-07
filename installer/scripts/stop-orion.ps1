@@ -1,10 +1,10 @@
-# Stops Jarvis' background processes (servers of this Jarvis folder). Ollama keeps running;
+# Stops ORION's background processes (servers of this ORION folder). Ollama keeps running;
 # add -Ollama to stop it too (frees the GPU memory, e.g. before a game).
 param([switch]$Ollama)
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $procs = Get-CimInstance Win32_Process | Where-Object {
     $_.Name -like "python*.exe" -and $_.CommandLine -and $_.CommandLine -like "*$root*" -and
-    $_.CommandLine -notlike "*jarvis_setup*" -and $_.CommandLine -notlike "*hub.py*"
+    $_.CommandLine -notlike "*orion_setup*" -and $_.CommandLine -notlike "*hub.py*"
 }
 foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
 # the web window and the servers started from the server folder (their command line may not hold the root)
@@ -18,4 +18,4 @@ Get-CimInstance Win32_Process | Where-Object {
 if ($Ollama) {
     Get-Process "ollama app", "ollama" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
-Write-Host "Jarvis stopped."
+Write-Host "ORION stopped."

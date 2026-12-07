@@ -1,10 +1,10 @@
 """Offline bundle for a USB drive: everything big, so a friend's PC does not download 30+ GB again.
 
-    JarvisBundle/
+    ORIONBundle/
       bundle.json            what is inside (made by, commit, models, Ollama models)
-      Instalovat Jarvise.cmd starts the installer from the USB drive (also JarvisSetup.exe next to it)
+      Instalovat ORIONa.cmd starts the installer from the USB drive (also ORIONSetup.exe next to it)
       install.ps1            the installer bootstrap
-      repo.bundle            the Jarvis code (git bundle), no personal data
+      repo.bundle            the ORION code (git bundle), no personal data
       models/...             expert models (both drives merged)
       hf-cache/hub/...       models loaded through the Hugging Face cache
       ollama/manifests, ollama/blobs   the local LLMs
@@ -12,7 +12,7 @@
 
 Never copied: configs/config.user.yaml, data/ (sign-ins, tokens, the profile data/profile.json, the
 learning data data/distill and data/finetune), logs/, remote/config.yaml, and the fine-tuned Ollama model
-jarvis-local. The code goes in as a git bundle of committed files only, so nothing ignored can slip in.
+orion-local. The code goes in as a git bundle of committed files only, so nothing ignored can slip in.
 """
 import json
 import os
@@ -65,9 +65,9 @@ def copy_ollama_model(model, src_dir, dst_dir):
     return True
 
 
-# Never bundled: Jarvis' own fine-tuned model (trained on the owner's conversations) and any
-# other model that is not one of the public base models Jarvis picks for a PC.
-PRIVATE_MODELS = ("jarvis-local",)
+# Never bundled: ORION's own fine-tuned model (trained on the owner's conversations) and any
+# other model that is not one of the public base models ORION picks for a PC.
+PRIVATE_MODELS = ("orion-local", "jarvis-local")  # jarvis-local: the name before the rename
 
 
 def shareable_models(listed, public):
@@ -106,7 +106,7 @@ def write_info(bundle_dir, **info):
 
 
 LAUNCHER = """@echo off
-rem Starts the Jarvis installer from this USB drive (models are copied from here, not downloaded).
+rem Starts the ORION installer from this USB drive (models are copied from here, not downloaded).
 cd /d "%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -Bundle "%~dp0."
 pause

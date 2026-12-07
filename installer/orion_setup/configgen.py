@@ -1,10 +1,10 @@
 """Writes hugginggpt/server/configs/config.user.yaml: config.pc.yaml with this PC's and this user's settings.
 
-Comments are kept (ruamel.yaml), so the file stays readable and Jarvis Hub can edit it.
+Comments are kept (ruamel.yaml), so the file stays readable and ORION Hub can edit it.
 On an update the new config.pc.yaml is the base and every value the user had set is kept.
 
-Runs in Jarvis' Python environment (.venv), where ruamel.yaml is installed:
-    python -m jarvis_setup.configgen --base configs/config.pc.yaml --out configs/config.user.yaml --plan plan.json
+Runs in ORION's Python environment (.venv), where ruamel.yaml is installed:
+    python -m orion_setup.configgen --base configs/config.pc.yaml --out configs/config.user.yaml --plan plan.json
 """
 import argparse
 import json

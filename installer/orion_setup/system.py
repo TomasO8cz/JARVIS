@@ -106,7 +106,7 @@ class System:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
-        self.powershell("[Environment]::SetEnvironmentVariable('JARVIS_ENV_REFRESH', $null, 'User')", check=False)
+        self.powershell("[Environment]::SetEnvironmentVariable('ORION_ENV_REFRESH', $null, 'User')", check=False)
 
     # --- packages --------------------------------------------------------------------------
     def winget(self, package_id, extra=None, check=True):
@@ -129,7 +129,7 @@ class System:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         part = target + ".part"
         done = os.path.getsize(part) if os.path.exists(part) else 0
-        request = urllib.request.Request(url, headers={"User-Agent": "jarvis-installer", **({"Range": f"bytes={done}-"} if done else {})})
+        request = urllib.request.Request(url, headers={"User-Agent": "orion-installer", **({"Range": f"bytes={done}-"} if done else {})})
         with urllib.request.urlopen(request, timeout=60) as response:
             if done and response.status != 206:
                 done = 0  # the server ignored the range: start again

@@ -69,7 +69,7 @@ soubory ve složkách Windows a programů, ovladače a příkazy správce (bcded
   Zeptá se u změn ve složkách Windows, v `HKLM\SYSTEM`, u mazání celých klíčů, příkazů správce a instalací.
 - Nikdy: formátování a dělení disků, mazání bodů obnovení, mazání logů Windows, hesla Windows (SAM),
   služby nezbytné pro Windows a antivirus, vlastní config a log ORIONa.
-- Aby to šlo bez dotazů Windows (UAC), spusť jednou jako správce: `powershell -ExecutionPolicy Bypass -File start_as_admin.ps1`
+- Aby to šlo bez dotazů Windows (UAC), spusť jednou jako správce: `powershell -ExecutionPolicy Bypass -File start_as_admin.ps1`. Po instalaci přes `ORIONSetup.exe` to není potřeba: instalátor tutéž úlohu „ORION (spravce)“ vytvoří sám (jde vypnout).
   (ORION se pak po přihlášení spustí jako správce; `-Remove` to vrátí).
 
 ## Hlídání výkonu (`monitor`)

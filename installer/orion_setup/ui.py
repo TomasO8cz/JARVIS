@@ -10,7 +10,7 @@ from .i18n import t
 class UI:
     def __init__(self, assume_yes=False, log=None):
         self.assume_yes = assume_yes
-        self.log = log or logging.getLogger("jarvis_setup")
+        self.log = log or logging.getLogger("orion_setup")
 
     def title(self, text):
         line = "=" * max(30, len(text) + 4)
@@ -86,7 +86,7 @@ class UI:
 
 
 def setup_logging(log_file, verbose=False):
-    logger = logging.getLogger("jarvis_setup")
+    logger = logging.getLogger("orion_setup")
     logger.setLevel(logging.DEBUG)
     logger.handlers.clear()
     console = logging.StreamHandler(sys.stdout)

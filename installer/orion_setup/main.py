@@ -1,14 +1,14 @@
-"""Jarvis installer for Windows: one run installs and sets up everything; it can be re-run and resumed.
+"""ORION installer for Windows: one run installs and sets up everything; it can be re-run and resumed.
 
-    python -m jarvis_setup install   [--lang en] [--yes] [--bundle E:\\JarvisBundle] [--claude pro] [--chatgpt none] ...
-    python -m jarvis_setup update    # new code, packages and models; settings are kept
-    python -m jarvis_setup check     # tests everything and writes a report
-    python -m jarvis_setup signin    # the sign-ins again (Claude, ChatGPT, iCloud, iPhone...)
-    python -m jarvis_setup bundle --out F:\\JarvisBundle   # offline copy for a USB drive
+    python -m orion_setup install   [--lang en] [--yes] [--bundle E:\\ORIONBundle] [--claude pro] [--chatgpt none] ...
+    python -m orion_setup update    # new code, packages and models; settings are kept
+    python -m orion_setup check     # tests everything and writes a report
+    python -m orion_setup signin    # the sign-ins again (Claude, ChatGPT, iCloud, iPhone...)
+    python -m orion_setup bundle --out F:\\ORIONBundle   # offline copy for a USB drive
 
-Normally started by installer/install.ps1 (the one-line PowerShell command) or JarvisSetup.exe.
+Normally started by installer/install.ps1 (the one-line PowerShell command) or ORIONSetup.exe.
 Runs on the plain Python 3.10 from uv (standard library only); the parts that need packages
-(config, model downloads) run in Jarvis' own environment, .venv.
+(config, model downloads) run in ORION's own environment, .venv.
 """
 import argparse
 import json
@@ -83,7 +83,7 @@ class Context:
         self.save()
 
     def uv(self):
-        found = os.environ.get("JARVIS_UV") or shutil.which("uv")
+        found = os.environ.get("ORION_UV") or shutil.which("uv")
         if not found:
             home = os.path.join(os.path.expanduser("~"), ".local", "bin", "uv.exe" if IS_WINDOWS else "uv")
             found = home if os.path.exists(home) else None
@@ -93,7 +93,7 @@ class Context:
         return found or "uv"
 
     def vpy(self, *args, check=True, interactive=False, timeout=None, cwd=None, env=None):
-        """Runs Jarvis' Python (.venv) with the installer package importable."""
+        """Runs ORION's Python (.venv) with the installer package importable."""
         environment = {"PYTHONPATH": INSTALLER_DIR, "PYTHONUTF8": "1", **(env or {})}
         return self.sys.run([self.python, *args], check=check, interactive=interactive, timeout=timeout,
                             cwd=cwd or self.server, env=environment)
@@ -115,29 +115,34 @@ def ask_answers(ctx, hw):
                        "An unfinished install was found. Continue with the earlier settings?"), True):
             return saved
     answers = {"language": lang()}
-    answers["name"] = a.name or ui.text(t("Jak se má asistent jmenovat?", "What should the assistant be called?"), "Jarvis")
+    answers["name"] = a.name or ui.text(t("Jak se má asistent jmenovat?", "What should the assistant be called?"), "ORION")
     answers["claude"] = a.claude or ui.ask(
         t("Jaké máš předplatné Claude? (žádné není potřeba)", "Which Claude plan do you have? (none is needed)"),
         [("none", t("žádné", "none")),
-         ("free", t("Claude Free (zdarma; Claude Code v něm není, Jarvis ho použít nemůže)", "Claude Free (no Claude Code, Jarvis cannot use it)")),
+         ("free", t("Claude Free (zdarma; Claude Code v něm není, ORION ho použít nemůže)", "Claude Free (no Claude Code, ORION cannot use it)")),
          ("pro", "Claude Pro"), ("max5", "Claude Max 5x"), ("max20", "Claude Max 20x"),
          ("api", t("API klíč z console.anthropic.com (platí se za použití)", "API key from console.anthropic.com (pay per use)"))],
         "none")
     answers["chatgpt"] = a.chatgpt or ui.ask(
         t("Jaké máš předplatné ChatGPT? (žádné není potřeba)", "Which ChatGPT plan do you have? (none is needed)"),
         [("none", t("žádné", "none")),
-         ("free", t("ChatGPT Free (zkusí se; když Codex nepůjde, Jarvis ho vynechá)", "ChatGPT Free (tried; skipped if Codex is not available)")),
+         ("free", t("ChatGPT Free (zkusí se; když Codex nepůjde, ORION ho vynechá)", "ChatGPT Free (tried; skipped if Codex is not available)")),
          ("go", t("ChatGPT Go (zkusí se)", "ChatGPT Go (tried)")), ("plus", "ChatGPT Plus"), ("pro", "ChatGPT Pro"),
          ("api", t("API klíč OpenAI (platí se za použití)", "OpenAI API key (pay per use)"))],
         "none")
     if answers["claude"] == "free":
-        ui.info(t("  Claude Free neumí Claude Code, takže Jarvis bude bez Clauda (můžeš to kdykoli změnit v Hubu).",
-                  "  Claude Free has no Claude Code, so Jarvis runs without Claude (change it any time in the Hub)."))
+        ui.info(t("  Claude Free neumí Claude Code, takže ORION bude bez Clauda (můžeš to kdykoli změnit v Hubu).",
+                  "  Claude Free has no Claude Code, so ORION runs without Claude (change it any time in the Hub)."))
     answers["iphone"] = a.iphone if a.iphone is not None else ui.yes_no(
-        t("Chceš Jarvise ovládat i z iPhonu přes internet? (nainstaluje Tailscale, zdarma)",
-          "Control Jarvis from your iPhone over the internet? (installs Tailscale, free)"), False)
+        t("Chceš ORIONa ovládat i z iPhonu přes internet? (nainstaluje Tailscale, zdarma)",
+          "Control ORION from your iPhone over the internet? (installs Tailscale, free)"), False)
     answers["autostart"] = not a.no_autostart and ui.yes_no(
-        t("Spouštět Jarvise automaticky po přihlášení do Windows?", "Start Jarvis automatically when you sign in to Windows?"), True)
+        t("Spouštět ORIONa automaticky po přihlášení do Windows?", "Start ORION automatically when you sign in to Windows?"), True)
+    # Full PC control (services, drivers, registry) and the performance monitor need ORION to run as
+    # administrator: a Task Scheduler task with the highest privileges, one UAC prompt now, none later.
+    answers["admin"] = answers["autostart"] and not a.no_admin and ui.yes_no(
+        t("Spouštět ORIONa jako správce? (plné ovládání PC: služby, ovladače, registr, hlídání výkonu; Windows se zeptá jen teď jednou)",
+          "Start ORION as administrator? (full PC control: services, drivers, registry, performance monitor; Windows asks only once, now)"), True)
     vram = (hw.get("gpu") or {}).get("vram_gb", 0) if hw.get("cuda") else 0
     leads = plan_mod.primary_provider(answers["claude"], answers["chatgpt"]) != "local"
     if a.finetune is not None:
@@ -277,7 +282,7 @@ def step_python(ctx, plan, hw):
     uv_pip(ctx, packages, index_url=index)
     uv_pip(ctx, EXTRA_PACKAGES)
     requirements = os.path.join(ctx.server, "requirements.txt")
-    ui.info(t("  Knihovny Jarvise (může trvat 10–30 minut)...", "  Jarvis' libraries (may take 10-30 minutes)..."))
+    ui.info(t("  Knihovny ORIONa (může trvat 10–30 minut)...", "  ORION's libraries (may take 10-30 minutes)..."))
     try:
         uv_pip(ctx, requirements=requirements, extra=[f"{p}" for p in packages])
     except CommandError as first:
@@ -316,7 +321,7 @@ def step_config(ctx, plan):
     values = dict(plan, timezone=windows_timezone(ctx))
     if not ctx.sys.dry_run:
         write_json(plan_file, values)
-    ctx.vpy("-m", "jarvis_setup.configgen", "--base", ctx.base_config, "--out", ctx.config, "--plan", plan_file)
+    ctx.vpy("-m", "orion_setup.configgen", "--base", ctx.base_config, "--out", ctx.config, "--plan", plan_file)
     ctx.sys.set_user_env("PYTHONUTF8", "1")  # the server reads the config without an explicit encoding
     write_launch(ctx, plan)
     ctx.ui.ok(t(f"Nastavení: {ctx.config}", f"Settings: {ctx.config}"))
@@ -381,7 +386,7 @@ def step_models(ctx, plan):
     if plan["tier"] == "none":
         ctx.ui.ok(t("Expertní modely: žádné (poběží online)", "Expert models: none (they run online)"))
         return
-    args = ["-m", "jarvis_setup.models", "--server", ctx.server, "--tier", plan["tier"], "--fast", plan["fast_dir"]]
+    args = ["-m", "orion_setup.models", "--server", ctx.server, "--tier", plan["tier"], "--fast", plan["fast_dir"]]
     if plan["slow_dir"]:
         args += ["--slow", plan["slow_dir"]]
     if ctx.args.bundle:
@@ -396,8 +401,8 @@ def step_models(ctx, plan):
 def step_web(ctx, plan):
     s = ctx.sys
     if not have(ctx, "npm") and not s.dry_run:
-        ctx.problems.append(t("Bez Node.js není webové okno; Jarvis jde používat přes Hub a iPhone.",
-                              "No Node.js, so no web window; use Jarvis through the Hub or the iPhone."))
+        ctx.problems.append(t("Bez Node.js není webové okno; ORION jde používat přes Hub a iPhone.",
+                              "No Node.js, so no web window; use ORION through the Hub or the iPhone."))
         return
     env_local = os.path.join(ctx.web, ".env.local")
     if not s.dry_run:
@@ -415,7 +420,7 @@ def step_shortcuts(ctx, plan):
     s = ctx.sys
     name = plan["name"]
     ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-    icon = os.path.join(ctx.root, "installer", "jarvis.ico")
+    icon = os.path.join(ctx.root, "installer", "orion.ico")
     icon = icon if os.path.exists(icon) else ""
 
     def ps_args(script, extra=""):
@@ -423,15 +428,15 @@ def step_shortcuts(ctx, plan):
 
     menu = os.path.join(s.special_folder("Programs"), name)
     items = [
-        (os.path.join(s.special_folder("Desktop"), f"{name}.lnk"), ps_args("start-jarvis.ps1", "-Open"), t("Spustí a otevře", "Starts and opens") + f" {name}"),
-        (os.path.join(menu, f"{name}.lnk"), ps_args("start-jarvis.ps1", "-Open"), ""),
-        (os.path.join(menu, t(f"Zastavit {name}", f"Stop {name}") + ".lnk"), ps_args("stop-jarvis.ps1"), ""),
+        (os.path.join(s.special_folder("Desktop"), f"{name}.lnk"), ps_args("start-orion.ps1", "-Open"), t("Spustí a otevře", "Starts and opens") + f" {name}"),
+        (os.path.join(menu, f"{name}.lnk"), ps_args("start-orion.ps1", "-Open"), ""),
+        (os.path.join(menu, t(f"Zastavit {name}", f"Stop {name}") + ".lnk"), ps_args("stop-orion.ps1"), ""),
         (os.path.join(menu, t(f"Aktualizovat {name}", f"Update {name}") + ".lnk"),
-         f'-NoProfile -ExecutionPolicy Bypass -File "{os.path.join(ctx.scripts, "update-jarvis.ps1")}"', ""),
+         f'-NoProfile -ExecutionPolicy Bypass -File "{os.path.join(ctx.scripts, "update-orion.ps1")}"', ""),
         (os.path.join(menu, t(f"Zkontrolovat {name}", f"Check {name}") + ".lnk"),
-         f'-NoProfile -ExecutionPolicy Bypass -File "{os.path.join(ctx.scripts, "check-jarvis.ps1")}"', ""),
+         f'-NoProfile -ExecutionPolicy Bypass -File "{os.path.join(ctx.scripts, "check-orion.ps1")}"', ""),
         (os.path.join(menu, t("Přihlásit účty", "Sign in to accounts") + ".lnk"),
-         f'-NoProfile -ExecutionPolicy Bypass -File "{os.path.join(ctx.scripts, "signin-jarvis.ps1")}"', ""),
+         f'-NoProfile -ExecutionPolicy Bypass -File "{os.path.join(ctx.scripts, "signin-orion.ps1")}"', ""),
     ]
     for path, arguments, description in items:
         s.shortcut(path, ps, arguments, ctx.root, icon, description)
@@ -440,11 +445,47 @@ def step_shortcuts(ctx, plan):
         for path in [os.path.join(menu, f"{name} Hub.lnk"), os.path.join(s.special_folder("Desktop"), f"{name} Hub.lnk")]:
             s.shortcut(path, ctx.pythonw, f'"{hub}" --config "{ctx.config}"', ctx.root, icon, t("Nastavení", "Settings") + f" {name}")
     startup = os.path.join(s.special_folder("Startup"), f"{name}.lnk")
-    if plan["autostart"]:
-        s.shortcut(startup, ps, ps_args("start-jarvis.ps1"), ctx.root, icon, f"{name} autostart", minimized=True)
+    admin = plan["autostart"] and plan.get("admin") and set_admin_autostart(ctx, True)
+    if plan["autostart"] and not admin:
+        s.shortcut(startup, ps, ps_args("start-orion.ps1"), ctx.root, icon, f"{name} autostart", minimized=True)
     elif os.path.exists(startup) and not s.dry_run:
-        os.remove(startup)
+        os.remove(startup)  # the administrator task starts ORION instead; two starters would race
+    if not plan.get("admin") and admin_task_exists(ctx):
+        set_admin_autostart(ctx, False)
     ctx.ui.ok(t("Zástupci na ploše a v nabídce Start", "Shortcuts on the desktop and in the Start menu"))
+
+
+ADMIN_TASK = "ORION (spravce)"  # the same task hugginggpt/server/start_as_admin.ps1 makes
+
+
+def admin_task_exists(ctx):
+    if ctx.sys.dry_run:
+        return False
+    return ctx.sys.run(["schtasks", "/Query", "/TN", ADMIN_TASK], check=False).returncode == 0
+
+
+def set_admin_autostart(ctx, on):
+    """Sets up (or removes) the Task Scheduler task that starts ORION as administrator at sign-in.
+    The script asks for administrator once (UAC). Returns True when the task is there (on) or gone (off)."""
+    s, ui = ctx.sys, ctx.ui
+    script = os.path.join(ctx.scripts, "admin-autostart-orion.ps1")
+    if on:
+        ui.info(t("  Windows se zeptá na oprávnění správce (jednou), aby se ORION spouštěl jako správce.",
+                  "  Windows asks for administrator rights (once) so ORION starts as administrator."))
+    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-TaskName", ADMIN_TASK]
+          + ([] if on else ["-Remove"]), check=False, timeout=600)
+    if s.dry_run:
+        return True
+    there = admin_task_exists(ctx)
+    if on and not there:
+        ctx.problems.append(t("Spouštění jako správce se nenastavilo (oprávnění nepovoleno); ORION se spouští normálně. "
+                              "Zapneš ho v ORION Hubu nebo installer\\scripts\\admin-autostart-orion.ps1.",
+                              "Starting as administrator was not set up (rights not granted); ORION starts normally. "
+                              "Turn it on in ORION Hub or with installer\\scripts\\admin-autostart-orion.ps1."))
+    elif on:
+        ui.ok(t(f"Po přihlášení se ORION spustí jako správce (úloha „{ADMIN_TASK}“ v Plánovači úloh)",
+                f"ORION starts as administrator at sign-in (task \"{ADMIN_TASK}\" in Task Scheduler)"))
+    return there == on
 
 
 def step_iphone(ctx, plan):
@@ -525,7 +566,7 @@ def step_signin(ctx, plan):
                    "Connect iCloud (calendar, contacts)? You need an app-specific password from appleid.apple.com."), False):
         r = ctx.jarvis_script("apps_setup.py", "login", "icloud")
         if r.returncode == 0:
-            ctx.vpy("-m", "jarvis_setup.configgen", "--base", ctx.base_config, "--out", ctx.config,
+            ctx.vpy("-m", "orion_setup.configgen", "--base", ctx.base_config, "--out", ctx.config,
                     "--set", "apps.icloud.enabled=true")
     if ui.yes_no(t("Posílat upozornění na telefon (aplikace ntfy, zdarma)?", "Send notifications to the phone (ntfy app, free)?"), False):
         ctx.jarvis_script("modes_setup.py", "phone")
@@ -542,12 +583,21 @@ def step_signin(ctx, plan):
             ctx.jarvis_script("apps_setup.py", "login", service)
 
 
-LORA_TASK = "Jarvis LoRA"  # the same task Jarvis Hub manages (hub/lora_scheduled.py)
+def hub_lora_task(hub_dir):
+    """The name of the learning task, as ORION Hub manages it (hub/lora_schedule.py TASK)."""
+    try:
+        found = re.search(r'(?m)^TASK = "([^"]+)"', open(os.path.join(hub_dir, "lora_schedule.py"), encoding="utf-8").read())
+        return found.group(1) if found else LORA_TASK
+    except OSError:
+        return LORA_TASK
+
+
+LORA_TASK = "Jarvis LoRA"  # fallback; the Hub's own name wins (hub_lora_task)
 
 
 def step_finetune(ctx, plan):
     """Learning (on by default where the GPU allows): an environment with Unsloth (its own PyTorch) and
-    the weekly "Jarvis LoRA" task, which trains only with enough new examples and never in game mode."""
+    the weekly learning task ("Jarvis LoRA", named by the Hub), which trains only with enough new examples and never in game mode."""
     s, ui = ctx.sys, ctx.ui
     venv = os.path.join(ctx.root, ".venv-finetune")
     python = os.path.join(venv, "Scripts", "python.exe") if IS_WINDOWS else os.path.join(venv, "bin", "python")
@@ -559,12 +609,12 @@ def step_finetune(ctx, plan):
     extra = ["unsloth", "pyyaml", "ruamel.yaml>=0.18"] + (["triton-windows"] if IS_WINDOWS or s.dry_run else [])
     s.run([ctx.uv(), "pip", "install", "--python", python] + extra + packages, timeout=7200,
           env={"UV_HTTP_TIMEOUT": "300", "UV_LINK_MODE": "copy"})
-    ctx.vpy("-m", "jarvis_setup.configgen", "--base", ctx.base_config, "--out", ctx.config, "--set",
+    ctx.vpy("-m", "orion_setup.configgen", "--base", ctx.base_config, "--out", ctx.config, "--set",
             'routing.learning.lora.schedule="weekly"', "routing.learning.lora.weekday=6", 'routing.learning.lora.time="03:00"')
     runner = os.path.join(ctx.hub, "lora_scheduled.py")
     if os.path.exists(runner) or s.dry_run:
         # Unsloth's environment runs the Hub's runner, so the training itself uses it too (sys.executable)
-        s.run(["schtasks", "/Create", "/F", "/TN", LORA_TASK, "/SC", "WEEKLY", "/D", "SUN", "/ST", "03:00",
+        s.run(["schtasks", "/Create", "/F", "/TN", hub_lora_task(ctx.hub), "/SC", "WEEKLY", "/D", "SUN", "/ST", "03:00",
                "/TR", f'"{python}" "{runner}" --config "{ctx.config}"'], check=False)
         ui.ok(t("Učení lokálního modelu: každou neděli ve 3:00, jen když je dost nových příkladů (log: logs/lora.log).",
                 "Local model learning: every Sunday at 03:00, only with enough new examples (log: logs/lora.log)."))
@@ -625,7 +675,7 @@ def step_check(ctx, plan=None):
     check(t("Lokální model odpovídá", "Local model answers"), local_answer)
     if plan.get("tier", "none") != "none":
         def models():
-            args = ["-m", "jarvis_setup.models", "--server", ctx.server, "--tier", plan["tier"], "--fast", plan["fast_dir"], "--check"]
+            args = ["-m", "orion_setup.models", "--server", ctx.server, "--tier", plan["tier"], "--fast", plan["fast_dir"], "--check"]
             if plan.get("slow_dir"):
                 args += ["--slow", plan["slow_dir"]]
             r = ctx.vpy(*args, check=False)
@@ -652,7 +702,7 @@ def step_check(ctx, plan=None):
         r = s.run([ctx.python, "-m", "pytest", "-q", "-x", "tests"], check=False, cwd=ctx.server, timeout=900, env={"PYTHONUTF8": "1"})
         last = ((r.stdout or "").strip().splitlines() or [""])[-1]
         return last if r.returncode == 0 else False
-    check(t("Testy Jarvise", "Jarvis tests"), tests)
+    check(t("Testy ORIONa", "ORION tests"), tests)
     if IS_WINDOWS or s.dry_run:
         def selftest(script, *extra):
             r = s.run([ctx.python, script, *extra], check=False, cwd=ctx.server, timeout=300, env={"PYTHONUTF8": "1"})
@@ -679,7 +729,7 @@ def step_check(ctx, plan=None):
 def step_finish(ctx, plan):
     s = ctx.sys
     ps = "powershell"
-    s.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "start-jarvis.ps1"),
+    s.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "start-orion.ps1"),
            "-Open"], check=False, timeout=900)
     hub = os.path.join(ctx.hub, "hub.py")
     if os.path.exists(hub):
@@ -710,14 +760,14 @@ def run_steps(ctx, steps):
 
 def cmd_install(ctx):
     ui = ctx.ui
-    name = ctx.state.get("plan", {}).get("name") or ctx.args.name or "Jarvis"
+    name = ctx.state.get("plan", {}).get("name") or ctx.args.name or "ORION"
     ui.title(t(f"Instalace asistenta {name}", f"Installing the assistant {name}"))
     hw = get_hw(ctx)
     ui.info(t("Tvůj počítač:", "Your PC:"))
     for line in hardware.describe(hw, t):
         ui.info("  " + line)
     if not ctx.args.bundle:
-        auto = os.path.join(os.path.dirname(ctx.root), "JarvisBundle")
+        auto = os.path.join(os.path.dirname(ctx.root), "ORIONBundle")
         ctx.args.bundle = auto if bundle_mod.is_bundle(auto) else None
     if ctx.args.bundle:
         ui.info(t(f"Offline balíček: {ctx.args.bundle} (modely se zkopírují místo stahování)",
@@ -766,14 +816,14 @@ def cmd_update(ctx):
     s, ui = ctx.sys, ctx.ui
     plan = ctx.state.get("plan")
     if not plan:
-        ui.warn(t("Jarvis tu není nainstalovaný: spouštím instalaci.", "Jarvis is not installed here: starting the install."))
+        ui.warn(t("ORION tu není nainstalovaný: spouštím instalaci.", "ORION is not installed here: starting the install."))
         return cmd_install(ctx)
     hw = ctx.state.get("hardware") or get_hw(ctx)
     ui.title(t(f"Aktualizace: {plan['name']}", f"Updating {plan['name']}"))
-    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "stop-jarvis.ps1")], check=False)
+    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "stop-orion.ps1")], check=False)
     before = s.run(["git", "-C", ctx.root, "rev-parse", "HEAD"], check=False).stdout
     if s.run(["git", "-C", ctx.root, "status", "--porcelain", "--untracked-files=no"], check=False).stdout:
-        s.run(["git", "-C", ctx.root, "stash", "push", "-m", "jarvis-update"], check=False)
+        s.run(["git", "-C", ctx.root, "stash", "push", "-m", "orion-update"], check=False)
         ui.warn(t("Tvoje úpravy kódu jsem odložil (git stash).", "Your code changes were set aside (git stash)."))
     s.run(["git", "-C", ctx.root, "pull", "--ff-only"], timeout=1800)
     after = s.run(["git", "-C", ctx.root, "rev-parse", "HEAD"], check=False).stdout
@@ -783,7 +833,7 @@ def cmd_update(ctx):
     if "requirements" in changed or ctx.args.redo or s.dry_run:
         step_python(ctx, plan, hw)
     # new config keys from config.pc.yaml; the user's values stay
-    ctx.vpy("-m", "jarvis_setup.configgen", "--base", ctx.base_config, "--out", ctx.config)
+    ctx.vpy("-m", "orion_setup.configgen", "--base", ctx.base_config, "--out", ctx.config)
     new_plan = plan_mod.build(hw, ctx.state["answers"], plan_mod.load_tiers(ctx.server))
     plan["ollama_models"] = new_plan["ollama_models"]
     plan["local_model"], plan["vision_model"] = new_plan["local_model"], new_plan["vision_model"]
@@ -801,7 +851,7 @@ def cmd_update(ctx):
         s.run(["claude", "update"], check=False, timeout=600)
     write_launch(ctx, plan)
     failed = step_check(ctx, plan)
-    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "start-jarvis.ps1")],
+    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "start-orion.ps1")],
           check=False, timeout=900)
     return 0 if not failed else 3
 
@@ -825,12 +875,14 @@ def cmd_uninstall(ctx):
     """Removes shortcuts, autostart and the learning task; the folder and models only if asked."""
     s, ui = ctx.sys, ctx.ui
     plan = ctx.state.get("plan") or {}
-    name = plan.get("name") or "Jarvis"
+    name = plan.get("name") or "ORION"
     ui.title(t(f"Odinstalace: {name}", f"Uninstalling {name}"))
     if not ui.yes_no(t("Opravdu odinstalovat?", "Really uninstall?"), False):
         return 1
-    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "stop-jarvis.ps1")], check=False)
-    s.run(["schtasks", "/Delete", "/F", "/TN", LORA_TASK], check=False)
+    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "stop-orion.ps1")], check=False)
+    s.run(["schtasks", "/Delete", "/F", "/TN", hub_lora_task(ctx.hub)], check=False)
+    if admin_task_exists(ctx) or s.dry_run:
+        set_admin_autostart(ctx, False)
     for path in [os.path.join(s.special_folder("Desktop"), f"{name}.lnk"), os.path.join(s.special_folder("Desktop"), f"{name} Hub.lnk"),
                  os.path.join(s.special_folder("Startup"), f"{name}.lnk")]:
         if os.path.exists(path) and not s.dry_run:
@@ -862,12 +914,12 @@ def cmd_bundle(ctx):
     s.run(["git", "-C", ctx.root, "bundle", "create", os.path.join(out, "repo.bundle"), branch], timeout=1800)
     ui.ok(t("Kód (bez osobních dat)", "Code (no personal data)"))
     shutil.copy2(os.path.join(ctx.root, "installer", "install.ps1"), os.path.join(out, "install.ps1"))
-    with open(os.path.join(out, t("Instalovat Jarvise.cmd", "Install Jarvis.cmd")), "w", encoding="ascii", newline="\r\n") as f:
+    with open(os.path.join(out, t("Instalovat ORIONa.cmd", "Install ORION.cmd")), "w", encoding="ascii", newline="\r\n") as f:
         f.write(bundle_mod.LAUNCHER)
-    exe = next((p for p in [os.path.join(ctx.root, "installer", "dist", "JarvisSetup.exe"),
-                            os.path.join(ctx.root, "installer", "JarvisSetup.exe")] if os.path.exists(p)), None)
+    exe = next((p for p in [os.path.join(ctx.root, "installer", "dist", "ORIONSetup.exe"),
+                            os.path.join(ctx.root, "installer", "ORIONSetup.exe")] if os.path.exists(p)), None)
     if exe:
-        shutil.copy2(exe, os.path.join(out, "JarvisSetup.exe"))
+        shutil.copy2(exe, os.path.join(out, "ORIONSetup.exe"))
     # expert models from every model folder
     from .models import copy_tree
     for d in plan.get("models_dirs", []):
@@ -899,15 +951,15 @@ def cmd_bundle(ctx):
                os.path.join(out, "wheels")], check=False, timeout=7200, cwd=ctx.server)
     bundle_mod.write_info(out, branch=branch, commit=commit, ollama_models=copied, tier=plan.get("tier"),
                           wheels=bool(ctx.args.wheels))
-    ui.title(t("Hotovo. Na druhém PC spusť z flashky „Instalovat Jarvise.cmd“ nebo JarvisSetup.exe.",
-               "Done. On the other PC run “Install Jarvis.cmd” or JarvisSetup.exe from the USB drive."))
+    ui.title(t("Hotovo. Na druhém PC spusť z flashky „Instalovat ORIONa.cmd“ nebo ORIONSetup.exe.",
+               "Done. On the other PC run “Install ORION.cmd” or ORIONSetup.exe from the USB drive."))
     return 0
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(prog="jarvis_setup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="orion_setup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", nargs="?", default="install", choices=["install", "update", "check", "signin", "bundle", "plan", "uninstall"])
-    p.add_argument("--root", default=os.path.dirname(INSTALLER_DIR), help="the Jarvis repository (default: next to installer/)")
+    p.add_argument("--root", default=os.path.dirname(INSTALLER_DIR), help="the ORION repository (default: next to installer/)")
     p.add_argument("--lang", choices=["cs", "en"])
     p.add_argument("--yes", action="store_true", help="unattended: take every default")
     p.add_argument("--dry-run", action="store_true", help="only print what would run")
@@ -922,10 +974,11 @@ def parse_args(argv):
     p.add_argument("--iphone", dest="iphone", action="store_true", default=None)
     p.add_argument("--no-iphone", dest="iphone", action="store_false")
     p.add_argument("--no-autostart", action="store_true")
+    p.add_argument("--no-admin", action="store_true", help="do not start ORION as administrator (full PC control stays limited)")
     p.add_argument("--finetune", dest="finetune", action="store_true", default=None, help="local model learning (LoRA) while idle; on by default where the GPU allows")
     p.add_argument("--no-finetune", dest="finetune", action="store_false")
     p.add_argument("--skip-signin", action="store_true")
-    p.add_argument("--no-start", action="store_true", help="do not start Jarvis and the Hub at the end")
+    p.add_argument("--no-start", action="store_true", help="do not start ORION and the Hub at the end")
     p.add_argument("--reconfigure", action="store_true", help="ask the questions again")
     p.add_argument("--redo", action="store_true", help="run every step again")
     p.add_argument("--out", help="bundle: target folder")
@@ -938,7 +991,7 @@ def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     root = os.path.abspath(args.root)
     state = read_json(os.path.join(root, "hugginggpt", "server", "data", "installer", "state.json"), {}) or {}
-    set_lang(args.lang or (state.get("answers") or {}).get("language") or os.environ.get("JARVIS_LANG") or "cs")
+    set_lang(args.lang or (state.get("answers") or {}).get("language") or os.environ.get("ORION_LANG") or "cs")
     log = setup_logging(None if args.dry_run else os.path.join(root, "hugginggpt", "server", "logs", "install.log"), args.verbose)
     ctx = Context(root, args, log)
     if args.command == "plan":  # print the plan for this PC (no changes)
@@ -948,7 +1001,7 @@ def main(argv=None):
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
     if args.command == "bundle" and not args.out:
-        print(t("Zadej cíl: --out E:\\JarvisBundle", "Give a target: --out E:\\JarvisBundle"))
+        print(t("Zadej cíl: --out E:\\ORIONBundle", "Give a target: --out E:\\ORIONBundle"))
         return 2
     try:
         return {"install": cmd_install, "update": cmd_update, "check": cmd_check, "signin": cmd_signin,

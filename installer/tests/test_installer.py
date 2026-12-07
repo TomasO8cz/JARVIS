@@ -1,4 +1,4 @@
-"""Tests of the Jarvis installer that run on any OS (Windows calls are rehearsed with --dry-run).
+"""Tests of the ORION installer that run on any OS (Windows calls are rehearsed with --dry-run).
 
     cd installer && python -m pytest -q tests
 """
@@ -19,8 +19,8 @@ SERVER = os.path.join(ROOT, "hugginggpt", "server")
 FIX = os.path.join(HERE, "fixtures")
 sys.path.insert(0, INSTALLER)
 
-from jarvis_setup import bundle, hardware, plan  # noqa: E402
-from jarvis_setup.i18n import set_lang, t  # noqa: E402
+from orion_setup import bundle, hardware, plan  # noqa: E402
+from orion_setup.i18n import set_lang, t  # noqa: E402
 
 
 def hw(name):
@@ -60,14 +60,14 @@ class Hardware(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def test_tomas_pro_and_go(self):
-        p = plan.build(hw("tomas"), {"name": "Jarvis", "claude": "pro", "chatgpt": "go", "tier": "auto"}, TIERS)
+        p = plan.build(hw("tomas"), {"name": "ORION", "claude": "pro", "chatgpt": "go", "tier": "auto"}, TIERS)
         self.assertEqual(p["primary_provider"], "both")
         self.assertTrue(p["install_claude_code"] and p["install_codex"])
         self.assertEqual(p["local_model"], "qwen3:8b")  # same as tiers.py for 8 GB
         self.assertEqual(p["tier"], "full")
-        self.assertEqual(p["fast_dir"], "C:\\Jarvis\\models")
-        self.assertEqual(p["slow_dir"], "D:\\Jarvis\\models")
-        self.assertEqual(p["models_dirs"], ["C:\\Jarvis\\models", "D:\\Jarvis\\models"])
+        self.assertEqual(p["fast_dir"], "C:\\ORION\\models")
+        self.assertEqual(p["slow_dir"], "D:\\ORION\\models")
+        self.assertEqual(p["models_dirs"], ["C:\\ORION\\models", "D:\\ORION\\models"])
         self.assertIsNone(p["ollama_dir"])  # fast drive is the system drive: Ollama's default folder
         self.assertEqual(p["device"], "cuda:0")
         self.assertEqual(p["lazy_ram_gb"], 6)
@@ -105,18 +105,18 @@ class Plan(unittest.TestCase):
         p = plan.build(h, {"claude": "max20", "chatgpt": "pro"}, TIERS)
         self.assertEqual(p["local_model"], "qwen3:14b")
         self.assertEqual(p["vision_model"], "qwen2.5vl:7b")
-        self.assertEqual(p["fast_dir"], "E:\\Jarvis\\models")  # the NVMe C: is almost full
+        self.assertEqual(p["fast_dir"], "E:\\ORION\\models")  # the NVMe C: is almost full
         self.assertIsNone(p["slow_dir"])  # no HDD
-        self.assertEqual(p["install_dir"], "E:\\Jarvis")  # C: has only 15 GB free
-        from jarvis_setup.main import torch_flavour
+        self.assertEqual(p["install_dir"], "E:\\ORION")  # C: has only 15 GB free
+        from orion_setup.main import torch_flavour
         self.assertEqual(torch_flavour(p, h), "cu128")  # RTX 50xx needs CUDA 12.8 PyTorch
         self.assertEqual(torch_flavour(plan.build(hw("tomas"), {}, TIERS), hw("tomas")), "cu118")
 
     def test_drive_override_and_small_disk(self):
         h = hw("tomas")
         p = plan.build(h, {"fast_drive": "D", "slow_drive": "-"}, TIERS)
-        self.assertEqual(p["models_dirs"], ["D:\\Jarvis\\models"])
-        self.assertEqual(p["ollama_dir"], "D:\\Jarvis\\ollama")
+        self.assertEqual(p["models_dirs"], ["D:\\ORION\\models"])
+        self.assertEqual(p["ollama_dir"], "D:\\ORION\\ollama")
         small = dict(h, disks=[dict(h["disks"][0], free_gb=18)])
         self.assertEqual(plan.build(small, {}, TIERS)["tier"], "minimal")
 
@@ -147,7 +147,7 @@ class ConfigGen(unittest.TestCase):
             return yaml.safe_load(f)
 
     def test_new_install(self):
-        from jarvis_setup import configgen
+        from orion_setup import configgen
         configgen.generate(os.path.join(SERVER, "configs", "config.pc.yaml"), self.out, self.plan)
         c = self.load()
         self.assertEqual(c["assistant_name"], "Pátek")
@@ -155,7 +155,7 @@ class ConfigGen(unittest.TestCase):
         self.assertEqual(c["subscriptions"], {"claude": "none", "chatgpt": "plus"})
         self.assertEqual(c["primary_provider"], "auto")
         self.assertEqual(c["local"]["model"], "auto")
-        self.assertEqual(c["models_dirs"], ["C:\\Jarvis\\models", "D:\\Jarvis\\models"])
+        self.assertEqual(c["models_dirs"], ["C:\\ORION\\models", "D:\\ORION\\models"])
         self.assertEqual(c["local_deployment"], "full")
         self.assertEqual(c["apps"]["timezone"], "Europe/London")
         self.assertEqual(c["modes"]["game"]["games"], [])
@@ -171,7 +171,7 @@ class ConfigGen(unittest.TestCase):
             self.assertEqual(resolved["local"]["model"], self.plan["local_model"])
 
     def test_update_keeps_user_values(self):
-        from jarvis_setup import configgen
+        from orion_setup import configgen
         base = os.path.join(SERVER, "configs", "config.pc.yaml")
         configgen.generate(base, self.out, self.plan)
         configgen.set_values(self.out, [("pc_control.permission_level", "careful"), ("local.model", "llama3.1:8b"),
@@ -187,10 +187,10 @@ class ConfigGen(unittest.TestCase):
     def test_cli(self):
         plan_file = os.path.join(self.tmp, "plan.json")
         json.dump(self.plan, open(plan_file, "w", encoding="utf-8"))
-        r = subprocess.run([sys.executable, "-m", "jarvis_setup.configgen", "--base", os.path.join(SERVER, "configs", "config.pc.yaml"),
+        r = subprocess.run([sys.executable, "-m", "orion_setup.configgen", "--base", os.path.join(SERVER, "configs", "config.pc.yaml"),
                             "--out", self.out, "--plan", plan_file], cwd=INSTALLER, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        r = subprocess.run([sys.executable, "-m", "jarvis_setup.configgen", "--base", "x", "--out", self.out,
+        r = subprocess.run([sys.executable, "-m", "orion_setup.configgen", "--base", "x", "--out", self.out,
                             "--set", 'assistant_name="Max"'], cwd=INSTALLER, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.load()["assistant_name"], "Max")
@@ -198,7 +198,7 @@ class ConfigGen(unittest.TestCase):
 
 class Models(unittest.TestCase):
     def test_split_between_drives(self):
-        from jarvis_setup import models
+        from orion_setup import models
         dl = models.load_download(SERVER)
         fast, slow = models.split(dl, "full")
         self.assertIn("runwayml/stable-diffusion-v1-5", fast)
@@ -207,7 +207,7 @@ class Models(unittest.TestCase):
         self.assertEqual(models.split(dl, "minimal")[1], [])
 
     def test_bundle_copy_and_missing(self):
-        from jarvis_setup import models
+        from orion_setup import models
         tmp = tempfile.mkdtemp()
         try:
             usb = os.path.join(tmp, "usb")
@@ -256,7 +256,7 @@ class OllamaBundle(unittest.TestCase):
 class Privacy(unittest.TestCase):
     def test_private_ollama_models_stay_home(self):
         public = [m for _, m in TIERS.LOCAL_MODELS + TIERS.VISION_MODELS] if TIERS else ["qwen3:8b", "gemma3:4b"]
-        listed = ["qwen3:8b", "jarvis-local:latest", "jarvis-local", "gemma3:4b", "someones/private:7b", "llama3.1:8b"]
+        listed = ["qwen3:8b", "orion-local:latest", "jarvis-local", "orion-local", "gemma3:4b", "someones/private:7b", "llama3.1:8b"]
         self.assertEqual(bundle.shareable_models(listed, public), ["qwen3:8b", "gemma3:4b"])
 
     def test_personal_data_is_git_ignored(self):
@@ -277,9 +277,9 @@ class DryRun(unittest.TestCase):
     def run_cli(self, *args, fixture="tomas"):
         fake = os.path.join(tempfile.mkdtemp(), "hw.json")
         json.dump(hw(fixture), open(fake, "w"))
-        from jarvis_setup import main as m
+        from orion_setup import main as m
         out = io.StringIO()
-        with mock.patch("sys.stdout", out), mock.patch.dict(os.environ, {"JARVIS_UV": "uv"}):
+        with mock.patch("sys.stdout", out), mock.patch.dict(os.environ, {"ORION_UV": "uv"}):
             code = m.main(["--dry-run", "--fake-hw", fake, "--root", ROOT, *args])
         return code, out.getvalue()
 
@@ -302,14 +302,14 @@ class DryRun(unittest.TestCase):
         self.assertNotIn("Claude Code", out.split("Install plan")[1].split("[2/")[0].replace("Claude Code / Codex / Tailscale as chosen", ""))
 
     def test_commands_recorded(self):
-        from jarvis_setup import main as m
+        from orion_setup import main as m
         fake = os.path.join(tempfile.mkdtemp(), "hw.json")
         json.dump(hw("tomas"), open(fake, "w"))
         args = m.parse_args(["install", "--dry-run", "--yes", "--fake-hw", fake, "--root", ROOT, "--claude", "max5",
                              "--chatgpt", "none", "--no-start"])
         log = __import__("logging").getLogger("dry")
         ctx = m.Context(ROOT, args, log)
-        with mock.patch.dict(os.environ, {"JARVIS_UV": "uv"}):
+        with mock.patch.dict(os.environ, {"ORION_UV": "uv"}):
             p = plan.build(hw("tomas"), {"claude": "max5", "chatgpt": "none"}, TIERS)
             m.step_tools(ctx, p)
             m.step_python(ctx, p, hw("tomas"))
@@ -324,14 +324,48 @@ class DryRun(unittest.TestCase):
         self.assertIn("download.pytorch.org/whl/cu118", joined)
         self.assertIn("ollama pull qwen3:8b", joined)
         self.assertIn("setenv OLLAMA_CONTEXT_LENGTH=8192", joined)
-        self.assertIn("--tier full --fast C:\\Jarvis\\models --slow D:\\Jarvis\\models", joined)
-        self.assertIn("start-jarvis.ps1", joined)
+        self.assertIn("--tier full --fast C:\\ORION\\models --slow D:\\ORION\\models", joined)
+        self.assertIn("start-orion.ps1", joined)
+        # autostart as administrator by default: the Task Scheduler task, not the Startup folder
+        self.assertIn("admin-autostart-orion.ps1 -TaskName", joined)
+        self.assertNotIn("-Remove", joined)
+        self.assertNotIn("autostart.lnk", joined.replace(" ", ""))
         self.assertNotIn("unsloth", joined)  # learning is opt-in
         m.step_finetune(ctx, dict(p, finetune=True))
         joined = "\n".join(ctx.sys.commands)
         self.assertIn("unsloth", joined)
         self.assertIn('/TN "Jarvis LoRA" /SC WEEKLY /D SUN', joined)
         self.assertIn("lora_scheduled.py", joined)
+
+    def test_admin_autostart_opt_out(self):
+        self.assertTrue(plan.build(hw("tomas"), {"claude": "pro"}, TIERS)["admin"])
+        self.assertFalse(plan.build(hw("tomas"), {"claude": "pro", "admin": False}, TIERS)["admin"])
+        self.assertFalse(plan.build(hw("tomas"), {"claude": "pro", "autostart": False}, TIERS)["admin"])
+        code, out = self.run_cli("install", "--yes", "--lang", "cs", "--claude", "pro", "--chatgpt", "none", "--no-start", "--no-admin")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Automatické spuštění: ano, bez práv správce", out)
+        code, out = self.run_cli("install", "--yes", "--lang", "cs", "--claude", "pro", "--chatgpt", "none", "--no-start")
+        self.assertIn("Automatické spuštění: jako správce", out)
+
+    def test_uninstall_removes_admin_task(self):
+        from orion_setup import main as m
+        fake = os.path.join(tempfile.mkdtemp(), "hw.json")
+        json.dump(hw("tomas"), open(fake, "w"))
+        args = m.parse_args(["uninstall", "--dry-run", "--yes", "--fake-hw", fake, "--root", ROOT])
+        ctx = m.Context(ROOT, args, __import__("logging").getLogger("dry"))
+        ctx.ui.yes_no = lambda *a, **k: True
+        m.cmd_uninstall(ctx)
+        joined = "\n".join(ctx.sys.commands)
+        self.assertIn("admin-autostart-orion.ps1 -TaskName", joined)
+        self.assertIn("-Remove", joined)
+        self.assertIn('/Delete /F /TN "Jarvis LoRA"', joined)
+
+    def test_learning_task_name_follows_the_hub(self):
+        from orion_setup import main as m
+        hub = tempfile.mkdtemp()
+        open(os.path.join(hub, "lora_schedule.py"), "w").write('TASK = "ORION LoRA"\n')
+        self.assertEqual(m.hub_lora_task(hub), "ORION LoRA")
+        self.assertEqual(m.hub_lora_task(tempfile.mkdtemp()), m.LORA_TASK)
 
     def test_plan_command(self):
         code, out = self.run_cli("plan", "--claude", "api", "--chatgpt", "api")
@@ -342,12 +376,13 @@ class DryRun(unittest.TestCase):
 class Scripts(unittest.TestCase):
     def test_bootstrap_is_ascii(self):
         """`irm | iex` and Windows PowerShell 5.1 read an ASCII script without surprises."""
-        for name in ["install.ps1", "scripts/start-jarvis.ps1", "scripts/stop-jarvis.ps1", "scripts/update-jarvis.ps1"]:
+        for name in ["install.ps1", "scripts/start-orion.ps1", "scripts/stop-orion.ps1", "scripts/update-orion.ps1",
+                     "scripts/admin-autostart-orion.ps1"]:
             data = open(os.path.join(INSTALLER, name), "rb").read()
             self.assertTrue(all(b < 128 for b in data), name)
 
     def test_nsis_script_lists_files(self):
-        nsi = open(os.path.join(INSTALLER, "JarvisSetup.nsi"), encoding="utf-8").read()
+        nsi = open(os.path.join(INSTALLER, "ORIONSetup.nsi"), encoding="utf-8").read()
         self.assertIn("install.ps1", nsi)
         self.assertIn("-Bundle", nsi)
 

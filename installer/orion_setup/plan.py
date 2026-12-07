@@ -18,7 +18,7 @@ PYTHON_ENV_GB = 12  # .venv with PyTorch (CUDA) and the 2023 model libraries, pl
 CLAUDE_CHOICES = ["none", "free", "pro", "max5", "max20", "api"]
 CHATGPT_CHOICES = ["none", "free", "go", "plus", "pro", "api"]
 CLAUDE_USABLE = {"pro", "max5", "max20", "api"}  # Claude Free has no Claude Code
-CHATGPT_CLI = {"free", "go", "plus", "pro", "api"}  # Free/Go are tried; Jarvis sets ChatGPT aside if the plan cannot use Codex
+CHATGPT_CLI = {"free", "go", "plus", "pro", "api"}  # Free/Go are tried; ORION sets ChatGPT aside if the plan cannot use Codex
 
 
 def pick(table, value):
@@ -29,12 +29,12 @@ def pick(table, value):
 
 
 def load_tiers(server_dir):
-    """Use the server's own tables (tiers.py) so the installer pulls what Jarvis will ask for."""
+    """Use the server's own tables (tiers.py) so the installer pulls what ORION will ask for."""
     import importlib.util
     path = os.path.join(server_dir, "tiers.py")
     if not os.path.exists(path):
         return None
-    spec = importlib.util.spec_from_file_location("jarvis_tiers", path)
+    spec = importlib.util.spec_from_file_location("orion_tiers", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -97,9 +97,9 @@ def install_dir_default(hw):
     """The code and the Python environment: the system drive if it has room, else the fast drive."""
     system = next((d for d in hw.get("disks", []) if d["letter"] == hw.get("system_drive", "C")), None)
     if system is None or system["free_gb"] >= PYTHON_ENV_GB + 8:
-        return f"{hw.get('system_drive', 'C')}:\\Jarvis"
+        return f"{hw.get('system_drive', 'C')}:\\ORION"
     roomy = max(hw.get("disks", []), key=lambda d: (d["kind"] == "SSD", d["free_gb"]), default=None)
-    return f"{roomy['letter']}:\\Jarvis" if roomy else f"{hw.get('system_drive', 'C')}:\\Jarvis"
+    return f"{roomy['letter']}:\\ORION" if roomy else f"{hw.get('system_drive', 'C')}:\\ORION"
 
 
 def build(hw, answers, tiers=None):
@@ -125,15 +125,15 @@ def build(hw, answers, tiers=None):
     tier = answers.get("tier") or "auto"
     if tier == "auto":
         tier = expert_tier(hw, room)
-    fast_dir = f"{fast['letter']}:\\Jarvis\\models" if fast else os.path.join(install_dir, "models")
-    slow_dir = f"{slow['letter']}:\\Jarvis\\models" if slow else None
+    fast_dir = f"{fast['letter']}:\\ORION\\models" if fast else os.path.join(install_dir, "models")
+    slow_dir = f"{slow['letter']}:\\ORION\\models" if slow else None
     # Ollama's models on the fast drive; Windows' own default (user folder) if that is the system drive.
     system = hw.get("system_drive", "C")
-    ollama_dir = None if not fast or fast["letter"] == system else f"{fast['letter']}:\\Jarvis\\ollama"
+    ollama_dir = None if not fast or fast["letter"] == system else f"{fast['letter']}:\\ORION\\ollama"
     ollama_models = [m for m in [text_model, vision_model] if m]
     needs_build_tools = True  # espnet/asteroid may compile; installed only if pip fails without them
     return {
-        "name": answers.get("name") or "Jarvis",
+        "name": answers.get("name") or "ORION",
         "language": answers.get("language", "cs"),
         "claude": claude, "chatgpt": chatgpt,
         "primary_provider": primary_provider(claude, chatgpt),
@@ -141,6 +141,8 @@ def build(hw, answers, tiers=None):
         "install_codex": chatgpt in CHATGPT_CLI,
         "iphone": bool(answers.get("iphone")),
         "autostart": answers.get("autostart", True),
+        # start as administrator at sign-in (Task Scheduler, highest privileges): on unless opted out
+        "admin": bool(answers.get("autostart", True) and answers.get("admin", True)),
         "hub": answers.get("hub", True),
         "finetune": bool(answers.get("finetune")) and bool(hw.get("cuda")),
         "cuda": bool(hw.get("cuda")),
@@ -170,7 +172,7 @@ def summary(plan, t):
         t("Kdo řídí", "Who leads") + f": {provider}",
         t("Lokální model", "Local model") + f": {plan['local_model']}" + (f" + {plan['vision_model']}" if plan["vision_model"] else ""),
         t("Expertní modely", "Expert models") + f": {tiers[plan['tier']]} (~{plan['space_gb']['models']} GB)",
-        t("Složka Jarvise", "Jarvis folder") + f": {plan['install_dir']}",
+        t("Složka ORIONa", "ORION folder") + f": {plan['install_dir']}",
         t("Modely (rychlý disk)", "Models (fast drive)") + f": {plan['fast_dir']}",
     ]
     if plan["slow_dir"]:
@@ -178,6 +180,9 @@ def summary(plan, t):
     if plan["ollama_dir"]:
         lines.append(t("Modely Ollamy", "Ollama models") + f": {plan['ollama_dir']}")
     lines.append(t("Výpočty na", "Runs on") + ": " + ("GPU (CUDA)" if plan["cuda"] else t("procesoru (bez NVIDIA grafiky)", "the CPU (no NVIDIA GPU)")))
+    if plan.get("autostart"):
+        lines.append(t("Automatické spuštění", "Autostart") + ": " + (t("jako správce (plné ovládání PC)", "as administrator (full PC control)")
+                                                                    if plan.get("admin") else t("ano, bez práv správce", "yes, without administrator rights")))
     lines.append(t("Učení lokálního modelu", "Local model learning") + ": " + (t("zapnuté (při nečinnosti PC)", "on (while the PC is idle)") if plan.get("finetune") else t("vypnuté", "off")))
     total = sum(plan["space_gb"].values())
     lines.append(t(f"Místo na disku celkem: asi {total:.0f} GB", f"Disk space in total: about {total:.0f} GB"))

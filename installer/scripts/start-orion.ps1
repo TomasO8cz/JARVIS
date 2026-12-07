@@ -1,14 +1,14 @@
-# Starts Jarvis in the background: Ollama, the model server (8005), the main server (8004),
+# Starts ORION in the background: Ollama, the model server (8005), the main server (8004),
 # the web window (9999) and, if set up, the iPhone connector (8010). Already running parts are left alone.
-#   start-jarvis.ps1          (autostart: starts quietly)
-#   start-jarvis.ps1 -Open    (desktop icon: also opens the chat window)
+#   start-orion.ps1          (autostart: starts quietly)
+#   start-orion.ps1 -Open    (desktop icon: also opens the chat window)
 # Settings come from hugginggpt\server\data\installer\launch.json, written by the installer.
 param([switch]$Open)
 $ErrorActionPreference = "Continue"
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $launchFile = Join-Path $root "hugginggpt\server\data\installer\launch.json"
 if (-not (Test-Path $launchFile)) {
-    Write-Host "Jarvis is not installed yet: run installer\install.ps1"
+    Write-Host "ORION is not installed yet: run installer\install.ps1"
     exit 1
 }
 $launch = Get-Content $launchFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -45,9 +45,9 @@ if (-not (Up "http://127.0.0.1:8005/running")) {
     Wait-Up "http://127.0.0.1:8005/running" 180 | Out-Null
 }
 
-# 3) Jarvis itself
+# 3) ORION itself
 if (-not (Up "http://127.0.0.1:8004/mode") -and -not (Up "http://127.0.0.1:8004/tasks")) {
-    Start-Hidden "jarvis" $launch.python @("awesome_chat.py", "--config", "`"$($launch.config)`"", "--mode", "server") $launch.server
+    Start-Hidden "orion" $launch.python @("awesome_chat.py", "--config", "`"$($launch.config)`"", "--mode", "server") $launch.server
 }
 
 # 4) web window

@@ -13,8 +13,28 @@ as a training example in the chat format that fine-tuning tools for local models
 import json
 import os
 import random
+import re
 import threading
 import time
+
+# Saved examples the local model is shown again as worked examples (few-shot): what the
+# leading model wrote or corrected. Approved local answers are good too, but add less.
+RECALL_SOURCES = ("claude", "chatgpt", "claude_correction", "chatgpt_correction")
+WORD = re.compile(r"\w+", re.UNICODE)
+
+
+def last_user_text(messages):
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            content = m.get("content")
+            if isinstance(content, list):
+                content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
+            return content or ""
+    return ""
+
+
+def words(text):
+    return {w.lower() for w in WORD.findall(text or "") if len(w) > 2}
 
 
 class LearningStore:
@@ -33,11 +53,66 @@ class LearningStore:
         self.logger = logger
         self.lock = threading.Lock()
         self.stats = self._load_stats()
+        self.recall_examples = settings.get("recall_examples", 2)  # worked examples shown to the local model
+        self.recall_min_similarity = settings.get("recall_min_similarity", 0.25)
+        self.recall_max_chars = settings.get("recall_max_chars", 1500)
+        self.index = {}  # stage -> [(words, question, answer)]
+        self._load_index()
+
+    def _load_index(self):
+        if not os.path.isdir(self.dataset_dir):
+            return
+        for name in os.listdir(self.dataset_dir):
+            if not name.endswith(".jsonl"):
+                continue
+            stage = name[:-len(".jsonl")]
+            try:
+                with open(os.path.join(self.dataset_dir, name), "r", encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            example = json.loads(line)
+                        except ValueError:
+                            continue
+                        self._add_to_index(stage, example["messages"][:-1], example["messages"][-1]["content"], example.get("source"))
+            except OSError:
+                continue
+
+    def _add_to_index(self, stage, messages, answer, source):
+        if source not in RECALL_SOURCES or not isinstance(answer, str):
+            return
+        question = last_user_text(messages)
+        if question:
+            self.index.setdefault(stage, []).append((words(question), question, answer))
+
+    def similar_examples(self, stage, messages):
+        """The saved examples most like this request, as (question, answer), most similar first."""
+        if not self.enabled or not self.recall_examples:
+            return []
+        query = words(last_user_text(messages))
+        if not query:
+            return []
+        scored = []
+        with self.lock:
+            for example_words, question, answer in self.index.get(stage, []):
+                union = query | example_words
+                score = len(query & example_words) / len(union) if union else 0.0
+                if score >= self.recall_min_similarity and question != last_user_text(messages):
+                    scored.append((score, question, answer))
+        scored.sort(key=lambda x: -x[0])
+        picked, seen = [], set()
+        for _, question, answer in scored:
+            if question in seen:
+                continue
+            seen.add(question)
+            picked.append((question[:self.recall_max_chars], answer[:self.recall_max_chars]))
+            if len(picked) == self.recall_examples:
+                break
+        return picked
 
     def _load_stats(self):
         if os.path.exists(self.stats_file):
             try:
-                with open(self.stats_file, "r") as f:
+                with open(self.stats_file, "r", encoding="utf-8") as f:
                     return json.load(f)
             except (OSError, ValueError):
                 self.logger.warning(f"Cannot read {self.stats_file}, starting the local model statistics again.")
@@ -46,7 +121,7 @@ class LearningStore:
     def _save_stats(self):
         os.makedirs(os.path.dirname(self.stats_file) or ".", exist_ok=True)
         tmp = self.stats_file + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.stats, f, indent=2)
         os.replace(tmp, self.stats_file)
 
@@ -90,5 +165,6 @@ class LearningStore:
         }
         with self.lock:
             os.makedirs(self.dataset_dir, exist_ok=True)
-            with open(os.path.join(self.dataset_dir, f"{stage}.jsonl"), "a") as f:
+            with open(os.path.join(self.dataset_dir, f"{stage}.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(example, ensure_ascii=False) + "\n")
+            self._add_to_index(stage, messages, answer, source)

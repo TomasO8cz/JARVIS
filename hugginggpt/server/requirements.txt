@@ -30,3 +30,4 @@ python-pptx>=1.0.0
 tzdata  # time zones on Windows
 winrt-Windows.Media.Control; sys_platform == "win32"  # optional: control any media player
 winrt-Windows.Foundation; sys_platform == "win32"
+psutil>=5.9.0  # free-RAM check for on-demand model loading

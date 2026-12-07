@@ -170,3 +170,8 @@ hugginggpt/server/data/distill/
 hugginggpt/server/data/apps/
 hugginggpt/server/data/pc/
 hugginggpt/server/logs/
+
+# Jarvis Hub: this PC's settings and their backups, the running Hub's address
+hugginggpt/server/configs/config.user.yaml
+hugginggpt/server/configs/backups/
+hugginggpt/hub/.hub_instance.json

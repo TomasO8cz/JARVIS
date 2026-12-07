@@ -144,6 +144,8 @@ Sign in once on the PC: `python apps_setup.py login google`, `login microsoft`, 
 
 **PC control** (`pc_control` in `config.pc.yaml`): files and folders, programs, sound, brightness, Wi-Fi, power, display and Windows settings, clipboard, screenshots, commands, and any app through the screen with mouse and keyboard. Reversible steps run on their own and can be undone ("vrať to"); irreversible ones wait for "ano <code>" from the PC or the iPhone; Windows, program and JARVIS folders are never changed; every step is logged. Check it on the PC with `python pc_selftest.py`. Guide: [PC_NAVOD.md](PC_NAVOD.md) (Czech), [PC_GUIDE.md](PC_GUIDE.md) (English).
 
+**Jarvis Hub** (`hub/`): one app for every setting above, with status, sign-ins, the PC action log with undo, iPhone access, updates and backups of the settings. Open the "Jarvis Hub" shortcut or run `pythonw hub/hub.py`. See [hub/README.md](hub/README.md).
+
 Now you can access Jarvis' services by the Web API. 
 
 + `/hugginggpt` --method `POST`, access the full service.

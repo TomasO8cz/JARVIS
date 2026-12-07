@@ -97,7 +97,8 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
   direct_answers: true # when only apps were used, answer with what they did (no extra Claude call)
   # Remove a task to switch it off. onedrive and todo need `microsoft.client_id`; the google-* tasks need `google.enabled`.
   tasks: [music-control, calendar, email-to-calendar, email, onedrive, todo, excel, word, powerpoint,
-          google-drive, google-sheets, google-docs, google-slides, open-app]
+          google-drive, google-sheets, google-docs, google-slides, open-app,
+          icloud-photos, icloud-drive, contacts, iphone-notifications, iphone-send, phone-call]
   google: # Gmail, Google Calendar, Drive, Docs, Sheets, Slides
     enabled: true
     client_file: data/apps/google_client.json # OAuth client "Desktop app" from Google Cloud Console
@@ -107,7 +108,7 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
     tenant: common # common = personal and work accounts; consumers = personal only
     calendar_id: # empty = your main Outlook calendar
   calendar:
-    providers: [google, microsoft] # first = where new events go unless you say "v Outlooku"/"v Googlu"; remove one you do not use
+    providers: [google, microsoft] # first = where new events go unless you say "v Outlooku"/"v Googlu"/"v iCloudu"; add icloud for the iPhone calendar
     default_duration_minutes: 60
   mail:
     providers: [google, microsoft]
@@ -129,6 +130,23 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
     save_folder: # new files on the PC; empty = Documents\<assistant_name>
     onedrive_folder: # empty = a folder named like the assistant (assistant_name); new files go here on OneDrive when Microsoft is connected, unless you say "na PC"
     folders: [] # where to look for .docx/.pptx on the PC; empty = the Excel folders
+  icloud: # iCloud Calendar + Contacts (CalDAV/CardDAV), Photos + Drive (folders of iCloud for Windows); see ICLOUD_IPHONE_NAVOD.md
+    enabled: false # true after: python apps_setup.py login icloud (Apple ID + app-specific password)
+    apple_id: # your Apple ID e-mail (else asked at login)
+    calendar: # iCloud calendar for new events, e.g. "Domů"; empty = the first one
+    read_calendars: [] # calendars to read; empty = all
+    photos_folder: # empty = Pictures\iCloud Photos\Photos (iCloud for Windows)
+    drive_folder: # empty = %USERPROFILE%\iCloudDrive
+    send_folder: # folder in iCloud Drive for files sent to the iPhone; empty = the assistant's name
+  iphone: # messages, calls and notifications through Microsoft Phone Link + Apple Shortcuts
+    watch: true # copy new iPhone notifications from Windows into data/apps/iphone_inbox.jsonl
+    poll_seconds: 15
+    keep_days: 14 # how long JARVIS remembers messages and notifications
+    all_windows_notifications: false # true = also notifications of PC apps, not only the iPhone
+    send_via: shortcut # shortcut = the iPhone sends it (shortcut "Jarvis odeslat"); phone-link = opens the message in Phone Link
+    default_country_prefix: "+420"
+    contacts: {} # names without iCloud Contacts, e.g. {"máma": "+420777000000"}
+    bridge_port: 8011 # iphone_bridge.py for Apple Shortcuts (only 127.0.0.1; Tailscale brings it to the iPhone)
   launcher:
     aliases: {} # your own names, e.g. {"hra": "C:\\Games\\Hra\\hra.exe", "bankovnictví": "https://..."}
 dev: false

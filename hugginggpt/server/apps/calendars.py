@@ -181,9 +181,11 @@ PROVIDERS = {"google": GoogleCalendar, "microsoft": OutlookCalendar}
 
 
 def make_calendars(settings, tz):
+    from .icloud import ICloudCalendar  # iCloud (CalDAV); imported here to avoid a cycle
+    providers = {**PROVIDERS, "icloud": ICloudCalendar}
     names = (settings.get("calendar") or {}).get("providers") or ["google"]
-    unknown = [n for n in names if n not in PROVIDERS]
+    unknown = [n for n in names if n not in providers]
     if unknown:
-        raise AppError(tr(f"Neznámý kalendář v apps.calendar.providers: {unknown} (povoleno: google, microsoft)",
-                          f"Unknown calendar in apps.calendar.providers: {unknown} (allowed: google, microsoft)"))
-    return {n: PROVIDERS[n](settings, tz) for n in names}
+        raise AppError(tr(f"Neznámý kalendář v apps.calendar.providers: {unknown} (povoleno: google, microsoft, icloud)",
+                          f"Unknown calendar in apps.calendar.providers: {unknown} (allowed: google, microsoft, icloud)"))
+    return {n: providers[n](settings, tz) for n in names}

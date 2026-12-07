@@ -17,7 +17,7 @@ Reply with ONLY a JSON object, one of:
 {{"action": "create", "title": str, "start": ISO, "end": ISO or null, "all_day": bool, "location": str, "description": str, "reminder_minutes": int or null}}
 {{"action": "update", "match": {{"query": title words, "start": ISO, "end": ISO}}, "changes": {{"title"?, "start"?, "end"?, "all_day"?, "location"?, "description"?}}}}
 {{"action": "delete", "match": {{"query": title words, "start": ISO, "end": ISO}}}}
-Optional for every action: "provider": one of {providers} when the user names a calendar (Google / Outlook).
+Optional for every action: "provider": one of {providers} when the user names a calendar (Google / Outlook / iCloud or "iPhone kalendář" = icloud).
 Rules: ISO means "YYYY-MM-DDTHH:MM" local time. Resolve relative dates ("zítra", "v pátek", "příští týden") from now; a weekday without "příští" is the next such day (today counts if the time is still ahead).
 For "list" without a range use today 00:00 to the end of today; "tento týden" is now until Sunday 23:59.
 For "create" without an end, use null (the default length is applied). All-day events: "all_day": true, "start" is the first day and "end" the last day (inclusive, "YYYY-MM-DD") or null for one day.

@@ -3,6 +3,8 @@
     python apps_setup.py login google      # Gmail, Google Calendar, Drive, Docs, Sheets, Slides
     python apps_setup.py login microsoft   # Outlook mail and calendar, OneDrive, To Do, Excel online
     python apps_setup.py login spotify     # Spotify (Premium needed to control playback)
+    python apps_setup.py login icloud      # iCloud Calendar and Contacts (Apple ID + app-specific password)
+    python apps_setup.py logout icloud     # forget the iCloud password on this PC
     python apps_setup.py check             # read-only test of every connected app
     python apps_setup.py try "co mám zítra v kalendáři"   # run one request through the apps (needs Claude Code)
 
@@ -49,8 +51,40 @@ def login(name, settings):
         auth = music.auth_manager(open_browser=True)
         auth.get_access_token()
         print(tr("Spotify je připojené.", "Spotify is connected."))
+    elif name == "icloud":
+        login_icloud(settings)
     else:
-        raise AppError(tr("Neznámá služba. Použij: google, microsoft nebo spotify.", "Unknown service. Use: google, microsoft or spotify."))
+        raise AppError(tr("Neznámá služba. Použij: google, microsoft, spotify nebo icloud.", "Unknown service. Use: google, microsoft, spotify or icloud."))
+
+
+def login_icloud(settings):
+    import getpass
+    from apps import icloud, icloud_auth
+    print(tr("iCloud: použij Apple ID a HESLO PRO APLIKACE (ne své heslo k Apple ID).\n"
+             "Vytvoříš ho na https://account.apple.com -> Přihlášení a zabezpečení -> Hesla pro aplikace (název třeba JARVIS).\n"
+             "Toto heslo umí jen Kalendář a Kontakty; zrušíš ho tamtéž kdykoli.",
+             "iCloud: use your Apple ID and an APP-SPECIFIC PASSWORD (not your Apple ID password).\n"
+             "Make one at https://account.apple.com -> Sign-In and Security -> App-Specific Passwords (name it e.g. JARVIS).\n"
+             "It can only reach Calendar and Contacts; you can revoke it there at any time."))
+    user = icloud_auth.apple_id(settings) or input("Apple ID (e-mail): ").strip()
+    password = getpass.getpass(tr("Heslo pro aplikace (xxxx-xxxx-xxxx-xxxx): ", "App-specific password (xxxx-xxxx-xxxx-xxxx): ")).strip()
+    if not icloud_auth.check_password_format(password):
+        print(tr("Pozor: heslo pro aplikace má tvar xxxx-xxxx-xxxx-xxxx (16 písmen). Zkouším ho i tak.",
+                 "Note: an app-specific password looks like xxxx-xxxx-xxxx-xxxx (16 letters). Trying it anyway."))
+    where = icloud_auth.save(settings, user, password)
+    try:
+        import zoneinfo
+        cal = icloud.ICloudCalendar(settings, zoneinfo.ZoneInfo(settings.get("timezone") or "Europe/Prague"))
+        names = [cal._name(c) for c in cal.calendars()]
+        contacts = icloud.ICloudContacts(settings).fetch()
+    except Exception:
+        icloud_auth.forget(settings)
+        raise
+    print(tr(f"iCloud je připojený ({user}). Kalendáře: {', '.join(names)}. Kontaktů: {len(contacts)}. Heslo uloženo: {where}.",
+             f"iCloud is connected ({user}). Calendars: {', '.join(names)}. Contacts: {len(contacts)}. Password stored in: {where}."))
+    if not (settings.get("icloud") or {}).get("enabled"):
+        print(tr("Teď v configu nastav apps.icloud.enabled: true a do apps.calendar.providers přidej icloud.",
+                 "Now set apps.icloud.enabled: true in the config and add icloud to apps.calendar.providers."))
 
 
 def check(settings):
@@ -82,6 +116,24 @@ def check(settings):
         from apps import ms_auth
         step("OneDrive", lambda: tr("OneDrive dostupný, ", "OneDrive available, ") + str(ms_auth.graph(settings, "GET", "/me/drive", params={"$select": "quota"}).get("quota", {}).get("state", "ok")))
         step("Microsoft To Do", lambda: (lambda n: tr(f"{n} seznamů úkolů", f"{n} task lists"))(len(ms_auth.graph(settings, "GET", "/me/todo/lists").get("value", []))))
+    if hub.icloud:
+        step(tr("iCloud kontakty", "iCloud contacts"), lambda: tr(f"{len(hub.part('icloud-contacts').fetch())} kontaktů", f"{len(hub.part('icloud-contacts').fetch())} contacts"))
+    if "icloud-photos" in hub.tasks:
+        from apps import icloud_files
+        step(tr("iCloud Fotky", "iCloud Photos"), lambda: icloud_files.photos_folder(settings) + tr(f" ({len(hub.part('icloud-photos').items())} položek)", f" ({len(hub.part('icloud-photos').items())} items)"))
+    if "icloud-drive" in hub.tasks:
+        from apps import icloud_files  # noqa: F811
+        step("iCloud Drive", lambda: icloud_files.drive_folder(settings))
+    if "iphone-notifications" in hub.tasks:
+        from apps import phone
+        def phone_link():
+            if sys.platform != "win32":
+                return tr("mimo Windows", "not on Windows")
+            if not phone.phone_link_installed():
+                raise AppError(tr("Propojení s telefonem (Phone Link) není nainstalované", "Phone Link is not installed"))
+            items = hub.part("iphone-reader").read()
+            return tr(f"Phone Link nainstalovaný, {len(items)} oznámení z iPhonu ve Windows", f"Phone Link installed, {len(items)} iPhone notifications in Windows")
+        step(tr("iPhone přes Phone Link", "iPhone via Phone Link"), phone_link)
     music = hub.part("music-control")
     if music.spotify_enabled():
         step("Spotify", lambda: tr("zařízení: ", "devices: ") + (", ".join(d["name"] for d in music.spotify().devices().get("devices", [])) or tr("žádné (otevři Spotify)", "none (open Spotify)")))
@@ -112,7 +164,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default="configs/config.pc.yaml")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("login").add_argument("service", choices=["google", "microsoft", "spotify"])
+    sub.add_parser("login").add_argument("service", choices=["google", "microsoft", "spotify", "icloud"])
+    sub.add_parser("logout").add_argument("service", choices=["icloud"])
     sub.add_parser("check")
     sub.add_parser("try").add_argument("text")
     options = parser.parse_args()
@@ -121,6 +174,10 @@ def main():
     try:
         if options.command == "login":
             login(options.service, settings)
+        elif options.command == "logout":
+            from apps import icloud_auth
+            icloud_auth.forget(settings)
+            print(tr("Heslo k iCloudu je z PC smazané. Na account.apple.com ho můžeš i zrušit.", "The iCloud password is removed from this PC. You can also revoke it at account.apple.com."))
         elif options.command == "check":
             sys.exit(0 if check(settings) else 1)
         else:

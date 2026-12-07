@@ -28,7 +28,14 @@ TASKS = {
     "google-docs": "create, read, open or add text to a Google Docs document",
     "google-slides": "create (with content), read or open a Google Slides presentation",
     "open-app": "open an app, folder or web page on the PC",
+    "icloud-photos": "show, count or open the user's iPhone photos and videos (iCloud Photos)",
+    "icloud-drive": "find or open files in iCloud Drive, or send a PC file to the iPhone through iCloud Drive",
+    "contacts": "look up a phone number, e-mail or birthday in the user's iPhone contacts (iCloud)",
+    "iphone-notifications": "what came to the iPhone: texts/iMessages, calls, missed calls, app notifications (who wrote, what)",
+    "iphone-send": "send a text/iMessage from the iPhone to someone, or confirm/cancel a message JARVIS prepared",
+    "phone-call": "call someone from the iPhone",
 }
+ICLOUD_ONLY = {"contacts"}
 MICROSOFT_ONLY = {"onedrive", "todo"}
 GOOGLE_ONLY = {"google-drive", "google-sheets", "google-docs", "google-slides"}
 
@@ -44,11 +51,14 @@ class AppHub:
         self.state = StateStore(f"{self.settings['data_dir']}/state.json")
         self.microsoft = bool((self.settings.get("microsoft") or {}).get("client_id"))
         self.google = bool((self.settings.get("google") or {}).get("enabled", True))
+        self.icloud = bool((self.settings.get("icloud") or {}).get("enabled", False))
         wanted = self.settings.get("tasks") or list(TASKS)
         self.tasks = [t for t in wanted if t in TASKS and (t not in MICROSOFT_ONLY or self.microsoft)
-                      and (t not in GOOGLE_ONLY or self.google)]
+                      and (t not in GOOGLE_ONLY or self.google) and (t not in ICLOUD_ONLY or self.icloud)]
         self._parts = {}
         self.pending = None  # an irreversible step waiting for the user's "yes": {"run", "until"}
+        # Other parts of JARVIS (e.g. notification modes) can add a callback(item) for each new iPhone item.
+        self.notification_hooks = []
 
     # Connectors are built on first use, so a missing sign-in only affects that app.
     def part(self, name):
@@ -86,6 +96,37 @@ class AppHub:
             elif name in ("word", "powerpoint"):
                 from .office_docs import PowerPoint, Word
                 self._parts[name] = (Word if name == "word" else PowerPoint)(self.settings)
+            elif name == "icloud-contacts":
+                from .icloud import ICloudContacts
+                self._parts[name] = ICloudContacts(self.settings)
+            elif name == "contacts":
+                from .icloud import ContactsTask
+                self._parts[name] = ContactsTask(self.part("icloud-contacts"))
+            elif name == "icloud-photos":
+                from .icloud_files import Photos
+                self._parts[name] = Photos(self.settings, self.tz)
+            elif name == "icloud-drive":
+                from .icloud_files import Drive
+                self._parts[name] = Drive(self.settings)
+            elif name == "iphone-inbox":
+                from .phone import Inbox
+                self._parts[name] = Inbox(self.settings, self.tz)
+            elif name == "iphone-reader":
+                from .phone import NotificationReader
+                self._parts[name] = NotificationReader(self.settings, self.tz)
+            elif name == "iphone-outbox":
+                from .phone import Outbox
+                self._parts[name] = Outbox(self.settings)
+            elif name == "iphone-notifications":
+                from .phone import Notifications
+                self._parts[name] = Notifications(self.settings, self.tz, self.part("iphone-reader"), self.part("iphone-inbox"))
+            elif name == "iphone-send":
+                from .phone import Messages
+                contacts = self.part("icloud-contacts") if self.icloud else None
+                self._parts[name] = Messages(self.settings, self.tz, self.state, contacts, self.part("iphone-outbox"))
+            elif name == "phone-call":
+                from .phone import Calls
+                self._parts[name] = Calls(self.part("iphone-send"))
             elif name == "open-app":
                 from .windows_apps import Launcher
                 self._parts[name] = Launcher(self.settings)
@@ -101,10 +142,19 @@ class AppHub:
                 'into args "text" (one task per app action; never split one app action into several tasks). '
                 "Prefer an app task over a model task whenever the request is about music, the calendar, e-mail, files, "
                 "tasks, Excel, Word, PowerPoint, Google Drive/Docs/Sheets/Slides or opening something on the PC. "
-                "When the user names Word, PowerPoint, Excel or OneDrive use the Microsoft tasks; when they name Google, use the Google tasks.")
+                "When the user names Word, PowerPoint, Excel or OneDrive use the Microsoft tasks; when they name Google, use the Google tasks. "
+                "The iPhone tasks: messages, calls and notifications that came to the phone -> iphone-notifications; writing a text -> iphone-send "
+                "(also when the user only answers \"pošli\"/\"ano\"/\"zruš\" to a message JARVIS prepared); iPhone photos -> icloud-photos; "
+                "the iPhone (iCloud) calendar is the calendar task.")
 
     def planner_demos(self):
         demos = []
+        if "iphone-notifications" in self.tasks:
+            demos += [{"role": "user", "content": "co mi psala máma?"},
+                      {"role": "assistant", "content": '[{"task": "iphone-notifications", "id": 0, "dep": [-1], "args": {"text": "co mi psala máma?"}}]'}]
+        if "iphone-send" in self.tasks:
+            demos += [{"role": "user", "content": "napiš Petrovi, že přijdu o 10 minut později"},
+                      {"role": "assistant", "content": '[{"task": "iphone-send", "id": 0, "dep": [-1], "args": {"text": "napiš Petrovi, že přijdu o 10 minut později"}}]'}]
         if "music-control" in self.tasks:
             demos += [{"role": "user", "content": "pusť něco od Queen"},
                       {"role": "assistant", "content": '[{"task": "music-control", "id": 0, "dep": [-1], "args": {"text": "pusť něco od Queen"}}]'}]
@@ -118,7 +168,25 @@ class AppHub:
         return demos
 
     def quick(self, text):
-        """Short music commands ("další", "pauza") run at once, without any LLM call."""
+        """Short music commands ("další", "pauza") and "pošli"/"zruš" for a prepared text run at once, without any LLM call."""
+        if "iphone-send" in self.tasks and self.state.get("iphone", "pending"):
+            from .calendars import _fold
+            folded = _fold(text).strip(" .!").replace(",", "")
+            confirm = folded in ("posli", "posli to", "ano", "jo", "ano posli", "ano posli to", "odesli", "odesli to",
+                                 "send", "send it", "yes", "yes send")
+            cancel = folded in ("zrus", "zrus to", "ne", "neposilej", "neposilej to", "cancel", "no", "don't send", "dont send")
+            if not (confirm or cancel):
+                # A prepared text is sent only on a clear answer right after the question.
+                self.state.put("iphone", "pending", None)
+            else:
+                part = self.part("iphone-send")
+                if confirm:
+                    try:
+                        return part.confirm()
+                    except AppError as e:
+                        return {"error": str(e)}
+                self.state.put("iphone", "pending", None)
+                return {"generated text": tr("Dobře, zprávu neposílám.", "OK, I won't send the message.")}
         if "music-control" not in self.tasks or len(text.split()) > 4:
             return None
         from .music import quick_action
@@ -173,6 +241,23 @@ class AppHub:
             return {"error": tr(f"{task} selhalo: {e}", f"{task} failed: {e}")}
 
     def start_background(self, llm_factory):
+        watchers = []
+        phone = self.settings.get("iphone") or {}
+        if "iphone-notifications" in self.tasks and phone.get("watch", True):
+            import sys
+            if sys.platform == "win32":
+                try:
+                    from .phone import PhoneWatcher
+                    watcher = PhoneWatcher(self.part("iphone-reader"), self.part("iphone-inbox"),
+                                           float(phone.get("poll_seconds", 15)), self.logger, self.notification_hooks)
+                    watcher.start()
+                    watchers.append(watcher)
+                except Exception as e:
+                    self.logger.warning(f"iPhone watcher did not start: {e}")
+        email_watcher = self._start_email_watcher(llm_factory)
+        return [w for w in watchers + [email_watcher] if w is not None] or None
+
+    def _start_email_watcher(self, llm_factory):
         if "email-to-calendar" in self.tasks and ((self.settings.get("email_to_calendar") or {}).get("watch") or {}).get("enabled"):
             try:
                 return self.part("email-to-calendar").start_watcher(llm_factory)

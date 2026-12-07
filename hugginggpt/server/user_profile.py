@@ -20,8 +20,11 @@ EXTRACT_INSTRUCTION = (
     "services they use, how they want things done. Ignore one-off requests and anything sensitive such "
     "as passwords, health or bank details. If the user asks to forget something, list it under forget. "
     "Also give a one-word topic of the request in English (e.g. music, calendar, email, weather, files, "
-    "coding, chat). Reply with only JSON: "
-    '{"remember": ["short fact in the user\'s language", ...], "forget": ["...", ...], "topic": "word"}\n\n'
+    "coding, chat). If something went wrong (the problems listed below, or the user says the previous "
+    "answer was wrong or not what they wanted), write one short, general lesson for next time in the "
+    "user's language; otherwise leave lesson empty. Reply with only JSON: "
+    '{"remember": ["short fact in the user\'s language", ...], "forget": ["...", ...], "topic": "word", "lesson": ""}\n\n'
+    "Previous answer of the assistant: {previous}\nProblems during this request: {problems}\n"
     "User: {question}\nAssistant: {answer}"
 )
 DAY_PARTS = [(5, "morning"), (12, "afternoon"), (18, "evening"), (23, "night")]
@@ -45,6 +48,7 @@ class ProfileStore:
         self.enabled = settings.get("enabled", True)
         self.path = settings.get("file", "data/profile.json")
         self.max_facts = settings.get("max_facts", 60)
+        self.max_lessons = settings.get("max_lessons", 40)
         self.min_habit_count = settings.get("min_habit_count", 3)
         self.logger = logger
         self.lock = threading.Lock()
@@ -96,6 +100,21 @@ class ProfileStore:
             self.logger.info(f"profile: forgot {removed} fact(s) about '{what}'")
         return removed
 
+    # --- lessons from mistakes -----------------------------------------------------------
+    def add_lesson(self, lesson):
+        lesson = (lesson or "").strip()
+        if not lesson or len(lesson) > 300:
+            return False
+        with self.lock:
+            lessons = self.data.setdefault("lessons", [])
+            if any(normalize(l["text"]) == normalize(lesson) for l in lessons):
+                return False
+            lessons.append({"text": lesson, "time": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            del lessons[:-self.max_lessons]
+            self._save()
+        self.logger.info(f"profile: learned the lesson '{lesson}'")
+        return True
+
     # --- habits --------------------------------------------------------------------
     def record_topic(self, topic, when=None):
         topic = re.sub(r"[^a-z_-]", "", (topic or "").lower())[:30]
@@ -122,13 +141,16 @@ class ProfileStore:
         if not self.enabled:
             return ""
         facts = [f["text"] for f in self.data.get("facts", [])]
+        lessons = [l["text"] for l in self.data.get("lessons", [])]
         habits = self.habits()
-        if not facts and not habits:
+        if not facts and not habits and not lessons:
             return ""
         text = ("\nWhat you know about the user (learned from earlier conversations; use it to act the way "
                 "they would want without asking, e.g. their preferred apps, settings and style):")
         if facts:
             text += "\n- " + "\n- ".join(facts)
+        if lessons:
+            text += "\nLessons from earlier mistakes (do not repeat them):\n- " + "\n- ".join(lessons)
         if habits:
             now = time.localtime()
             text += ("\nTheir habits (what they usually ask for, by time): " + "; ".join(habits)
@@ -137,14 +159,17 @@ class ProfileStore:
         return text
 
     # --- learning ------------------------------------------------------------------
-    def learn(self, question, answer, ask_model):
+    def learn(self, question, answer, ask_model, previous="", problems=()):
         """ask_model(prompt) -> text, e.g. the local model. Runs in the background."""
         if not self.enabled or not isinstance(question, str) or not question.strip():
             return
 
         def work():
             try:
-                reply = ask_model(EXTRACT_INSTRUCTION.replace("{question}", question[:2000]).replace("{answer}", str(answer)[:1000]))
+                prompt = (EXTRACT_INSTRUCTION.replace("{previous}", str(previous or "none")[:800])
+                          .replace("{problems}", "; ".join(str(p) for p in problems)[:800] or "none")
+                          .replace("{question}", question[:2000]).replace("{answer}", str(answer)[:1000]))
+                reply = ask_model(prompt)
                 if not isinstance(reply, str):
                     return
                 match = re.search(r"\{.*\}", reply, re.DOTALL)
@@ -156,6 +181,8 @@ class ProfileStore:
                 for fact in found.get("remember") or []:
                     self.remember(str(fact))
                 self.record_topic(str(found.get("topic") or ""))
+                if found.get("lesson"):
+                    self.add_lesson(str(found["lesson"]))
             except Exception as e:  # learning must never break a conversation
                 self.logger.warning(f"profile: could not learn from this conversation: {e}")
 

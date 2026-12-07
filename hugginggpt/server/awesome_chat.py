@@ -44,6 +44,17 @@ config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
 # Presets for the user's subscriptions (none needed) and hardware: see tiers.py.
 import tiers
 config = tiers.apply(config)
+# A local model fine-tuned on the leading model's corrections (finetune/train_lora.py) replaces
+# its base model, as long as the base model is still the one configured.
+_finetuned_file = os.path.join(((config.get("routing") or {}).get("learning") or {}).get("dataset_dir", "data/distill"), "finetuned.json")
+if config.get("local") and os.path.exists(_finetuned_file):
+    try:
+        _finetuned = json.load(open(_finetuned_file, "r", encoding="utf-8"))
+        if _finetuned.get("base") == config["local"].get("model") and _finetuned.get("model"):
+            print(f"using the fine-tuned local model {_finetuned['model']} (base {_finetuned['base']})")
+            config["local"]["model"] = _finetuned["model"]
+    except (OSError, ValueError):
+        pass
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -598,6 +609,18 @@ def get_advice(stage, data, api_key):
         return UNVETTED_NOTE + ideas
     return None
 
+def with_examples(stage, data):
+    """Worked examples from earlier answers and corrections of the leading model, shown to the
+    local model before the request (learning from examples, no training needed)."""
+    examples = LEARNING.similar_examples(stage, data["messages"]) if LEARNING is not None else []
+    if not examples:
+        return data
+    shots = []
+    for question, answer in examples:
+        shots += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+    logger.info(f"stage {stage}: showing the local model {len(examples)} earlier corrected example(s)")
+    return dict(data, messages=list(data["messages"][:-1]) + shots + [data["messages"][-1]])
+
 def with_advice(data, advice):
     if not advice:
         return dict(data)
@@ -620,7 +643,7 @@ def route_request(data, api_key):
         elif backend == "chatgpt":
             result = send_chatgpt_request(dict(data))
         else:
-            result = send_local_request(with_advice(data, get_advice(stage, data, api_key)))
+            result = send_local_request(with_advice(with_examples(stage, data), get_advice(stage, data, api_key)))
         if not isinstance(result, dict):
             logger.info(f"stage {stage} answered by {backend}")
             if backend == LEAD:

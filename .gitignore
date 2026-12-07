@@ -170,3 +170,8 @@ hugginggpt/server/data/distill/
 hugginggpt/server/data/memory.jsonl
 hugginggpt/server/data/profile.json
 hugginggpt/server/data/finetune/
+
+# web client build output and dependencies
+hugginggpt/web/node_modules/
+hugginggpt/web/package-lock.json
+hugginggpt/web/dist/

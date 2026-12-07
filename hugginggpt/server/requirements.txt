@@ -20,6 +20,7 @@ anthropic>=2.0.0  # Claude controller; needs Python 3.10+
 huggingface_hub>=0.34.0  # Inference Providers client for online models
 edge-tts>=7.0.0  # free online text-to-speech
 psutil>=5.9.0  # free-RAM check for on-demand model loading; also PC control
+faster-whisper>=1.1.0  # comms: speech to text for Telegram voice messages and the call page (local, free)
 # App connectors (apps/): Google, Microsoft 365, Spotify, Excel
 google-api-python-client>=2.150.0
 google-auth-oauthlib>=1.2.0

@@ -171,14 +171,15 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
     topic: # empty = the random topic modes_setup.py made (kept in data/modes); keep it secret like a password
     token: # only for your own ntfy server with access control
   # Each mode: notifications per category -> pc, phone, both, later (summary when the mode ends) or off.
-  # Categories: urgent, calendar, reminder, email, jarvis (finished tasks), system; default = everything else.
+  # Categories: urgent, calendar, reminder, email, jarvis (finished tasks), system, briefing (morning briefing);
+  # default = everything else.
   modes:
     normal:
-      notifications: {default: pc}
+      notifications: {briefing: both, default: pc}
     game: # on while a game runs (see game.games) or by command ("herní režim")
       notifications: {default: phone}
     school: # by command ("jsem ve škole do 14:30") or by the timetable below
-      notifications: {urgent: phone, calendar: phone, reminder: phone, default: later}
+      notifications: {urgent: phone, calendar: phone, reminder: phone, briefing: phone, default: later}
       digest_to: phone # where the summary goes after school
       # Two-week timetable: week 1 / week 2 counted from cycle_start (any day of a week 1).
       # cycle_start: 2026-09-01
@@ -189,7 +190,7 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
       #   - {week: 2, days: [pá], from: "08:00", to: "12:45"}
       # except_dates: [2026-12-21, 2026-12-22] # holidays, days off
     work: # on during shifts from the calendar (an event whose title has one of the keywords)
-      notifications: {urgent: phone, calendar: phone, reminder: phone, email: phone, default: later}
+      notifications: {urgent: phone, calendar: phone, reminder: phone, email: phone, briefing: phone, default: later}
       digest_to: phone
       calendar:
         keywords: [Směna, Práce, Shift] # event titles in Google/Outlook calendar (apps.calendar)
@@ -247,6 +248,66 @@ pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, scr
     max_steps: 15 # mouse/keyboard steps per task (each one is a Claude request with a screenshot)
     max_image_width: 1280 # screenshots are scaled down to this width to save Claude usage
     settle_seconds: 0.8 # wait after each step so the app can redraw
+comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up with: python comms_setup.py telegram|call
+  enabled: true
+  owner_name: Tomáši # how the morning briefing greets you (vocative); empty = no name
+  data_dir: data/comms # Telegram pairing, the call key, reminders; never share it
+  phone_channels: [telegram, ntfy] # where the modes' "phone" notifications go (both, or just one)
+  telegram: # free two-way chat with a bot of your own (@BotFather); token and chat are saved by comms_setup.py
+    enabled: true
+    reply_voice: auto # auto = answer a voice message with voice too; always; never
+  stt: # what you say -> text, on this PC with faster-whisper (free, offline after the first download)
+    model: medium # on the RTX 4060 (about 1.5 GB VRAM); small is faster, large-v3 more exact
+    cpu_model: small # used in game mode, so the game keeps the GPU
+    device: auto # auto (GPU, CPU in game mode), cuda or cpu
+  tts: # Jarvis' voice: Microsoft Edge online voices (free)
+    voice: # empty = cs-CZ-AntoninNeural (male); cs-CZ-VlastaNeural is female
+    rate: "+5%"
+  calls:
+    # The call page: a hands-free voice conversation in Safari. Reachable only from your own devices
+    # through Tailscale: tailscale serve --bg --https=8443 http://127.0.0.1:8020
+    public_url: # e.g. https://tomas-pc.tail1234.ts.net:8443 (comms_setup.py call fills it in)
+    page: {enabled: true, host: 127.0.0.1, port: 8020}
+    # May Jarvis call (ring the iPhone) in this mode? allow, urgent_only or never. Otherwise he writes.
+    policy: {normal: allow, game: urgent_only, school: urgent_only, work: urgent_only, night: urgent_only}
+    voice_message: true # a call also sends the message as a Telegram voice message
+    phone: # a REAL phone call through Twilio. PAID (about $0.15 a minute to a Czech mobile + a US number $1.15 a month); off until you agree
+      enabled: false
+      only_urgent: true # only urgent things ring the real phone; the rest uses the free call page
+      max_calls_per_day: 3
+      account_sid: # from console.twilio.com
+      auth_token:
+      from_number: # your Twilio number, e.g. +1...
+      to_number: # your iPhone, e.g. +420...
+      voice: Google.cs-CZ-Standard-A
+      language: cs-CZ
+  proactive: # Jarvis speaks first; no LLM, so it does not spend the Claude Pro limit
+    briefing: # morning briefing: weather, today's calendar, unread e-mails, the mode
+      enabled: true
+      time: "07:00"
+      weekend_time: "09:00" # or off
+      as_call: false # true = Jarvis "calls" with the briefing (where the mode allows calls)
+      voice: true # also as a Telegram voice message
+      location: {lat: 50.08, lon: 14.42} # weather from Open-Meteo (free); Prague, change to your town
+    calendar:
+      enabled: true
+      minutes_before: 15
+      call_keywords: [] # events whose title has one of these words call instead of writing, e.g. [Zkouška, Doktor]
+    email:
+      enabled: true
+      check_minutes: 5
+      vip: [] # senders whose e-mails always count as important (name or address part)
+      urgent_senders: [] # their e-mails are urgent (reach the phone even in school/work/night)
+      # keywords: [urgent, důležité, asap] # words in the subject or text that make an e-mail important
+      call_urgent: false # true = an urgent e-mail calls instead of writing
+      all_unread: false # true = tell about every new unread e-mail
+    pc:
+      enabled: true
+      check_minutes: 2
+      disk_free_percent: 10
+      ram_percent: 92
+      gpu_temp_c: 85
+      cooldown_minutes: 120 # the same alert at most once in this time
 dev: false
 debug: false
 log_file: logs/debug.log

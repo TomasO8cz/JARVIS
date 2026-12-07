@@ -39,6 +39,16 @@ PERSONAL_DEFAULTS = {
     ("modes", "game", "games"): [],
     ("modes", "phone", "topic"): None,
     ("huggingface", "token"): "",
+    ("comms", "owner_name"): None,
+    ("comms", "calls", "public_url"): None,
+    ("comms", "calls", "phone", "enabled"): False,
+    ("comms", "calls", "phone", "account_sid"): None,
+    ("comms", "calls", "phone", "auth_token"): None,
+    ("comms", "calls", "phone", "from_number"): None,
+    ("comms", "calls", "phone", "to_number"): None,
+    ("comms", "proactive", "email", "vip"): [],
+    ("comms", "proactive", "email", "urgent_senders"): [],
+    ("comms", "proactive", "calendar", "call_keywords"): [],
 }
 
 

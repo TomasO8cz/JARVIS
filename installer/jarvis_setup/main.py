@@ -519,6 +519,12 @@ def step_signin(ctx, plan):
                     "--set", "apps.icloud.enabled=true")
     if ui.yes_no(t("Posílat upozornění na telefon (aplikace ntfy, zdarma)?", "Send notifications to the phone (ntfy app, free)?"), False):
         ctx.jarvis_script("modes_setup.py", "phone")
+    if os.path.exists(os.path.join(ctx.server, "comms_setup.py")) and ui.yes_no(
+            t("Psát si s asistentem přes Telegram (vlastní bot, zdarma)?", "Chat with the assistant on Telegram (your own bot, free)?"), False):
+        ctx.jarvis_script("comms_setup.py", "telegram")
+        if plan.get("iphone") and ui.yes_no(t("Nastavit i hlasové volání v Safari na iPhonu (přes Tailscale)?",
+                                              "Also set up voice calls in Safari on the iPhone (through Tailscale)?"), True):
+            ctx.jarvis_script("comms_setup.py", "call")
     ui.info(t("  Google, Microsoft 365 a Spotify potřebují vlastní klíče aplikace: nastavíš je v Hubu nebo podle hugginggpt/APPS_NAVOD.md.",
               "  Google, Microsoft 365 and Spotify need your own app keys: set them up in the Hub or with hugginggpt/APPS_GUIDE.md."))
     for service, label in [("google", "Google"), ("microsoft", "Microsoft 365 / Outlook"), ("spotify", "Spotify")]:

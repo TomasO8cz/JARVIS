@@ -172,6 +172,8 @@ JARVIS has notification modes (`modes` in `configs/config.pc.yaml`, code in `ser
 
 **Jarvis Hub** (`hub/`): one app for every setting above, with status, sign-ins, the PC action log with undo, iPhone access, updates and backups of the settings. Open the "Jarvis Hub" shortcut or run `pythonw hub/hub.py`. See [hub/README.md](hub/README.md).
 
+JARVIS can also write to and call the iPhone (`comms` in `configs/config.pc.yaml`, code in `server/comms/`): a Telegram bot of your own for two-way chat with text and voice messages (speech recognized on the PC with faster-whisper, answers spoken with Edge TTS), "📞 Jarvis volá" pushes that open a hands-free voice call page in Safari (through Tailscale, only your devices), a morning briefing, calendar reminders, important e-mails, PC alerts, and reminders or calls you ask for ("zavolej mi v 6:45"). The modes decide where messages go and whether Jarvis may call. Real phone calls through Twilio are paid and off by default. Setup: [KOMUNIKACE_NAVOD.md](KOMUNIKACE_NAVOD.md) (Czech), `python comms_setup.py telegram|call|test`.
+
 Now you can access Jarvis' services by the Web API. 
 
 + `/hugginggpt` --method `POST`, access the full service.

@@ -1,0 +1,25 @@
+:root { color-scheme: dark; --glow: #5fd8ff; --bg: #05080d; --text: #d9f4ff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 30%, #0b1a26, var(--bg) 70%); color: var(--text);
+  font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+main { min-height: 100%; display: flex; flex-direction: column; align-items: center; padding: max(env(safe-area-inset-top), 24px) 18px 24px; }
+.name { font-size: 28px; letter-spacing: .3em; text-transform: uppercase; margin: 16px 0 4px; }
+.status { opacity: .75; margin: 0 0 24px; min-height: 1.2em; }
+.ring { width: 190px; height: 190px; border-radius: 50%; border: 3px solid var(--glow); background: transparent; position: relative;
+  box-shadow: 0 0 30px rgba(95, 216, 255, .35), inset 0 0 30px rgba(95, 216, 255, .25); cursor: pointer; transition: transform .2s; }
+.ring .core { position: absolute; inset: 55px; border-radius: 50%; background: radial-gradient(circle, #e8fbff, var(--glow) 45%, transparent 72%); opacity: .8; }
+.ring.listening { animation: pulse 1.6s ease-in-out infinite; }
+.ring.speaking .core { animation: speak .5s ease-in-out infinite alternate; }
+.ring.thinking { animation: spin 1.2s linear infinite; border-style: dashed; }
+.ring.incoming { animation: pulse .8s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.06); box-shadow: 0 0 60px rgba(95, 216, 255, .6); } }
+@keyframes speak { to { inset: 40px; opacity: 1; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.hint { opacity: .6; margin: 16px 0; }
+.log { width: 100%; max-width: 560px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.log p { margin: 0; padding: 8px 12px; border-radius: 12px; max-width: 88%; white-space: pre-wrap; }
+.log .me { align-self: flex-end; background: #12324a; }
+.log .ai { align-self: flex-start; background: #0d1d29; border: 1px solid rgba(95, 216, 255, .25); }
+.typed { width: 100%; max-width: 560px; margin-top: 10px; }
+.typed input { width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #234; background: #0a141d; color: var(--text); font-size: 16px; }
+.hangup { margin-top: 14px; padding: 12px 36px; border-radius: 24px; border: 0; background: #d33; color: #fff; font-size: 17px; }

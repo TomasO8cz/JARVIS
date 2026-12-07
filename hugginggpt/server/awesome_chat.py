@@ -309,7 +309,8 @@ def send_anthropic_request(data, api_key, pool="primary"):
     input_tokens = (usage.input_tokens or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) + 0.1 * (getattr(usage, "cache_read_input_tokens", 0) or 0)
     record_claude_cost(pool, (input_tokens * price_in + (usage.output_tokens or 0) * price_out) / 1e6)
     if response.stop_reason == "refusal":
-        return {"error": {"message": "Claude declined this request."}}
+        # A refusal is final: it is not passed on to another backend automatically.
+        return {"error": {"message": "Claude declined this request."}, "refused": True}
     return "".join(block.text for block in response.content if block.type == "text").strip()
 
 # --- Routing between Claude and the local model -------------------------------------
@@ -463,6 +464,8 @@ def route_request(data, api_key):
                 LEARNING.save_example(stage, data["messages"], result, "claude")
             else:
                 result = review_local_answer(stage, data, result, api_key, backend)
+            return result
+        if result.pop("refused", False):
             return result
         reason = result["error"]["message"] if isinstance(result.get("error"), dict) else str(result)
         retry_at = result.pop("retry_at", None)
@@ -1300,7 +1303,20 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
     results[id] = collect_result(command, choose, inference_result)
     return True
 
+# The owner can send one request to the local model only by starting it with "lokálně:"
+# (or "lokalne:", "local:"), e.g. "lokálně: shrň tenhle soubor".
+LOCAL_PREFIX = re.compile(r"^\s*(lokálně|lokalne|local)\s*:\s*", re.IGNORECASE)
+
+def force_local(messages, api_type, api_endpoint):
+    content = messages[-1].get("content")
+    if not isinstance(content, str) or not LOCAL_PREFIX.match(content) or not (config.get("local") or {}).get("endpoint"):
+        return messages, api_type, api_endpoint
+    messages = messages[:-1] + [dict(messages[-1], content=LOCAL_PREFIX.sub("", content, count=1))]
+    logger.info("the owner asked for the local model for this request")
+    return messages, "local", f"{config['local']['endpoint'].rstrip('/')}/v1/chat/completions"
+
 def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
+    messages, api_type, api_endpoint = force_local(messages, api_type, api_endpoint)
     start = time.time()
     context = messages[:-1]
     input = messages[-1]["content"]

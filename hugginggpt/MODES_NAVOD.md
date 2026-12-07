@@ -1,0 +1,100 @@
+# Režimy Jarvise: hra, škola, práce, noc
+
+Režim určuje, kam Jarvis posílá oznámení, a herní režim navíc uvolní PC pro hru.
+
+| Režim | Kdy se zapne | Oznámení (výchozí) |
+|---|---|---|
+| normální | jinak | na PC |
+| herní | když běží hra, kterou jsi označil, nebo „herní režim“ | všechna na iPhone, na PC nic |
+| školní | „jsem ve škole do 14:30“, nebo podle rozvrhu (i 14denního) | na iPhone jen urgentní, kalendář a připomínky; zbytek souhrnem po škole |
+| pracovní | během směny z kalendáře, nebo „jsem v práci“ | na iPhone urgentní, kalendář, připomínky, e-maily; zbytek souhrnem |
+| noční | 23:00–7:00 | jen urgentní; zbytek ráno souhrnem |
+
+Vše se mění v `configs/config.pc.yaml`, sekce `modes`. U každého režimu jde nastavit pro každý druh oznámení (`urgent`, `calendar`, `reminder`, `email`, `jarvis` = hotové úlohy, `system`, `default` = ostatní) jedno z: `pc`, `phone`, `both`, `later` (souhrnem po skončení režimu), `off`.
+
+## 1. Oznámení na iPhone (zdarma, jednou)
+
+1. Na iPhonu nainstaluj z App Storu aplikaci **ntfy** a povol jí oznámení.
+2. Na PC ve složce `hugginggpt/server` spusť:
+   ```
+   python modes_setup.py phone
+   ```
+   Vypíše tajné téma (např. `jarvis-k3j9...`) a pošle zkušební oznámení.
+3. V aplikaci ntfy klepni na **+**, zadej to téma a server `https://ntfy.sh`.
+
+Téma nikomu neukazuj, kdo ho zná, může oznámení číst. Nové téma: `python modes_setup.py phone --new-topic`. Oznámení jdou přes veřejný server ntfy.sh; kdo chce, může si ntfy provozovat sám (`modes.phone.server` a `token`).
+
+## 2. Hry
+
+Libovolný program (.exe) může být hra. Možnosti:
+
+- spusť hru a řekni Jarvisovi **„tohle je hra“** (vezme program, který je vepředu),
+- **„přidej hru cs2.exe“**, **„označ "C:\Games\Hra\hra.exe" jako hru“**, nebo **„přidej hru Minecraft“** (najde běžící program s tím názvem),
+- v příkazové řádce: `python modes_setup.py add "C:\Games\Hra\hra.exe"`,
+- nebo do configu: `modes.game.games: [cs2.exe, "C:\\Games\\Hra\\hra.exe"]`.
+
+Odebrání: „odeber hru cs2.exe“, seznam: „seznam her“ nebo `python modes_setup.py games`.
+
+### Co herní režim udělá s PC
+
+Každý krok jde vypnout v `modes.game`. Všechno se po hře vrátí, i když mezitím spadne Jarvis nebo PC (zápis v `data/modes/restore.json`; ručně: `python modes_setup.py restore`).
+
+- **Lokální model pryč z grafické karty** (Ollama uvolní VRAM; RTX 4060 má 8 GB). Během hry Jarvis odpovídá přes Claude/ChatGPT a lokální model použije jen tehdy, když nic jiného nejde (`local_llm_while_gaming: last_resort`, nebo `never`).
+- **Expertní modely** (obrázky, řeč) běží během hry online, ne na grafice.
+- **Práce na pozadí čeká** (např. hlídání e-mailů s tabulkami).
+- **Plán napájení Vysoký výkon**, po hře zpět ten původní (pokud sis ho mezitím nezměnil sám).
+- **Hra dostane vyšší prioritu** (`high`, nikdy „realtime“), Jarvis, Ollama a models_server nižší. Hry s anti-cheatem změnu priority někdy odmítnou, to nevadí.
+- **Zavře vybrané aplikace** (`close_apps`, např. `[OneDrive.exe]`), slušně jako křížkem, aby si uložily práci; po hře je znovu otevře. Systémové procesy nezavře nikdy.
+- Pošle na iPhone jedno oznámení „Herní režim zapnut“ (`announce`).
+
+Jarvis nedělá nic riskantního: žádné zásahy do registrů, žádné přetaktování, žádné vypínání služeb.
+
+### Windows: Nerušit během hry
+
+Windows umí samo zapnout **Nerušit**, když hraješ: *Nastavení → Systém → Oznámení → Automaticky zapnout režim Nerušit → Při hraní hry*. Zapni to, ztlumí to oznámení ostatních aplikací. Jarvis tohle nastavení sám nemění (Windows na to nemá oficiální rozhraní), ale jeho vlastní oznámení během hry na PC vůbec nechodí. Zkontroluj také *Nastavení → Hraní → Herní režim* (má být zapnutý).
+
+## 3. Škola
+
+- Ručně: **„jsem ve škole do 14:30“**, **„jsem ve škole na 3 hodiny“**, „školní režim“. Bez času režim skončí nejpozději po 12 hodinách (`manual_max_hours`). Konec: „už jsem doma“ nebo „normální režim“.
+- Z iPhonu to jde stejně přes konektor Jarvise v aplikaci Claude.
+- Automaticky podle **14denního rozvrhu**: do `modes.modes.school` dej `cycle_start` (libovolný den 1. týdne) a pro každý blok `week: 1` nebo `week: 2`:
+  ```yaml
+  school:
+    cycle_start: 2026-09-01
+    schedule:
+      - {week: 1, days: [po, st], from: "08:00", to: "14:30"}
+      - {week: 1, days: [út, čt, pá], from: "08:00", to: "13:40"}
+      - {week: 2, days: [po, út, st, čt], from: "08:00", to: "15:20"}
+      - {week: 2, days: [pá], from: "08:00", to: "12:45"}
+    except_dates: [2026-12-21, 2026-12-22]   # prázdniny, volno
+  ```
+  Místo čísel jde psát i `week: lichý` / `week: sudý` (podle čísla týdne v roce).
+
+## 4. Práce podle směn
+
+Pracovní režim se zapne, když v kalendáři (Google nebo Outlook, sekce `apps`) běží událost, jejíž název obsahuje slovo z `modes.modes.work.calendar.keywords` (výchozí `Směna`, `Práce`, `Shift`). `start_early_minutes: 30` ho zapne o půl hodiny dřív (cesta). Kalendář se čte jednou za 10 minut.
+
+## 5. Příkazy
+
+| Řekni | Co se stane |
+|---|---|
+| herní režim / zapni herní režim / jdu hrát | herní režim (ručně) |
+| vypni herní režim / normální režim / už jsem doma | normální režim (i když hra běží) |
+| jsem ve škole do 14:30 / jsem v práci na 8 hodin / jdu spát | daný režim |
+| automatický režim / podle rozvrhu | zase podle her, rozvrhu a kalendáře |
+| v jakém jsem režimu? | stav a kam chodí oznámení |
+| tohle je hra / přidej hru X / odeber hru X / seznam her | hry |
+| test oznámení na mobil | zkušební oznámení na iPhone |
+
+Krátké příkazy Jarvis vyřídí hned, bez volání Clauda. Anglicky to jde taky („game mode on“, „I'm at school until 14:30“).
+
+Pořadí, když platí víc věcí: ruční příkaz nebo spuštěná hra (co bylo později) → směna v kalendáři → rozvrh → normální.
+
+## 6. Pro další programy
+
+Jarvis server (`awesome_chat.py --mode server`) má na `127.0.0.1:8004`:
+
+- `POST /notify` s `{"category": "calendar", "title": "…", "text": "…", "priority": "default"}` – pošle oznámení podle režimu,
+- `GET /mode` – aktuální režim.
+
+Testy: ve složce `server` spusť `python -m pytest tests -q`.

@@ -36,7 +36,7 @@ pillow-heif>=0.18  # show iPhone HEIC photos
 winrt-Windows.Media.Control; sys_platform == "win32"  # optional: control any media player
 winrt-Windows.Foundation; sys_platform == "win32"
 # PC control (pc_control/): files, programs, sound, brightness, clipboard, screen, mouse and keyboard
-psutil>=5.9
+psutil>=5.9  # PC control and modes (games, process priorities)
 pillow
 pycaw>=20240316; sys_platform == "win32"
 comtypes; sys_platform == "win32"

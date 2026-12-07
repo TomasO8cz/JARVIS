@@ -169,4 +169,5 @@ dmypy.json
 hugginggpt/server/data/distill/
 hugginggpt/server/data/apps/
 hugginggpt/server/data/pc/
+hugginggpt/server/data/modes/
 hugginggpt/server/logs/

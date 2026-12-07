@@ -477,3 +477,50 @@ def test_remote_backups_are_separate(tree):
     h.save({"main": {"assistant_name": "B"}, "remote": {"listen.port": 8030}})
     assert len(h.main.backups()) == 2 and len(h.remote.backups()) == 2
     assert all(b["name"].startswith("remote-config.") for b in h.remote.backups())
+
+
+def test_profile_read_edit_forget(tree):
+    h = make_hub(tree)
+    data = tree / "server" / "data"
+    data.mkdir(parents=True)
+    (data / "profile.json").write_text(json.dumps({
+        "facts": [{"text": "Poslouchá hudbu na Spotify", "time": "2026-12-01T10:00:00"}, {"text": "Říkej mi Tome", "time": "t2"}],
+        "habits": {"weekday evening": {"music": 5, "email": 1}}}, ensure_ascii=False), encoding="utf-8")
+    import learning
+    p = learning.read_profile(str(tree / "server"), h.main.plain())
+    assert [f["text"] for f in p["facts"]] == ["Poslouchá hudbu na Spotify", "Říkej mi Tome"]
+    assert p["habits"][0] == {"slot": "weekday evening", "topic": "music", "count": 5, "habit": True}
+    p = learning.write_profile(str(tree / "server"), h.main.plain(), ["Poslouchá hudbu na Spotify", "  Má rád   kafe ", "", "má rád kafe"])
+    assert [f["text"] for f in p["facts"]] == ["Poslouchá hudbu na Spotify", "Má rád kafe"]
+    assert p["facts"][0]["time"] == "2026-12-01T10:00:00"  # kept
+    assert (data / "profile.json.bak").exists()
+    p = learning.write_profile(str(tree / "server"), h.main.plain(), None, clear_habits=True)
+    assert p["habits"] == [] and len(p["facts"]) == 2
+    with pytest.raises(ValueError):
+        learning.write_profile(str(tree / "server"), h.main.plain(), ["x" * 301])
+
+
+def test_learning_status(tree):
+    h = make_hub(tree)
+    d = tree / "server" / "data" / "distill"
+    d.mkdir(parents=True)
+    (d / "local_stats.json").write_text(json.dumps({"parse_task": {"reviewed": 60, "approved": 58, "recent": [1] * 58 + [0] * 2},
+                                                   "chitchat": {"reviewed": 10, "approved": 5, "recent": [1, 0] * 5}}))
+    lines = [json.dumps({"source": "claude", "time": f"2026-12-0{i}T00:00:00", "messages": []}) for i in range(1, 6)]
+    lines.append(json.dumps({"source": "other", "time": "2026-12-09"}))
+    (d / "parse_task.jsonl").write_text("\n".join(lines) + "\nbroken\n")
+    (d / "finetuned.json").write_text(json.dumps({"model": "jarvis-local:latest", "trained_until": "2026-12-03T00:00:00"}))
+    import learning
+    s = learning.learning_status(str(tree / "server"), h.main.plain())
+    assert s["examples"] == 5 and s["new_examples"] == 2 and not s["lora_ready"]
+    by = {x["stage"]: x for x in s["stages"]}
+    assert by["parse_task"]["trusted"] and not by["chitchat"]["trusted"]
+
+
+def test_profile_http(served):
+    h, url, token = served
+    code, body = call(url, "/api/profile", token)
+    assert code == 200 and json.loads(body)["profile"]["facts"] == []
+    code, body = call(url, "/api/profile", token, {"facts": ["Bydlí v Brně"]})
+    assert code == 200 and json.loads(body)["facts"][0]["text"] == "Bydlí v Brně"
+    assert call(url, "/api/lora", token, {})[0] == 400  # no train_lora.py in the test tree

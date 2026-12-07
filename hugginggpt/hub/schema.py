@@ -393,6 +393,16 @@ SECTIONS = [
         ]),
     ], special="iphone"),
 
+    S("profile", "☺", "Osobní profil a učení", "Personal profile and learning", [
+        G("profile", "Co se Jarvis učí o tobě", "What Jarvis learns about you", [
+            F("profile.enabled", "bool", "Učit se moje zvyky a preference", "Learn my habits and preferences",
+              "Dělá to lokální model, nespotřebuje předplatné. Vše zůstává jen na tomto PC.",
+              "The local model does it, no subscription usage. Everything stays on this PC.", default=True),
+            F("profile.max_facts", "int", "Max. zapamatovaných věcí", "Max remembered facts", default=60, min=5, max=500),
+            F("profile.min_habit_count", "int", "Zvyk až po (počet opakování)", "A habit after (repeats)", default=3, min=1, max=50),
+        ]),
+    ], special="profile"),
+
     S("updates", "↻", "Aktualizace a zálohy", "Updates and backups", [], special="updates"),
 ]
 

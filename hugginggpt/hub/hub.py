@@ -31,6 +31,7 @@ sys.path.insert(0, HUB)
 
 import actions as actions_mod  # noqa: E402
 import autoconfig  # noqa: E402
+import learning  # noqa: E402
 import schema  # noqa: E402
 import status  # noqa: E402
 from config_store import ConfigStore, get_path, to_plain  # noqa: E402
@@ -356,6 +357,10 @@ class Handler(BaseHTTPRequestHandler):
             rs = RemoteState(os.path.join(REMOTE, get_path(h.remote.plain(), "security.state_file") or "data/oauth_state.json"))
             return {"available": h.remote_available(), "exists": h.remote.exists(), "state": rs.summary(),
                     "tailscale": status.tailscale(), "public_url": get_path(h.remote.plain(), "public_url")}
+        if path == "/api/profile":
+            main = h.main.plain()
+            return {"profile": learning.read_profile(SERVER, main), "learning": learning.learning_status(SERVER, main),
+                    "jarvis_running": status.port_open("127.0.0.1", get_path(main, "http_listen.port", 8004))}
         if path == "/api/version":
             return h.actions.version()
         if path == "/api/backups":
@@ -410,6 +415,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/remote/signout":
             rs = RemoteState(os.path.join(REMOTE, get_path(h.remote.plain(), "security.state_file") or "data/oauth_state.json"))
             rs.sign_out_all()
+            return {"ok": True}
+        if path == "/api/profile":
+            return learning.write_profile(SERVER, h.main.plain(), b.get("facts"), bool(b.get("clear_habits")))
+        if path == "/api/lora":
+            h.actions.train_lora()
             return {"ok": True}
         if path == "/api/update/check":
             return h.actions.check_updates()

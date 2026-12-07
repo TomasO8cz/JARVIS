@@ -167,6 +167,13 @@ class Actions:
             raise ValueError(name)
         return self._job("pull", [exe, "pull", name], os.path.expanduser("~"), 7200)
 
+    def train_lora(self):
+        """LoRA training of the local model (finetune/train_lora.py) in its own console: 30 to 60 min on the GPU."""
+        script = os.path.join(self.p["server"], "finetune", "train_lora.py")
+        if not os.path.isfile(script):
+            raise FileNotFoundError("finetune/train_lora.py")
+        self._spawn([self.python(), script, "--config", self.p["config"]], self.p["server"])
+
     # --- PC control ----------------------------------------------------------------------------
     def undo(self, jarvis_url):
         """Undo the last PC change: through running Jarvis (so its memory stays right), else directly."""

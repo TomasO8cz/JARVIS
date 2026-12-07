@@ -343,7 +343,12 @@ _backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
 PRIMARY_PROVIDER = (config.get("primary_provider")
                     or ("both" if (config.get("chatgpt") or {}).get("enabled") else "claude")).lower()
 assert PRIMARY_PROVIDER in ["claude", "chatgpt", "both", "local"], "primary_provider must be claude, chatgpt, both or local"
-LEAD = "chatgpt" if PRIMARY_PROVIDER == "chatgpt" else "claude"
+# decider (in "both"): who decides, guides, reviews and edits; the other one only suggests ideas
+# and takes over during an outage. claude (default) or chatgpt.
+DECIDER = str((config.get("routing") or {}).get("decider") or "claude").lower()
+assert DECIDER in ["claude", "chatgpt"], "routing.decider must be claude or chatgpt"
+LEAD = "chatgpt" if PRIMARY_PROVIDER == "chatgpt" or (PRIMARY_PROVIDER == "both" and DECIDER == "chatgpt") else "claude"
+OTHER = "claude" if LEAD == "chatgpt" else "chatgpt"  # the ideas source and outage fallback in "both"
 
 def chatgpt_enabled():
     return PRIMARY_PROVIDER in ["chatgpt", "both"]
@@ -390,7 +395,7 @@ def choose_backends(stage, data):
             preferred = "local"
     # Fallback order after the preferred backend, e.g. [claude, chatgpt, local]: when Claude's
     # budget is used up, ChatGPT takes the work before the local model does.
-    fallback = routing.get("fallback_order") or ["claude", "chatgpt", "local"]
+    fallback = routing.get("fallback_order") or [LEAD, OTHER, "local"]
     if preferred == "chatgpt" and LEAD == "claude":
         fallback = ["local", "claude"]  # a simple stage for the ChatGPT helper: the local model backs it up, not Claude
     order = [preferred] + [b for b in fallback if b != preferred]
@@ -489,7 +494,7 @@ def unverified(stage, answer):
 def choose_reviewer(backend, skip=(), stage=None):
     """The leading model reviews; in "both" ChatGPT reviews only when Claude cannot."""
     # Claude reviews and edits everything; ChatGPT only when Claude is unavailable (outage fallback).
-    order = ["claude", "chatgpt"] if PRIMARY_PROVIDER == "both" else [LEAD]
+    order = [LEAD, OTHER] if PRIMARY_PROVIDER == "both" else [LEAD]
     for reviewer in order:
         if reviewer == backend or reviewer in skip or not backend_enabled(reviewer) or not is_backend_available(reviewer):
             continue
@@ -501,7 +506,7 @@ def choose_reviewer(backend, skip=(), stage=None):
 
 def outage_mark(stage, reviewer, answer):
     """In "both", a ChatGPT review is only the outage fallback: the answer still counts as unchecked by Claude."""
-    return unverified(stage, answer) if PRIMARY_PROVIDER == "both" and reviewer == "chatgpt" else answer
+    return unverified(stage, answer) if PRIMARY_PROVIDER == "both" and reviewer != LEAD else answer
 
 def review_local_answer(stage, data, answer, api_key, backend="local"):
     """The leading model (Claude or ChatGPT) checks an answer of another model. Returns the answer to use."""
@@ -556,7 +561,7 @@ IDEAS_INSTRUCTION = (
 )
 IDEAS_NOTE = ("\n\nSuggestions from another assistant (often useful but may contain mistakes; keep only what "
               "is correct and helpful):\n{ideas}")
-UNVETTED_NOTE = "Unchecked suggestions (Claude is unavailable; they may contain mistakes, use your own judgement):\n"
+UNVETTED_NOTE = "Unchecked suggestions (the main assistant is unavailable; they may contain mistakes, use your own judgement):\n"
 
 def ask_advice(adviser, request, api_key):
     """One call to Claude or ChatGPT; returns text or None (and marks an unavailable backend down)."""
@@ -582,14 +587,14 @@ def get_advice(stage, data, api_key):
         return None
     ideas = None
     if PRIMARY_PROVIDER == "both":
-        ideas = ask_advice("chatgpt", dict(data, messages=list(data["messages"]) + [{"role": "user", "content": IDEAS_INSTRUCTION}]), api_key)
+        ideas = ask_advice(OTHER, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": IDEAS_INSTRUCTION}]), api_key)
     instruction = ADVICE_INSTRUCTION + (IDEAS_NOTE.format(ideas=ideas) if ideas else "")
     advice = ask_advice(LEAD, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": instruction}]), api_key)
     if advice:
-        logger.info(f"stage {stage}: {LEAD} gave the local model guidance" + (" (with ChatGPT's ideas)" if ideas else ""))
+        logger.info(f"stage {stage}: {LEAD} gave the local model guidance" + (f" (with {OTHER}'s ideas)" if ideas else ""))
         return advice
     if ideas:
-        logger.info(f"stage {stage}: Claude unavailable, passing ChatGPT's ideas on as unchecked suggestions")
+        logger.info(f"stage {stage}: {LEAD} unavailable, passing {OTHER}'s ideas on as unchecked suggestions")
         return UNVETTED_NOTE + ideas
     return None
 

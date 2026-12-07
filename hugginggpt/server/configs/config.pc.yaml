@@ -57,7 +57,8 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
   advise_stages: [parse_task, response_results] # hard stages where the leading model first gives the local model guidance
   lead_stages: [app_command, pc_command] # stages that act on the PC or in apps: the leading model does them even in local_first
   max_claude_input_tokens: 4000 # larger requests go to the local model to save Claude Pro limits; 0 = no limit
-  fallback_order: [claude, chatgpt, local] # after the preferred backend; Claude checks every ChatGPT and local answer
+  decider: claude # with primary_provider both: claude decides, guides, reviews and edits and ChatGPT only suggests ideas; chatgpt = the mirror image
+  # fallback_order: [claude, chatgpt, local] # backends after the preferred one; default: decider, the other one, local
   stages: auto # auto (from subscriptions) or, per stage, claude (= the leading model) or local, e.g.
   #   {parse_task: claude, choose_model: local, response_results: claude, chitchat: local}
   cooldown_seconds: 300 # how long to skip a backend that is offline or has no credentials (a Pro usage limit waits until its reset)

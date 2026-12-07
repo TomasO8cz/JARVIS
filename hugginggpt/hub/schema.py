@@ -46,7 +46,9 @@ DAYS = [("po", "Po", "Mon"), ("út", "Út", "Tue"), ("st", "St", "Wed"), ("čt",
         ("pá", "Pá", "Fri"), ("so", "So", "Sat"), ("ne", "Ne", "Sun")]
 NOTIFY_TARGETS = [("pc", "PC"), ("phone", "iPhone"), ("both", "PC + iPhone"),
                   ("later", "Souhrn později", "Summary later"), ("off", "Vypnuto", "Off")]
-NOTIFY_CATEGORIES = ["urgent", "calendar", "reminder", "email", "jarvis", "system", "default"]
+NOTIFY_CATEGORIES = ["urgent", "calendar", "reminder", "email", "jarvis", "system", "briefing", "default"]
+CALL_POLICY = [("allow", "Smí volat", "May call"), ("urgent_only", "Jen naléhavé", "Urgent only"), ("never", "Nikdy (jen píše)", "Never (writes)")]
+PHONE_RE = r"^(\+[1-9]\d{6,14})?$"
 APP_TASKS = [
     ("music-control", "Hudba (Spotify / klávesy)", "Music (Spotify / media keys)"),
     ("calendar", "Kalendář", "Calendar"),
@@ -164,16 +166,6 @@ SECTIONS = [
             F("routing.budget.week_start_weekday", "select", "Limit se obnovuje v den", "Limit resets on",
               options=[(i, d[1], d[2]) for i, d in enumerate(DAYS)], default=0),
             F("routing.budget.week_start_hour", "int", "… v hodinu", "… at hour", default=0, min=0, max=23),
-        ]),
-        G("learning", "Učení lokálního modelu", "Local model learning", [
-            F("routing.learning.enabled", "bool", "Claude kontroluje a učí lokální model", "Claude checks and teaches the local model", default=True),
-            F("routing.learning.target_accuracy", "float", "Cílová přesnost", "Target accuracy", default=0.95, min=0.5, max=1, step=0.01),
-            F("routing.learning.review_rate", "float", "Kontrola během učení (podíl)", "Checks while learning (share)",
-              default=1.0, min=0, max=1, step=0.05),
-            F("routing.learning.spot_check_rate", "float", "Kontrola po naučení (podíl)", "Spot checks once reliable (share)",
-              "0,3 = kontroluje 30 % odpovědí; 1,0 = kontroluje vše.", "0.3 = checks 30 % of answers; 1.0 = checks everything.",
-              default=0.3, min=0, max=1, step=0.05),
-            F("routing.learning.mark_unverified", "bool", "Označit nezkontrolované odpovědi", "Mark unchecked answers", default=True),
         ]),
     ], special="ai"),
 
@@ -368,6 +360,78 @@ SECTIONS = [
         ]),
     ], special="pc"),
 
+    S("comms", "✉", "Zprávy a volání", "Messages and calls", [
+        G("comms", "Jarvis ti píše a volá", "Jarvis writes and calls you", [
+            F("comms.enabled", "bool", "Zprávy a volání zapnuté", "Messages and calls on", default=True),
+            F("comms.owner_name", "text", "Oslovení v ranním přehledu (5. pád)", "Name in the morning briefing", default="", max_len=40),
+            F("comms.phone_channels", "multiselect", "Kam jdou upozornění „na iPhone“", "Where “phone” notifications go",
+              options=[("telegram", "Telegram"), ("ntfy", "ntfy")], default=["telegram", "ntfy"], min_items=1),
+            F("comms.telegram.enabled", "bool", "Telegram (zdarma, obousměrně)", "Telegram (free, two-way)",
+              "Bota spáruješ v Telegramu tlačítkem níže.", "Pair the bot with the button below.", default=True),
+            F("comms.telegram.reply_voice", "select", "Odpovídat hlasem", "Answer with voice",
+              options=[("auto", "Na hlasovou zprávu hlasem", "Voice to a voice message"), ("always", "Vždy", "Always"), ("never", "Nikdy", "Never")],
+              default="auto"),
+            F("comms.stt.model", "select", "Rozpoznávání řeči", "Speech recognition",
+              options=[("small", "small (rychlé)", "small (fast)"), ("medium", "medium"), ("large-v3", "large-v3 (přesné)", "large-v3 (exact)")],
+              default="medium"),
+            F("comms.tts.voice", "select", "Hlas Jarvise", "Jarvis' voice",
+              options=[("", "Antonín (muž)", "Antonín (male)"), ("cs-CZ-VlastaNeural", "Vlasta (žena)", "Vlasta (female)")], default="", free=True),
+        ]),
+        G("callpage", "Hovor v Safari (zdarma)", "Call in Safari (free)", [
+            F("comms.calls.page.enabled", "bool", "Stránka pro hlasový hovor", "Voice call page", default=True),
+            F("comms.calls.public_url", "text", "Adresa přes Tailscale", "Address through Tailscale", default="",
+              pattern=r"^(https://[A-Za-z0-9.-]+(:\d+)?)?$"),
+            F("comms.calls.voice_message", "bool", "Poslat i jako hlasovou zprávu", "Also send as a voice message", default=True),
+            F("comms.calls.policy.normal", "select", "Volat v běžném režimu", "Calls in normal mode", options=CALL_POLICY, default="allow"),
+            F("comms.calls.policy.game", "select", "… při hraní", "… while gaming", options=CALL_POLICY, default="urgent_only"),
+            F("comms.calls.policy.school", "select", "… ve škole", "… at school", options=CALL_POLICY, default="urgent_only"),
+            F("comms.calls.policy.work", "select", "… v práci", "… at work", options=CALL_POLICY, default="urgent_only"),
+            F("comms.calls.policy.night", "select", "… v noci", "… at night", options=CALL_POLICY, default="urgent_only"),
+        ]),
+        G("twilio", "Skutečné volání na telefon (Twilio, placené)", "Real phone calls (Twilio, paid)", [
+            F("comms.calls.phone.enabled", "bool", "Skutečné volání zapnuté", "Real calls on",
+              "Cena u Twilia: číslo asi 1,15 USD měsíčně + asi 0,15 USD za minutu na český mobil, tedy obvykle kolem 3 USD měsíčně. Platíš svým účtem Twilio.",
+              "Twilio pricing: a number about 1.15 USD a month + about 0.15 USD a minute to a Czech mobile, usually about 3 USD a month. Billed to your own Twilio account.",
+              default=False, confirm_on={"cs": "Skutečné volání je placené (obvykle kolem 3 USD měsíčně na tvém účtu Twilio). Zapnout?",
+                                         "en": "Real calls are paid (usually about 3 USD a month on your Twilio account). Turn on?"}),
+            F("comms.calls.phone.only_urgent", "bool", "Volat jen u naléhavých věcí", "Call only for urgent things",
+              "Ostatní jde přes bezplatnou stránku pro hovor.", "The rest uses the free call page.", default=True),
+            F("comms.calls.phone.max_calls_per_day", "int", "Max. hovorů za den", "Max calls per day", default=3, min=0, max=50),
+            F("comms.calls.phone.account_sid", "text", "Account SID", "Account SID", "Z console.twilio.com.", "From console.twilio.com.",
+              default="", pattern=r"^(AC[0-9a-fA-F]{32})?$"),
+            F("comms.calls.phone.auth_token", "secret", "Auth Token", "Auth Token",
+              "Prázdné = proměnná prostředí TWILIO_AUTH_TOKEN.", "Empty = the TWILIO_AUTH_TOKEN environment variable.",
+              default="", pattern=r"^([0-9a-fA-F]{32})?$"),
+            F("comms.calls.phone.from_number", "text", "Číslo Twilio (odkud)", "Twilio number (from)", "např. +12025550123", "e.g. +12025550123",
+              default="", pattern=PHONE_RE),
+            F("comms.calls.phone.to_number", "text", "Tvůj iPhone (kam)", "Your iPhone (to)", "např. +420777123456", "e.g. +420777123456",
+              default="", pattern=PHONE_RE),
+            F("comms.calls.phone.ring_seconds", "int", "Nechat zvonit (s)", "Ring for (s)", default=30, min=5, max=120),
+            F("comms.calls.phone.max_seconds", "int", "Max. délka hovoru (s)", "Max call length (s)", default=120, min=10, max=1800),
+            F("comms.calls.phone.voice", "text", "Hlas hovoru", "Call voice", default="Google.cs-CZ-Standard-A"),
+            F("comms.calls.phone.language", "text", "Jazyk hovoru", "Call language", default="cs-CZ", pattern=r"^[a-z]{2}-[A-Z]{2}$"),
+        ]),
+        G("briefing", "Jarvis se ozve sám", "Jarvis speaks first", [
+            F("comms.proactive.briefing.enabled", "bool", "Ranní přehled", "Morning briefing",
+              "Počasí, dnešní kalendář, nepřečtené e-maily, režim.", "Weather, today's calendar, unread e-mails, mode.", default=True),
+            F("comms.proactive.briefing.time", "time", "Čas ve všední den", "Weekday time", default="07:00"),
+            F("comms.proactive.briefing.weekend_time", "text", "Čas o víkendu (nebo off)", "Weekend time (or off)", default="09:00",
+              pattern=r"^(off|([01]?\d|2[0-3]):[0-5]\d)$"),
+            F("comms.proactive.briefing.as_call", "bool", "Přehled jako hovor", "Briefing as a call", default=False),
+            F("comms.proactive.briefing.location.lat", "float", "Poloha pro počasí: šířka", "Weather location: latitude", default=50.08, min=-90, max=90),
+            F("comms.proactive.briefing.location.lon", "float", "… délka", "… longitude", default=14.42, min=-180, max=180),
+            F("comms.proactive.calendar.enabled", "bool", "Připomínat události", "Remind of events", default=True),
+            F("comms.proactive.calendar.minutes_before", "int", "Kolik minut předem", "Minutes before", default=15, min=0, max=1440),
+            F("comms.proactive.calendar.call_keywords", "list", "Události, kvůli kterým volat", "Events that call", default=[]),
+            F("comms.proactive.email.enabled", "bool", "Hlásit důležité e-maily", "Report important e-mails", default=True),
+            F("comms.proactive.email.vip", "list", "Důležití odesílatelé", "Important senders", default=[]),
+            F("comms.proactive.email.urgent_senders", "list", "Naléhaví odesílatelé", "Urgent senders", default=[]),
+            F("comms.proactive.email.call_urgent", "bool", "Naléhavý e-mail = hovor", "Urgent e-mail = call", default=False),
+            F("comms.proactive.pc.enabled", "bool", "Varovat při problému s PC (disk, RAM, teplota)", "Warn about PC problems (disk, RAM, heat)",
+              default=True),
+        ]),
+    ], special="comms"),
+
     S("iphone", "☎", "iPhone a vzdálený přístup", "iPhone and remote access", [
         G("remote", "Připojení z iPhonu", "Connection from the iPhone", [
             F("public_url", "text", "Veřejná adresa (Tailscale Funnel)", "Public address (Tailscale Funnel)",
@@ -393,18 +457,48 @@ SECTIONS = [
         ]),
     ], special="iphone"),
 
-    S("profile", "☺", "Osobní profil a učení", "Personal profile and learning", [
-        G("profile", "Co se Jarvis učí o tobě", "What Jarvis learns about you", [
-            F("profile.enabled", "bool", "Učit se moje zvyky a preference", "Learn my habits and preferences",
+    S("profile", "☺", "Paměť a učení", "Memory and learning", [
+        G("memory", "Paměť", "Memory", [
+            F("profile.enabled", "bool", "Osobní profil (preference a zvyky)", "Personal profile (preferences and habits)",
               "Dělá to lokální model, nespotřebuje předplatné. Vše zůstává jen na tomto PC.",
               "The local model does it, no subscription usage. Everything stays on this PC.", default=True),
+            F("profile.memory", "bool", "Dlouhodobá paměť rozhovorů", "Long-term conversation memory",
+              "Ukládá rozhovory a vybavuje si ty související.", "Keeps conversations and recalls related ones.", default=True),
+            F("profile.lessons", "bool", "Ponaučení z chyb", "Lessons from mistakes",
+              "Když se Jarvis splete nebo ho opravíš, zapíše si, co příště udělat jinak.",
+              "When Jarvis gets something wrong or you correct it, it notes what to do differently.", default=True),
             F("profile.max_facts", "int", "Max. zapamatovaných věcí", "Max remembered facts", default=300, min=5, max=2000),
             F("profile.facts_in_prompt", "int", "Kolik věcí použít v jedné odpovědi", "Facts used per answer",
               "Ty nejvíc související.", "The most relevant ones.", default=30, min=1, max=200),
-            F("profile.max_lessons", "int", "Max. ponaučení z chyb", "Max lessons from mistakes", default=40, min=0, max=500),
+            F("profile.max_lessons", "int", "Max. ponaučení", "Max lessons", default=40, min=0, max=500),
             F("profile.recall_conversations", "int", "Kolik dřívějších rozhovorů si vybavit", "Earlier conversations to recall",
               default=3, min=0, max=20),
             F("profile.min_habit_count", "int", "Zvyk až po (počet opakování)", "A habit after (repeats)", default=3, min=1, max=50),
+        ]),
+        G("learning", "Učení lokálního modelu", "Local model learning", [
+            F("routing.learning.enabled", "bool", "Učit lokální model z oprav hlavní AI", "Teach the local model from the leading AI's fixes",
+              "Hlavní AI kontroluje odpovědi lokálního modelu a opravy se ukládají jako příklady.",
+              "The leading AI checks the local model's answers; fixes are saved as examples.", default=True),
+            F("routing.learning.recall_examples", "int", "Příklady z oprav v každé odpovědi", "Examples from fixes per answer",
+              "Lokální model dostane tolik podobných opravených příkladů. 0 = vypnuto.",
+              "The local model gets this many similar fixed examples. 0 = off.", default=2, min=0, max=10),
+            F("routing.learning.target_accuracy", "float", "Cílová přesnost", "Target accuracy", default=0.95, min=0.5, max=1, step=0.01),
+            F("routing.learning.review_rate", "float", "Kontrola během učení (podíl)", "Checks while learning (share)",
+              default=1.0, min=0, max=1, step=0.05),
+            F("routing.learning.spot_check_rate", "float", "Kontrola po naučení (podíl)", "Spot checks once reliable (share)",
+              "0,3 = kontroluje 30 % odpovědí; 1,0 = kontroluje vše.", "0.3 = checks 30 % of answers; 1.0 = checks everything.",
+              default=0.3, min=0, max=1, step=0.05),
+            F("routing.learning.mark_unverified", "bool", "Označit nezkontrolované odpovědi", "Mark unchecked answers", default=True),
+        ]),
+        G("lora", "Doladění lokálního modelu (LoRA)", "Fine-tuning the local model (LoRA)", [
+            F("routing.learning.lora.schedule", "select", "Trénovat automaticky", "Train automatically",
+              "Úloha v Plánovači úloh Windows. Trénuje jen, když je dost nových příkladů (30–60 min na grafice).",
+              "A Windows scheduled task. It trains only when there are enough new examples (30–60 min on the GPU).",
+              options=[("off", "Ne, jen ručně", "No, only by hand"), ("daily", "Každý den", "Every day"), ("weekly", "Jednou týdně", "Once a week")],
+              default="weekly"),
+            F("routing.learning.lora.weekday", "select", "Den (týdně)", "Day (weekly)", options=[(i, d[1], d[2]) for i, d in enumerate(DAYS)], default=6),
+            F("routing.learning.lora.time", "time", "Čas", "Time", "Kdy PC obvykle nepoužíváš.", "When you usually do not use the PC.", default="03:00"),
+            F("routing.learning.lora.min_new", "int", "Nových příkladů na trénink", "New examples per training", default=300, min=20, max=100000),
         ]),
     ], special="profile"),
 
@@ -578,7 +672,7 @@ def validate(f, value):
     if t == "date":
         return _date(key, value) if value not in (None, "") else ""
     if t == "time":
-        return _time(key, value)
+        return _time(key, value) if value not in (None, "") else f.get("default", "")
     if t == "schedule":
         return validate_schedule(f, value)
     if t == "nightly":
@@ -715,6 +809,13 @@ def cross_check(values, ram_gb=None):
         warn("Kalendář iCloud je vybraný, ale iCloud je vypnutý.", "The iCloud calendar is selected but iCloud is off.")
     if values.get("apps.email_to_calendar.watch.enabled") and not values.get("apps.email_to_calendar.watch.allowed_senders"):
         warn("Hlídání e-mailů nic neudělá bez povolených odesílatelů.", "E-mail watching does nothing without allowed senders.")
+    if values.get("comms.calls.phone.enabled"):
+        missing = [k for k in ("account_sid", "from_number", "to_number") if not values.get(f"comms.calls.phone.{k}")]
+        if missing:
+            warn("Skutečné volání je zapnuté, ale chybí údaje Twilio: " + ", ".join(missing) + ".",
+                 "Real calls are on, but Twilio details are missing: " + ", ".join(missing) + ".")
+        else:
+            warn("Skutečné volání přes Twilio je zapnuté (placené).", "Real calls through Twilio are on (paid).")
     if values.get("pc_control.permission_level") == "full":
         warn("Ovládání PC je na plné úrovni.", "PC control is at the full level.")
     return w

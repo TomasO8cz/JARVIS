@@ -37,7 +37,7 @@ const T = {
     warnings: "Upozornění", error: "Chyba", jobDone: "Hotovo", none: "—", startJarvis: "Spustit Jarvis", quit: "Zavřít Hub",
     loadedFrom: "Soubor", chooseDays: "Dny", week: "Týden", from: "Od", to: "Do", daily: "Každý den", addRow: "Přidat řádek",
     name: "Název", value: "Hodnota", category: { urgent: "Naléhavé", calendar: "Kalendář", reminder: "Připomínky", email: "E-maily",
-      jarvis: "Hotové úkoly", system: "Systém", default: "Ostatní" },
+      jarvis: "Hotové úkoly", system: "Systém", briefing: "Ranní přehled", default: "Ostatní" },
     modes: { normal: "Běžný", game: "Hra", school: "Škola", work: "Práce", night: "Noc" }, inherit: "(jako Ostatní)",
     unsavedLeave: "Máš neuložené změny. Zahodit je?", copy: "Kopírovat", copied: "Zkopírováno.",
     facts: "Co si o tobě Jarvis pamatuje", noFacts: "Zatím nic. Jarvis se učí z rozhovorů (nebo řekni „zapamatuj si, že …“).",
@@ -55,6 +55,14 @@ const T = {
     memory: "Paměť rozhovorů", memorySearch: "Hledat v rozhovorech…", memoryCount: (m, t) => `${m} z ${t} rozhovorů`,
     more: "Načíst další", del: "Smazat", delAllMemory: "Smazat celou paměť", delAllMemoryConfirm: "Smazat všechny zapamatované rozhovory? Nejde to vrátit (zůstane jen poslední záloha).",
     filter: "Filtrovat…", you: "Ty", saveList: "Uložit",
+    twilioCheck: "Ověřit údaje Twilio (zdarma)",
+    commsTitle: "Nastavení a zkoušky", pairTelegram: "Spárovat Telegram", setupCall: "Nastavit stránku pro hovor",
+    testMsg: "Poslat zkušební zprávu", statusComms: "Co je nastavené", briefingNow: "Ukázat ranní přehled", twilioTest: "Zkušební skutečný hovor",
+    twilioConfirm: "Zavolá na tvůj iPhone přes Twilio. Hovor je placený (asi 0,15 USD za minutu). Zavolat?",
+    twilioOff: "Nejdřív vyplň údaje Twilio a ulož.", opened: "Otevřelo se nové okno, pokračuj v něm.",
+    commsMissing: "Zprávy a volání (PR 10) zatím nejsou nainstalované.",
+    restartAsk: "Nastavení je uložené. Jarvis ho načte až po restartu. Restartovat Jarvise teď?", restarted: "Jarvis se restartuje.",
+    loraTask: "Naplánovaný trénink", loraTaskNone: "nenaplánováno", loraTaskNext: d => `další spuštění: ${d}`, loraSyncFail: "Naplánování se nepovedlo:",
   },
   en: {
     language: "Language", save: "Save", discard: "Discard", unsaved: n => `Unsaved changes: ${n}`, saved: "Saved. A backup is in configs/backups.",
@@ -88,7 +96,7 @@ const T = {
     warnings: "Warnings", error: "Error", jobDone: "Done", none: "—", startJarvis: "Start Jarvis", quit: "Close Hub",
     loadedFrom: "File", chooseDays: "Days", week: "Week", from: "From", to: "To", daily: "Daily", addRow: "Add row",
     name: "Name", value: "Value", category: { urgent: "Urgent", calendar: "Calendar", reminder: "Reminders", email: "E-mails",
-      jarvis: "Finished tasks", system: "System", default: "Everything else" },
+      jarvis: "Finished tasks", system: "System", briefing: "Morning briefing", default: "Everything else" },
     modes: { normal: "Normal", game: "Game", school: "School", work: "Work", night: "Night" }, inherit: "(like everything else)",
     unsavedLeave: "You have unsaved changes. Discard them?", copy: "Copy", copied: "Copied.",
     facts: "What Jarvis remembers about you", noFacts: "Nothing yet. Jarvis learns from conversations (or say “remember that …”).",
@@ -106,6 +114,14 @@ const T = {
     memory: "Conversation memory", memorySearch: "Search conversations…", memoryCount: (m, t) => `${m} of ${t} conversations`,
     more: "Load more", del: "Delete", delAllMemory: "Delete all memory", delAllMemoryConfirm: "Delete every remembered conversation? This cannot be undone (only the last backup stays).",
     filter: "Filter…", you: "You", saveList: "Save",
+    twilioCheck: "Check Twilio details (free)",
+    commsTitle: "Setup and tests", pairTelegram: "Pair Telegram", setupCall: "Set up the call page",
+    testMsg: "Send a test message", statusComms: "What is set up", briefingNow: "Show the morning briefing", twilioTest: "Real test call",
+    twilioConfirm: "This calls your iPhone through Twilio. The call is paid (about 0.15 USD a minute). Call?",
+    twilioOff: "First fill in the Twilio details and save.", opened: "A new window opened, continue there.",
+    commsMissing: "Messages and calls (PR 10) are not installed yet.",
+    restartAsk: "Settings saved. Jarvis reads them when it starts. Restart Jarvis now?", restarted: "Jarvis is restarting.",
+    loraTask: "Scheduled training", loraTaskNone: "not scheduled", loraTaskNext: d => `next run: ${d}`, loraSyncFail: "Scheduling failed:",
   },
 };
 
@@ -373,6 +389,7 @@ function widget(f, val, onChange) {
       return h("div", { class: "row" }, inp, h("button", { type: "button", class: "small ghost", onclick: () => { inp.type = inp.type === "password" ? "text" : "password"; } }, "👁"));
     }
     case "date": return h("input", { type: "date", value: val || "", onchange: e => onChange(e.target.value) });
+    case "time": return h("input", { type: "time", value: val || "", onchange: e => onChange(e.target.value) });
     case "list": case "paths": return listWidget(f, val, onChange, f.type === "paths" ? "D:\\jarvis-models" : (f.exe ? "hra.exe" : ""));
     case "dict": return dictWidget(f, val, onChange);
     case "schedule": return scheduleWidget(f, val, onChange);
@@ -635,7 +652,8 @@ SPECIAL.iphone = () => {
           } catch (e) { toast(e.message, true); } } }, t("newKey"))),
       keyBox,
       h("div", { class: "svc" }, h("span", { class: "name" }, t("devices", r.state.devices)),
-        h("button", { class: "danger", onclick: async () => {
+        h("button", { onclick: () => run("twilio-check") }, t("twilioCheck")),
+      h("button", { class: "danger", onclick: async () => {
           if (!(await confirmBox(t("signOutConfirm")))) return;
           try { await api("/api/remote/signout", {}); draw(); } catch (e) { toast(e.message, true); } } }, t("signOutAll"))),
       h("p", { class: "muted" }, t("restartConnector"), " ", h("button", { class: "small", onclick: () => service("remote", "start") }, t("start"))));
@@ -725,7 +743,39 @@ SPECIAL.profile = () => {
   };
   load();
   memoryCard(memory);
+  (async () => {
+    try {
+      const st = await api("/api/lora");
+      if (!st.supported) return;
+      lora.append(h("p", { class: "muted" }, `${t("loraTask")}: `, st.exists ? t("loraTaskNext", st.next_run || "?") : t("loraTaskNone")));
+    } catch (e) { /* not on Windows */ }
+  })();
   return { top: [facts, lessons, memory, habits], bottom: [learn, lora] };
+};
+
+SPECIAL.comms = () => {
+  const out = h("pre", { class: "out", hidden: true });
+  const run = async (cmd) => {
+    try {
+      const r = await api("/api/comms", { cmd });
+      if (r.running === false) { out.hidden = false; out.textContent = r.output; }
+      else if (r.running) { out.hidden = false; out.textContent = "…"; pollJob("comms", out); }
+      else toast(t("opened"));
+    } catch (e) { toast(/comms_setup/.test(e.message) ? t("commsMissing") : e.message, true); }
+  };
+  const card = h("div", { class: "card" }, h("h2", {}, t("commsTitle")),
+    h("div", { class: "row" },
+      h("button", { onclick: () => run("telegram") }, t("pairTelegram")),
+      h("button", { onclick: () => run("call") }, t("setupCall")),
+      h("button", { onclick: () => run("test") }, t("testMsg")),
+      h("button", { class: "ghost", onclick: () => run("briefing") }, t("briefingNow")),
+      h("button", { class: "ghost", onclick: () => run("status") }, t("statusComms")),
+      h("button", { class: "danger", onclick: async () => {
+        const v = S.state.values.main;
+        if (!v["comms.calls.phone.account_sid"] || !v["comms.calls.phone.to_number"]) { toast(t("twilioOff"), true); return; }
+        if (await confirmBox(t("twilioConfirm"))) run("twilio-test");
+      } }, "☎ " + t("twilioTest"))), out);
+  return { top: [], bottom: [card] };
 };
 
 SPECIAL.updates = () => {
@@ -788,7 +838,11 @@ async function save() {
     const langChanged = "language" in S.draft.main;
     S.draft = { main: {}, remote: {} }; S.errors = {};
     await reload(langChanged);
-    toast(t("saved") + " " + t("restart"));
+    if (r.lora && !r.lora.ok && r.lora.state !== "unsupported") toast(`${t("loraSyncFail")} ${r.lora.error || ""}`, true);
+    else toast(t("saved"));
+    if (r.jarvis_running && r.restart && await confirmBox(t("restartAsk"))) {
+      try { await api("/api/restart", {}); toast(t("restarted")); } catch (e) { toast(e.message, true); }
+    }
   } catch (e) { toast(e.message, true); }
   finally { btn.disabled = false; }
 }

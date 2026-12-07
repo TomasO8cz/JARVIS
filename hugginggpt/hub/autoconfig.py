@@ -59,6 +59,16 @@ def recommend(hw):
         "num_candidate_models": 3 if ctx <= 8192 else 5,
         "modes.game.unload_local_llm": vram <= 12,
         "http_listen.host": "127.0.0.1",
+        # learning and memory are on from the start
+        "profile.enabled": True,
+        "profile.memory": True,
+        "profile.lessons": True,
+        "routing.learning.enabled": True,
+        "routing.learning.recall_examples": 2,
+        # LoRA training needs an NVIDIA GPU with at least 6 GB: weekly, Sunday 03:00, only with enough new examples
+        "routing.learning.lora.schedule": "weekly" if vram >= 6 else "off",
+        "routing.learning.lora.weekday": 6,
+        "routing.learning.lora.time": "03:00",
     }
     return rec
 

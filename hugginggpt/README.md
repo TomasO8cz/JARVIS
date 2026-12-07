@@ -142,6 +142,8 @@ JARVIS can use your apps (`apps` in `configs/config.pc.yaml`, code in `server/ap
 
 Sign in once on the PC: `python apps_setup.py login google`, `login microsoft`, `login spotify`, then `python apps_setup.py check`. Step-by-step setup: [APPS_GUIDE.md](APPS_GUIDE.md) (English), [APPS_NAVOD.md](APPS_NAVOD.md) (Czech). The apps answer in the top-level `language` (`cs` by default, or `en`) and understand commands in both languages. Tests: `python -m pytest tests` in `server`.
 
+**iCloud and iPhone** (tasks `icloud-photos`, `icloud-drive`, `contacts`, `iphone-notifications`, `iphone-send`, `phone-call`, and `icloud` as a calendar): iCloud Calendar and Contacts over CalDAV/CardDAV with an app-specific password (`python apps_setup.py login icloud`), photos and iCloud Drive through the iCloud for Windows folders, texts, calls and notifications through Microsoft Phone Link, and Apple Shortcuts through `server/iphone_bridge.py`. Texts are sent only after you confirm. What works and what Apple does not allow: [ICLOUD_IPHONE_NAVOD.md](ICLOUD_IPHONE_NAVOD.md) (Czech), [ICLOUD_IPHONE_GUIDE.md](ICLOUD_IPHONE_GUIDE.md) (English).
+
 Now you can access Jarvis' services by the Web API. 
 
 + `/hugginggpt` --method `POST`, access the full service.

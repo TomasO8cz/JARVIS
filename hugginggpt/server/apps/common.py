@@ -16,6 +16,18 @@ except ImportError:  # Python < 3.9
 _language = {"value": "cs"}
 
 
+_name = {"value": "Jarvis"}
+
+
+def set_assistant_name(name):
+    """The assistant's name (top-level `assistant_name` in the config), used in what the apps say."""
+    _name["value"] = str(name or "").strip() or "Jarvis"
+
+
+def assistant_name():
+    return _name["value"]
+
+
 def set_language(language):
     _language["value"] = "en" if str(language or "").lower().startswith("en") else "cs"
 

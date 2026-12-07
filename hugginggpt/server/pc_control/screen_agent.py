@@ -226,8 +226,8 @@ class ScreenAgent:
                 return {"text": tr("Nepovedlo se: ", "Could not do it: ") + str(answer.get("summary") or ""), "history": history}
             if step["action"] == "type":
                 if step["element_password"] or in_password or any(c in step["text"] for c in self.codes()):
-                    return {"text": tr("Heslo, PIN nebo potvrzovací kód JARVIS nepíše – zadej je prosím sám.",
-                                       "JARVIS does not type passwords, PINs or confirmation codes – please enter them yourself."), "history": history}
+                    return {"text": tr("Hesla, PIN ani potvrzovací kódy nepíšu – zadej je prosím sám.",
+                                       "I do not type passwords, PINs or confirmation codes – please enter them yourself."), "history": history}
             reasons = self.why_sensitive(step, title)
             if reasons and not self.same(step, approved):
                 return {"needs_confirmation": {

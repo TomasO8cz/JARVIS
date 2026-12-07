@@ -15,6 +15,8 @@ import re
 import sys
 import unicodedata
 
+from apps.common import tr
+
 READ, LOW, HIGH, FORBIDDEN = 0, 1, 2, 3
 RISK_NAMES = {READ: "read", LOW: "low", HIGH: "high", FORBIDDEN: "forbidden"}
 LEVELS = ("read_only", "careful", "standard", "full")
@@ -99,18 +101,18 @@ def classify_command(command, private_patterns=()):
     """Risk of a shell (PowerShell/cmd) command."""
     text = str(command or "").strip()
     if not text:
-        return FORBIDDEN, "empty command"
+        return FORBIDDEN, tr("prázdný příkaz", "empty command")
     low = text.lower()
     for pattern in _FORBIDDEN_RE:
         if pattern.search(low):
-            return FORBIDDEN, f"matches a forbidden command ({pattern.pattern})"
+            return FORBIDDEN, tr("zakázaný příkaz (mohl by poškodit Windows, disky nebo zabezpečení)", "a forbidden command (could damage Windows, disks or security)")
     folded = fold(text).replace("\\", "/")
     for p in private_patterns:
         marker = fold(p).replace("\\", "/").replace("~/", "").strip("*/")
         if marker and marker in folded:
-            return HIGH, "touches a private file or folder"
+            return HIGH, tr("sahá na soukromé soubory (hesla, klíče)", "touches private files (passwords, keys)")
     if UNSAFE_SYNTAX.search(low):
-        return HIGH, "redirects output or runs other code"
+        return HIGH, tr("příkaz zapisuje nebo spouští další kód", "the command writes or runs other code")
     for segment in SEPARATORS.split(low):
         words = segment.strip().split()
         if not words:
@@ -119,11 +121,11 @@ def classify_command(command, private_patterns=()):
         if first == "netsh" and "show" in words[1:4]:
             continue
         if first == "wmic" and ("call" in words or "delete" in words or "set" in words or "create" in words):
-            return HIGH, "wmic can change the system"
+            return HIGH, tr("příkaz může měnit systém", "the command can change the system")
         if first in READ_COMMANDS or two in READ_COMMANDS or (first.startswith(READ_PREFIXES) and first not in ("get-credential",)):
             continue
-        return HIGH, f"'{first}' can change the system"
-    return READ, "reads only"
+        return HIGH, tr(f"příkaz „{first}“ může něco změnit", f"'{first}' can change something")
+    return READ, ""
 
 
 # --- Buttons and text in apps --------------------------------------------------------------
@@ -204,15 +206,15 @@ class Policy:
         return any(is_within(path, root) for root in self.allowed)
 
     def read_risk(self, path):
-        return (HIGH, "private file (passwords, keys or sign-in data)") if self.is_private(path) else (READ, "")
+        return (HIGH, tr("soukromý soubor (hesla, klíče, přihlášení)", "private file (passwords, keys, sign-in data)")) if self.is_private(path) else (READ, "")
 
     def change_risk(self, path):
         if self.is_protected(path):
-            return FORBIDDEN, f"{path} is a Windows, program or JARVIS folder"
+            return FORBIDDEN, tr(f"{path} je složka Windows, programů nebo moje vlastní", f"{path} is a Windows, program or assistant folder")
         if self.is_private(path):
-            return HIGH, "private file (passwords, keys or sign-in data)"
+            return HIGH, tr("soukromý soubor (hesla, klíče, přihlášení)", "private file (passwords, keys, sign-in data)")
         if self.ask_outside and not self.is_allowed(path) and self.level != "full":
-            return HIGH, "outside the folders JARVIS may change on its own"
+            return HIGH, tr("mimo tvoje složky", "outside your folders")
         return LOW, ""
 
     # Decision ---------------------------------------------------------------

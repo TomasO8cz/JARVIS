@@ -142,6 +142,8 @@ JARVIS can use your apps (`apps` in `configs/config.pc.yaml`, code in `server/ap
 
 Sign in once on the PC: `python apps_setup.py login google`, `login microsoft`, `login spotify`, then `python apps_setup.py check`. Step-by-step setup: [APPS_GUIDE.md](APPS_GUIDE.md) (English), [APPS_NAVOD.md](APPS_NAVOD.md) (Czech). The apps answer in the top-level `language` (`cs` by default, or `en`) and understand commands in both languages. Tests: `python -m pytest tests` in `server`.
 
+**PC control** (`pc_control` in `config.pc.yaml`): files and folders, programs, sound, brightness, Wi-Fi, power, display and Windows settings, clipboard, screenshots, commands, and any app through the screen with mouse and keyboard. Reversible steps run on their own and can be undone ("vrať to"); irreversible ones wait for "ano <code>" from the PC or the iPhone; Windows, program and JARVIS folders are never changed; every step is logged. Check it on the PC with `python pc_selftest.py`. Guide: [PC_NAVOD.md](PC_NAVOD.md) (Czech), [PC_GUIDE.md](PC_GUIDE.md) (English).
+
 Now you can access Jarvis' services by the Web API. 
 
 + `/hugginggpt` --method `POST`, access the full service.

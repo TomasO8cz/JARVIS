@@ -43,7 +43,9 @@ Rules:
 - Prefer a specific action over run_command; use run_command only when nothing else fits, with a single safe command.
 - For working inside an app (writing in it, clicking its buttons, filling a form), use ui_task with the whole goal.
 - delete only what the user clearly asked to delete. Never touch Windows or program folders.
-- Do exactly what was asked, nothing extra."""
+- Do exactly what was asked, nothing extra.
+- Never ask the user to confirm: steps that can be undone just run, and the assistant itself asks before
+  irreversible ones (deleting, sending, paying, installing). Ask a question only when the request is unclear."""
 
 
 def known_folders():

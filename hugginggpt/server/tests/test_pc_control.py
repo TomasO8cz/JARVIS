@@ -471,7 +471,7 @@ class ScreenAgentTests(Base):
         vision = Vision({"action": "click", "element": 0}, {"action": "type", "text": "tajne"})
         self.system.title = "Poznámkový blok"
         text = self.pc.run("x", PlanLLM(steps(("ui_task", {"goal": "přihlas se"}))), vision)["generated text"]
-        self.assertIn("nepíše", text)
+        self.assertIn("nepíšu", text)
         self.assertFalse([c for c in self.system.calls if c[0] == "type_text"])
         # a pending confirmation code seen on screen is never typed back
         pending = self.run_plan(steps(("delete", {"paths": [self.file("a.txt")]})))
@@ -479,7 +479,7 @@ class ScreenAgentTests(Base):
         self.system.elements = []
         vision = Vision({"action": "type", "text": f"ano {code}"})
         text = self.pc.run("x", PlanLLM(steps(("ui_task", {"goal": "napiš něco"}))), vision)["generated text"]
-        self.assertIn("nepíše", text)
+        self.assertIn("nepíšu", text)
 
     def test_stop_and_max_steps(self):
         self.system.title = "Poznámkový blok"

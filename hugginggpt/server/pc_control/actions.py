@@ -267,7 +267,7 @@ class Actions:
         for p in procs:
             name = (p.info.get("name") or "").lower()
             if name in PROTECTED_PROCESSES or p.pid in self.own_pids():
-                return FORBIDDEN, tr(f"{name} je součást Windows nebo JARVISe", f"{name} is part of Windows or JARVIS")
+                return FORBIDDEN, tr(f"{name} je součást Windows nebo mě samotného", f"{name} is part of Windows or of the assistant itself")
         return HIGH, tr("neuložená práce v programu se může ztratit", "unsaved work in the program can be lost")
 
     def assess_window(self, step):
@@ -423,7 +423,7 @@ class Actions:
         path = self.path(args["path"])
         self.must_exist(path)
         if os.path.splitext(path)[1].lower() not in TEXT_EXT:
-            raise AppError(tr("Umím číst jen textové soubory (Word, Excel a PDF čte JARVIS přes aplikace).",
+            raise AppError(tr("Umím číst jen textové soubory (Word a Excel čtu přes aplikace).",
                               "I can only read text files (Word, Excel and PDF are read by the app tasks)."))
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read(int(args.get("max_chars") or 6000))
@@ -526,8 +526,8 @@ class Actions:
                 try:
                     from send2trash import send2trash
                 except ImportError:
-                    raise AppError(tr(f"{path} je moc velký pro koš JARVISe a chybí send2trash (pip install send2trash).",
-                                      f"{path} is too big for JARVIS' trash and send2trash is missing."))
+                    raise AppError(tr(f"{path} je moc velký pro můj koš a chybí send2trash (pip install send2trash).",
+                                      f"{path} is too big for my trash and send2trash is missing."))
                 send2trash(path)
                 done.append(path + tr(" (do Koše Windows)", " (to the Windows Recycle Bin)"))
                 undo.append({"type": "recycle_bin", "path": path})
@@ -824,7 +824,7 @@ class Actions:
             if os.path.exists(item["path"]):
                 kept = self.journal.trash_path("undo-" + self.journal.new_id(), item["path"])
                 shutil.move(item["path"], kept)
-            return tr(f"odstraněno {item['path']} (je v koši JARVISe)", f"removed {item['path']} (in JARVIS' trash)")
+            return tr(f"odstraněno {item['path']} (je v mém koši)", f"removed {item['path']} (in my trash)")
         if t == "restore_copy":
             shutil.copy2(item["backup"], item["path"])
             return tr(f"obnoven obsah {item['path']}", f"restored the content of {item['path']}")

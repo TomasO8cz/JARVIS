@@ -1,7 +1,7 @@
-# JARVIS remote connector (MCP server) for the Claude apps: iPhone, web, desktop.
+# ORION remote connector (MCP server) for the Claude apps: iPhone, web, desktop.
 # Copy to config.yaml and fill in public_url. Every value has a sensible default.
 
-# assistant_name: Jarvis # empty = the same name as assistant_name in server/configs/config.pc.yaml
+# assistant_name: ORION # empty = the same name as assistant_name in server/configs/config.pc.yaml
 language: cs # cs (default) or en: language of the sign-in page and of the connector's messages
 
 # The public HTTPS address of this PC, as Tailscale Funnel or Cloudflare Tunnel gives it,
@@ -12,14 +12,14 @@ listen: # keep 127.0.0.1: only the tunnel on this PC reaches the server
   host: 127.0.0.1
   port: 8010
 
-jarvis: # the JARVIS server started with `python awesome_chat.py --config configs/config.pc.yaml --mode server`
+jarvis: # the ORION server started with `python awesome_chat.py --config configs/config.pc.yaml --mode server`
   url: http://127.0.0.1:8004
   server_config: ../server/configs/config.pc.yaml # where the shared assistant_name is read from
-  public_dir: ../server/public # where JARVIS saves generated images and audio
-  timeout_seconds: 280 # JARVIS can take minutes (planning + expert models)
+  public_dir: ../server/public # where ORION saves generated images and audio
+  timeout_seconds: 280 # ORION can take minutes (planning + expert models)
   models_server: http://127.0.0.1:8005 # optional, models_server.py
 
-web: # the JARVIS web app in the phone's browser at <public_url>/app/, same password
+web: # the ORION web app in the phone's browser at <public_url>/app/, same password
   enabled: true
   dist_dir: ../web/dist # built with `npm run build:phone` in hugginggpt/web
 
@@ -34,7 +34,7 @@ security:
   allow_claude_code: true # also allow Claude Code (loopback sign-in) to connect
   max_failed_logins: 5 # after this many wrong passwords ...
   lockout_minutes: 15 # ... the sign-in is locked this long
-  refresh_token_days: 30 # how long a phone stays signed in without using JARVIS
+  refresh_token_days: 30 # how long a phone stays signed in without using ORION
   state_file: data/oauth_state.json # password hash and token hashes; never share it
 
 # PC actions the connector may run. Only what is listed here can run, without any arguments

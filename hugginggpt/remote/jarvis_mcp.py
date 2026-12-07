@@ -111,9 +111,12 @@ def core_name(config: dict) -> str | None:
 def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
     lang = config.get("language", "cs")
     lang = lang if lang in MESSAGES else "cs"
-    name = str(config.get("assistant_name") or core_name(config) or "Jarvis").strip()[:40]
+    name = str(config.get("assistant_name") or core_name(config) or "ORION").strip()[:40]
     # the assistant's name is configurable; messages use it in nominative only
     m = {k: v.replace("JARVIS", name) for k, v in MESSAGES[lang].items()}
+
+    def N(text: str) -> str:  # tool texts carry the configured name too
+        return text.replace("JARVIS", name)
     public_url = str(config.get("public_url") or "").rstrip("/")
     if not public_url.startswith("https://") and not public_url.startswith("http://127.0.0.1"):
         sys.exit("public_url in config.yaml must be the https:// address of the tunnel (see README.cs.md)")
@@ -192,8 +195,8 @@ def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
         return out
 
     @mcp.tool(
-        title="Ask JARVIS",
-        description=(
+        title=N("Ask JARVIS"),
+        description=N(
             "Send a request to JARVIS on the PC. JARVIS plans the task (Claude/ChatGPT/local model), runs the "
             "needed expert models on the PC (image generation and editing, captioning, object detection, OCR, "
             "speech recognition and synthesis, ...) and answers. Generated images are returned as images. "
@@ -239,7 +242,7 @@ def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
 
     @mcp.tool(
         title="JARVIS and PC status",
-        description="Whether JARVIS, the expert models server and Ollama run on the PC, and CPU, RAM and GPU use.",
+        description=N("Whether JARVIS, the expert models server and Ollama run on the PC, and CPU, RAM and GPU use."),
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def jarvis_status() -> dict:
@@ -304,7 +307,7 @@ def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
 
     @mcp.tool(
         title="Get a JARVIS file",
-        description="Return an image JARVIS generated (path such as /images/abc.jpg from an earlier answer).",
+        description=N("Return an image JARVIS generated (path such as /images/abc.jpg from an earlier answer)."),
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def get_jarvis_file(path: str) -> list:
@@ -333,7 +336,7 @@ def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="JARVIS connector for the Claude apps")
+    parser = argparse.ArgumentParser(description="ORION (JARVIS) connector for the Claude apps")
     parser.add_argument("--config", default=str(HERE / "config.yaml"))
     parser.add_argument("--set-password", action="store_true", help="set the sign-in password and sign out all devices")
     parser.add_argument("--sign-out-all", action="store_true", help="sign out every device, delete API keys and forget Claude's registrations")

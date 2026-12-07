@@ -118,6 +118,10 @@ def apply(config, log=print):
                 stages = None
             elif primary in ["claude", "both"]:
                 stages = {"pro": STAGES_SAVING, "api": STAGES_SAVING, "max5": STAGES_MORE, "max20": STAGES_ALL}[claude_tier]
+                if primary == "both":
+                    # ChatGPT (even Go) takes the simple stages and backs Claude up; if the plan
+                    # refuses the Codex CLI, the local model takes them instead.
+                    stages = {k: ("chatgpt" if v == "local" else v) for k, v in stages.items()}
             else:  # ChatGPT leads
                 stages = {"plus": STAGES_SAVING, "pro": STAGES_ALL, "api": STAGES_SAVING}.get(chatgpt_tier, STAGES_LIGHT)
             routing["stages"] = stages

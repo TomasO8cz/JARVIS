@@ -374,8 +374,8 @@ def choose_backends(stage, data):
         return [mode]
     stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
     preferred = stages.get(stage, "claude")
-    if preferred in ["claude", "chatgpt"]:
-        preferred = LEAD  # the stages name Claude for "the leading model"
+    if preferred == "claude" or (preferred == "chatgpt" and not chatgpt_enabled()):
+        preferred = LEAD if preferred == "claude" else "local"  # "claude" in the stages means the leading model
     max_claude_tokens = routing.get("max_claude_input_tokens", 0)
     if preferred == "claude" and max_claude_tokens:
         prompt_tokens = count_tokens(LLM_encoding, "".join(m["content"] for m in data["messages"]))
@@ -385,6 +385,8 @@ def choose_backends(stage, data):
     # Fallback order after the preferred backend, e.g. [claude, chatgpt, local]: when Claude's
     # budget is used up, ChatGPT takes the work before the local model does.
     fallback = routing.get("fallback_order") or ["claude", "chatgpt", "local"]
+    if preferred == "chatgpt" and LEAD == "claude":
+        fallback = ["local", "claude"]  # a simple stage for the ChatGPT helper: the local model backs it up, not Claude
     order = [preferred] + [b for b in fallback if b != preferred]
     order = [b for b in order if backend_enabled(b)]
     # Skip a backend that failed recently (offline, no credentials, usage limit, local
@@ -400,7 +402,11 @@ def send_chatgpt_request(data):
     try:
         return chatgpt_backend.complete("\n\n".join(system_parts), messages, config.get("chatgpt") or {})
     except chatgpt_backend.ChatGPTError as e:
-        return {"error": {"message": str(e)}, "unavailable": e.unavailable}
+        error = {"error": {"message": str(e)}, "unavailable": e.unavailable}
+        if e.unavailable and "usage limit" not in str(e) and "not installed" not in str(e):
+            # The plan or login refuses the Codex CLI (e.g. a plan without it): do not retry for a day.
+            error["retry_at"] = time.time() + 24 * 3600
+        return error
 
 def send_local_request(data):
     local_config = config["local"]

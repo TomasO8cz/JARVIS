@@ -542,8 +542,12 @@ def step_signin(ctx, plan):
             ctx.jarvis_script("apps_setup.py", "login", service)
 
 
+LORA_TASK = "Jarvis LoRA"  # the same task Jarvis Hub manages (hub/lora_scheduled.py)
+
+
 def step_finetune(ctx, plan):
-    """Opt-in: a separate environment with Unsloth (its own PyTorch) and an idle-time task in Task Scheduler."""
+    """Learning (on by default where the GPU allows): an environment with Unsloth (its own PyTorch) and
+    the weekly "Jarvis LoRA" task, which trains only with enough new examples and never in game mode."""
     s, ui = ctx.sys, ctx.ui
     venv = os.path.join(ctx.root, ".venv-finetune")
     python = os.path.join(venv, "Scripts", "python.exe") if IS_WINDOWS else os.path.join(venv, "bin", "python")
@@ -552,15 +556,20 @@ def step_finetune(ctx, plan):
     ui.info(t("  Unsloth a PyTorch pro učení (asi 6 GB)...", "  Unsloth and PyTorch for training (about 6 GB)..."))
     packages, index = TORCH["cu128"]
     s.run([ctx.uv(), "pip", "install", "--python", python, "--index-url", index] + packages, timeout=7200)
-    extra = ["unsloth", "pyyaml"] + (["triton-windows"] if IS_WINDOWS or s.dry_run else [])
+    extra = ["unsloth", "pyyaml", "ruamel.yaml>=0.18"] + (["triton-windows"] if IS_WINDOWS or s.dry_run else [])
     s.run([ctx.uv(), "pip", "install", "--python", python] + extra + packages, timeout=7200,
           env={"UV_HTTP_TIMEOUT": "300", "UV_LINK_MODE": "copy"})
-    script = os.path.join(ctx.scripts, "finetune-jarvis.ps1")
-    task = t("Jarvis\\Učení modelu", "Jarvis\\Model learning")
-    s.run(["schtasks", "/Create", "/F", "/TN", task, "/SC", "ONIDLE", "/I", "20",
-           "/TR", f'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}"'], check=False)
-    ui.ok(t("Učení lokálního modelu poběží, když bude PC 20 minut nečinné (log: logs/finetune.log).",
-            "Local model learning runs when the PC has been idle for 20 minutes (log: logs/finetune.log)."))
+    ctx.vpy("-m", "jarvis_setup.configgen", "--base", ctx.base_config, "--out", ctx.config, "--set",
+            'routing.learning.lora.schedule="weekly"', "routing.learning.lora.weekday=6", 'routing.learning.lora.time="03:00"')
+    runner = os.path.join(ctx.hub, "lora_scheduled.py")
+    if os.path.exists(runner) or s.dry_run:
+        # Unsloth's environment runs the Hub's runner, so the training itself uses it too (sys.executable)
+        s.run(["schtasks", "/Create", "/F", "/TN", LORA_TASK, "/SC", "WEEKLY", "/D", "SUN", "/ST", "03:00",
+               "/TR", f'"{python}" "{runner}" --config "{ctx.config}"'], check=False)
+        ui.ok(t("Učení lokálního modelu: každou neděli ve 3:00, jen když je dost nových příkladů (log: logs/lora.log).",
+                "Local model learning: every Sunday at 03:00, only with enough new examples (log: logs/lora.log)."))
+    else:
+        ctx.problems.append(t("Chybí hugginggpt/hub/lora_scheduled.py, učení se nenaplánovalo.", "hugginggpt/hub/lora_scheduled.py is missing; learning was not scheduled."))
 
 
 def step_check(ctx, plan=None):
@@ -812,6 +821,35 @@ def cmd_signin(ctx):
     return 0
 
 
+def cmd_uninstall(ctx):
+    """Removes shortcuts, autostart and the learning task; the folder and models only if asked."""
+    s, ui = ctx.sys, ctx.ui
+    plan = ctx.state.get("plan") or {}
+    name = plan.get("name") or "Jarvis"
+    ui.title(t(f"Odinstalace: {name}", f"Uninstalling {name}"))
+    if not ui.yes_no(t("Opravdu odinstalovat?", "Really uninstall?"), False):
+        return 1
+    s.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ctx.scripts, "stop-jarvis.ps1")], check=False)
+    s.run(["schtasks", "/Delete", "/F", "/TN", LORA_TASK], check=False)
+    for path in [os.path.join(s.special_folder("Desktop"), f"{name}.lnk"), os.path.join(s.special_folder("Desktop"), f"{name} Hub.lnk"),
+                 os.path.join(s.special_folder("Startup"), f"{name}.lnk")]:
+        if os.path.exists(path) and not s.dry_run:
+            os.remove(path)
+    menu = os.path.join(s.special_folder("Programs"), name)
+    if os.path.isdir(menu) and not s.dry_run:
+        shutil.rmtree(menu, ignore_errors=True)
+    ui.ok(t("Zástupci, autostart a naplánované učení odstraněny", "Shortcuts, autostart and scheduled learning removed"))
+    dirs = [d for d in plan.get("models_dirs", []) if os.path.isdir(d)]
+    if dirs and ui.yes_no(t(f"Smazat i expertní modely ({', '.join(dirs)})?", f"Also delete the expert models ({', '.join(dirs)})?"), False):
+        for d in dirs:
+            shutil.rmtree(d, ignore_errors=True) if not s.dry_run else None
+    ui.info(t(f"Ollama, Claude Code a další programy zůstaly; odinstaluješ je v Nastavení > Aplikace. Složku {ctx.root} "
+              "(nastavení, paměť, přihlášení) smaž ručně, až ji nebudeš potřebovat.",
+              f"Ollama, Claude Code and the other programs stay; remove them in Settings > Apps. Delete the folder {ctx.root} "
+              "(settings, memory, sign-ins) yourself when you no longer need it."))
+    return 0
+
+
 def cmd_bundle(ctx):
     """Offline bundle for a USB drive from this installed PC. Personal data is never copied."""
     s, ui = ctx.sys, ctx.ui
@@ -868,7 +906,7 @@ def cmd_bundle(ctx):
 
 def parse_args(argv):
     p = argparse.ArgumentParser(prog="jarvis_setup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", nargs="?", default="install", choices=["install", "update", "check", "signin", "bundle", "plan"])
+    p.add_argument("command", nargs="?", default="install", choices=["install", "update", "check", "signin", "bundle", "plan", "uninstall"])
     p.add_argument("--root", default=os.path.dirname(INSTALLER_DIR), help="the Jarvis repository (default: next to installer/)")
     p.add_argument("--lang", choices=["cs", "en"])
     p.add_argument("--yes", action="store_true", help="unattended: take every default")
@@ -914,7 +952,7 @@ def main(argv=None):
         return 2
     try:
         return {"install": cmd_install, "update": cmd_update, "check": cmd_check, "signin": cmd_signin,
-                "bundle": cmd_bundle}[args.command](ctx)
+                "bundle": cmd_bundle, "uninstall": cmd_uninstall}[args.command](ctx)
     except KeyboardInterrupt:
         ctx.ui.warn(t("Přerušeno. Spusť instalaci znovu a naváže tam, kde skončila.", "Interrupted. Run the install again to continue where it stopped."))
         return 130

@@ -53,7 +53,7 @@ Lokální model podle grafiky: 20 GB+ qwen3:32b, 12 GB qwen3:14b, 7–8 GB qwen3
 | Web | webové okno na `http://127.0.0.1:9999`, pro iPhone i `build:phone`. |
 | Zástupci | plocha: *Jarvis*, *Jarvis Hub*; nabídka Start: zastavit, aktualizovat, zkontrolovat, přihlásit účty; složka Po spuštění pro autostart. Jména podle `assistant_name`. |
 | Přihlášení | Claude (`claude auth login`), ChatGPT (`codex login`), iCloud (heslo pro aplikace), upozornění do telefonu (ntfy), Google/Microsoft/Spotify jen s vlastními klíči (viz `hugginggpt/APPS_NAVOD.md`). |
-| Učení (zapnuté, jde vypnout) | na NVIDIA od 6 GB a s Claude/ChatGPT ve výchozím stavu zapnuté (paměť a profil Jarvise jsou zapnuté vždy): vlastní `.venv-finetune` s Unsloth a úloha v Plánovači úloh, která při 20 min nečinnosti spustí `finetune/train_lora.py --check` a pak trénink (lokální model se učí z oprav vedoucího modelu, data zůstávají v PC). |
+| Učení (zapnuté, jde vypnout) | na NVIDIA od 6 GB a s Claude/ChatGPT ve výchozím stavu zapnuté (paměť a profil Jarvise jsou zapnuté vždy): vlastní `.venv-finetune` s Unsloth a úloha „Jarvis LoRA“ v Plánovači úloh (stejná, kterou spravuje Hub): každou neděli ve 3:00 spustí `hub/lora_scheduled.py`, který trénuje jen při dostatku nových příkladů a mimo herní režim. Lokální model se učí z oprav vedoucího modelu, data zůstávají v PC. |
 | Kontrola | Python, GPU, Ollama a odpověď modelu, stažené modely, Claude, Codex, testy Jarvise, `pc_selftest.py`, `apps_setup.py check`, `modes_setup.py status`. Zpráva v `hugginggpt/server/logs/install-check.txt`. |
 
 Instalace jde kdykoli přerušit a spustit znovu: hotové kroky se přeskočí, stahování pokračuje. Log je v `hugginggpt/server/logs/install.log`.
@@ -68,6 +68,7 @@ C:\Jarvis\installer\scripts\update-jarvis.ps1 -Command check
 C:\Jarvis\installer\scripts\update-jarvis.ps1 -Command signin
 C:\Jarvis\installer\scripts\start-jarvis.ps1 -Open      # spustit a otevřít
 C:\Jarvis\installer\scripts\stop-jarvis.ps1 -Ollama     # zastavit (i Ollamu, uvolní grafiku)
+C:\Jarvis\installer\scripts\update-jarvis.ps1 -Command uninstall   # odinstalovat (zástupci, autostart, úloha učení; modely volitelně)
 ```
 
 Aktualizace si nastavení nechá: nové klíče z `config.pc.yaml` doplní, tvoje hodnoty přepíše zpět a starou verzi uloží do `configs/backups/`.

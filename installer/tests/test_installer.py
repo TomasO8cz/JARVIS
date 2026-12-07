@@ -330,7 +330,8 @@ class DryRun(unittest.TestCase):
         m.step_finetune(ctx, dict(p, finetune=True))
         joined = "\n".join(ctx.sys.commands)
         self.assertIn("unsloth", joined)
-        self.assertIn("/SC ONIDLE", joined)
+        self.assertIn('/TN "Jarvis LoRA" /SC WEEKLY /D SUN', joined)
+        self.assertIn("lora_scheduled.py", joined)
 
     def test_plan_command(self):
         code, out = self.run_cli("plan", "--claude", "api", "--chatgpt", "api")

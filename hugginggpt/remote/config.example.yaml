@@ -17,6 +17,13 @@ jarvis: # the JARVIS server started with `python awesome_chat.py --config config
   timeout_seconds: 280 # JARVIS can take minutes (planning + expert models)
   models_server: http://127.0.0.1:8005 # optional, models_server.py
 
+web: # the JARVIS web app in the phone's browser at <public_url>/app/, same password
+  enabled: true
+  dist_dir: ../web/dist # built with `npm run build:phone` in hugginggpt/web
+
+openai_api: # OpenAI-compatible API at <public_url>/v1 for PocketPal AI; key: python jarvis_mcp.py --new-api-key
+  enabled: true
+
 ollama: # local model for quick questions without Claude
   url: http://127.0.0.1:11434
   model: llama3.1:8b

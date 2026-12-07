@@ -21,12 +21,16 @@ const TEXTS = {
     illegalKey: "Neplatný API klíč",
     greeting: "Ahoj, jsem Jarvis. Plánuje mě Claude, pomáhá mi lokální model a k dispozici mám desítky modelů na text, obrázky a zvuk. Co pro tebe můžu udělat?",
     chatGreeting: "Ahoj, jsem tvůj lokální asistent. S čím ti můžu pomoct?",
+    submit: "Odeslat",
+    save: "Uložit",
   },
   en: {
     inputPlaceholder: "Input your message",
     illegalKey: "Illegal API Key",
     greeting: "Hi, I am Jarvis. Claude plans my work, a local model helps me, and I have dozens of models for text, images and audio. What can I do for you?",
     chatGreeting: "Hi, I am your local assistant. How can I help you?",
+    submit: "Submit",
+    save: "Save",
   },
 }[LANGUAGE]
 

@@ -30,6 +30,8 @@ from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+import openai_api
+import webapp
 from oauth import SCOPE, OwnerOAuthProvider
 
 HERE = Path(__file__).resolve().parent
@@ -144,6 +146,17 @@ def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
     @mcp.custom_route("/health", methods=["GET"], include_in_schema=False)
     async def health(request: Request) -> Response:
         return JSONResponse({"ok": True})
+
+    web = config.get("web") or {}
+    if web.get("enabled", True):
+        webapp.register(mcp, provider, public_url=public_url,
+                        dist_dir=(HERE / web.get("dist_dir", "../web/dist")).resolve(), public_dir=public_dir,
+                        jarvis_url=jarvis_url, ollama_url=ollama_url, ollama_model=ollama_model,
+                        timeout=timeout, lang=lang)
+
+    if (config.get("openai_api") or {}).get("enabled", True):
+        openai_api.register(mcp, provider, jarvis_url=jarvis_url, ollama_url=ollama_url,
+                            ollama_model=ollama_model, timeout=timeout)
 
     def public_file(path: str) -> Path | None:
         rel = path.strip().lstrip("/")
@@ -311,7 +324,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="JARVIS connector for the Claude apps")
     parser.add_argument("--config", default=str(HERE / "config.yaml"))
     parser.add_argument("--set-password", action="store_true", help="set the sign-in password and sign out all devices")
-    parser.add_argument("--sign-out-all", action="store_true", help="sign out every device and forget Claude's registrations")
+    parser.add_argument("--sign-out-all", action="store_true", help="sign out every device, delete API keys and forget Claude's registrations")
+    parser.add_argument("--new-api-key", action="store_true", help="create an API key for PocketPal AI (OpenAI-compatible API)")
     args = parser.parse_args()
     config = load_config(Path(args.config))
     mcp, provider, run = build(config)
@@ -325,6 +339,12 @@ def main() -> None:
         provider.set_password(password)
         print("Heslo uloženo, všechna zařízení odhlášena. / Password saved, all devices signed out.")
         return
+    if args.new_api_key:
+        key = provider.new_api_key()
+        print("API klíč pro PocketPal (ukáže se jen teď) / API key for PocketPal (shown only now):")
+        print(key)
+        print(f"Adresa serveru / Server URL: {run['public_url']}/v1")
+        return
     if args.sign_out_all:
         provider.revoke_all()
         print("Všechna zařízení odhlášena. / All devices signed out.")
@@ -334,7 +354,9 @@ def main() -> None:
     if run["host"] not in ("127.0.0.1", "localhost", "::1"):
         print("VAROVÁNÍ: server poslouchá i mimo tento PC; doporučeno host: 127.0.0.1 / WARNING: listening beyond this PC")
 
-    print(f"JARVIS konektor: {run['public_url']}/mcp  (lokálně http://{run['host']}:{run['port']})")
+    print(f"JARVIS konektor pro Claude: {run['public_url']}/mcp")
+    print(f"JARVIS web v telefonu:      {run['public_url']}/app/")
+    print(f"API pro PocketPal:          {run['public_url']}/v1  (lokálně http://{run['host']}:{run['port']})")
     mcp.run("streamable-http", host=run["host"], port=run["port"], transport_security=run["security"])
 
 

@@ -17,6 +17,13 @@ if (-not (Test-Path "data\oauth_state.json")) {
     .\.venv\Scripts\python.exe jarvis_mcp.py --set-password
 }
 
+if (-not (Test-Path "..\web\dist\index.html") -and (Get-Command npm -ErrorAction SilentlyContinue)) {
+    Push-Location ..\web
+    npm install
+    npm run build:phone
+    Pop-Location
+}
+
 $port = (Select-String -Path config.yaml -Pattern '^\s*port:\s*(\d+)' | Select-Object -First 1).Matches.Groups[1].Value
 if (-not $port) { $port = 8010 }
 if (Get-Command tailscale -ErrorAction SilentlyContinue) {

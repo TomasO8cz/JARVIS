@@ -107,7 +107,7 @@ class OwnerOAuthProvider:
             state = json.loads(self.state_file.read_text(encoding="utf-8"))
         else:
             state = {}
-        for key in ("clients", "access_tokens", "refresh_tokens"):
+        for key in ("clients", "access_tokens", "refresh_tokens", "web_sessions", "api_keys"):
             state.setdefault(key, {})
         return state
 
@@ -123,7 +123,7 @@ class OwnerOAuthProvider:
 
     def _prune(self) -> None:
         now = time.time()
-        for kind in ("access_tokens", "refresh_tokens"):
+        for kind in ("access_tokens", "refresh_tokens", "web_sessions"):
             self.state[kind] = {k: v for k, v in self.state[kind].items()
                                 if not v.get("expires_at") or v["expires_at"] > now}
         self._pending = {k: v for k, v in self._pending.items() if v["created"] + PENDING_SECONDS > now}
@@ -135,6 +135,7 @@ class OwnerOAuthProvider:
             # a new password signs out every device
             self.state["access_tokens"] = {}
             self.state["refresh_tokens"] = {}
+            self.state["web_sessions"] = {}
             self._save()
 
     def revoke_all(self) -> None:
@@ -142,6 +143,8 @@ class OwnerOAuthProvider:
             self.state["access_tokens"] = {}
             self.state["refresh_tokens"] = {}
             self.state["clients"] = {}
+            self.state["web_sessions"] = {}
+            self.state["api_keys"] = {}
             self._save()
 
     @property
@@ -177,6 +180,49 @@ class OwnerOAuthProvider:
             self._pending[request_id] = {"client_id": client.client_id, "client_name": client.client_name,
                                          "params": params, "created": time.time()}
         return f"{self.public_url}/login?request={request_id}"
+
+    # --- API keys for phone chat apps (PocketPal AI) on the OpenAI-compatible API -------------------
+    def new_api_key(self, name: str = "phone") -> str:
+        key = "jarvis-" + secrets.token_urlsafe(32)
+        with self._lock:
+            self.state["api_keys"][_sha256(key)] = {"name": name, "created": int(time.time())}
+            self._save()
+        return key
+
+    def api_key_valid(self, key: str | None) -> bool:
+        return bool(key) and _sha256(key) in self.state["api_keys"]
+
+    # --- sign-in of the JARVIS web app in the phone's browser (cookie session) ---------------------
+    def verify_owner(self, password: str) -> str:
+        """'ok', 'wrong' or 'locked'; shares the lockout with the OAuth sign-in."""
+        with self._lock:
+            if self._locked_out():
+                return "locked"
+            if not self.has_password or not check_password(password, self.state["password"]):
+                self._failed.append(time.time())
+                return "wrong"
+            self._failed.clear()
+            return "ok"
+
+    def create_web_session(self) -> str:
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            self._prune()
+            self.state["web_sessions"][_sha256(token)] = {"expires_at": time.time() + self.refresh_seconds}
+            self._save()
+        return token
+
+    def web_session_valid(self, token: str | None) -> bool:
+        if not token:
+            return False
+        data = self.state["web_sessions"].get(_sha256(token))
+        return bool(data) and data["expires_at"] > time.time()
+
+    def end_web_session(self, token: str | None) -> None:
+        if token:
+            with self._lock:
+                if self.state["web_sessions"].pop(_sha256(token), None) is not None:
+                    self._save()
 
     def _msg(self, title_key: str, body_key: str) -> str:
         return _page(self.lang, self.t[title_key], f"<p>{html.escape(self.t[body_key])}</p>")
@@ -305,7 +351,7 @@ TEXTS = {
 
 
 _NO_FRAME = {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'",
-             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+             "Cache-Control": "no-store", "Referrer-Policy": "same-origin"}
 
 
 def _page(lang: str, title: str, body: str) -> str:

@@ -167,3 +167,8 @@ dmypy.json
 
 # Claude answers and corrections collected to train the local model
 hugginggpt/server/data/distill/
+
+# web client build output and dependencies
+hugginggpt/web/node_modules/
+hugginggpt/web/package-lock.json
+hugginggpt/web/dist/

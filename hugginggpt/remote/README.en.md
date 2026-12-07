@@ -35,13 +35,29 @@ The Claude app itself cannot be extended or enlarged: the connector is just your
 3. Click **Connect**, enter the password on the JARVIS page, click **Allow**.
 4. The connector then shows in the Claude iPhone app on the same account. Turn it on in a chat from the tools menu.
 
+## JARVIS web app in Safari
+
+1. Build it once on the PC (needs Node.js): in `hugginggpt\web` run `npm install` and `npm run build:phone` (`start_remote.ps1` does it when it finds Node.js).
+2. On the iPhone open `https://my-pc.tail1234.ts.net/app/` in Safari and enter the password.
+3. Share → **Add to Home Screen** for a full-screen JARVIS app.
+
+## PocketPal AI (on-phone AI + JARVIS)
+
+1. On the PC: `.venv\Scripts\python jarvis_mcp.py --new-api-key` (shown once).
+2. In PocketPal: **Models → Add server**, URL `https://my-pc.tail1234.ts.net/v1`, the API key.
+3. Pick model `jarvis` (all of JARVIS) or `llama3.1:8b` (the PC's local model).
+
+Not possible: PocketPal does not show images JARVIS creates (use the web app or Claude); JARVIS using the phone's model needs PocketPal Plus' Local API server, which iOS suspends in the background, so it is not a reliable fallback.
+
 ## Security
 
 - Only port 8010 (this connector) is public. JARVIS (8004), the models (8005) and Ollama stay on the PC. Never publish 8004: the JARVIS server has no sign-in.
 - OAuth 2.1 with PKCE. Only the Claude apps (`claude.ai` callback) and Claude Code can register.
 - Password stored as a PBKDF2 hash; 5 wrong passwords lock sign-in for 15 minutes.
 - Tokens stored as hashes; access tokens last 1 hour, refresh tokens 30 days and rotate on each use.
-- Lost phone: `python jarvis_mcp.py --sign-out-all`, and `--set-password` for a new password.
+- Lost phone: `python jarvis_mcp.py --sign-out-all` (also deletes API keys), and `--set-password` for a new password.
+- Web app: HttpOnly/Secure cookie scoped to `/app`, cross-site requests refused, strict CSP, answers rendered as text.
+- PocketPal API: API key required (stored as a hash); only messages are forwarded.
 - Set `http_listen.host: 127.0.0.1` in `server/configs/config.pc.yaml` so JARVIS is not reachable even on your home network.
 
 ## Alternative: Cloudflare Tunnel
@@ -50,4 +66,4 @@ With your own domain on Cloudflare: `cloudflared tunnel create jarvis`, route `j
 
 ## Local AI on the iPhone (offline)
 
-Use a separate app: **Locally AI** (free, Apple MLX) or **PocketPal AI** (free, open source, GGUF). The iPhone 17 has 8 GB of RAM (17 Pro 12 GB), so 3–4B models (Qwen3 4B, Gemma 3 4B, 2–3 GB each) run well, up to 8B on the Pro. The 20 GB is room for several models; bigger models would not fit in the phone's memory.
+Use a separate app: **PocketPal AI** (free, open source, GGUF, also connects to JARVIS as above) or **Locally AI** (free, Apple MLX). The iPhone 17 has 8 GB of RAM (17 Pro 12 GB), so 3–4B models (Qwen3 4B, Gemma 3 4B, 2–3 GB each) run well, up to 8B on the Pro. The 20 GB is room for several models; bigger models would not fit in the phone's memory.

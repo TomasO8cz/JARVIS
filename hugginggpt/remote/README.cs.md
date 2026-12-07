@@ -2,10 +2,14 @@
 
 *[English version](README.en.md)*
 
-Tento konektor zpřístupní JARVISe z tvého PC v aplikaci Claude na iPhonu (a taky na claude.ai a v Claude Desktop). Napíšeš Claudovi v telefonu třeba „Ať JARVIS nakreslí kočku“ nebo „Jaká je teplota GPU?“, Claude zavolá JARVISe na PC a výsledek (i obrázky) ti ukáže v chatu.
+Jeden malý server na tvém PC (`jarvis_mcp.py`) zpřístupní JARVISe v telefonu třemi způsoby, všechny za jedním heslem nebo klíčem:
+
+1. **Aplikace Claude** (konektor): napíšeš Claudovi „Ať JARVIS nakreslí kočku“ nebo „Jaká je teplota GPU?“, Claude zavolá JARVISe na PC a výsledek (i obrázky) ukáže v chatu.
+2. **Web JARVISe** v Safari na `https://<adresa>/app/`: přímý chat s JARVISem, jde přidat na plochu jako aplikace.
+3. **PocketPal AI**: JARVIS a lokální model z PC jako „vzdálený server“ vedle modelů, které běží přímo v telefonu offline.
 
 ```
-iPhone (aplikace Claude) → servery Anthropicu → HTTPS (Tailscale Funnel) → tvoje PC: jarvis_mcp.py :8010 → JARVIS :8004, Ollama :11434
+iPhone (Claude / Safari / PocketPal) → HTTPS (Tailscale Funnel) → tvoje PC: jarvis_mcp.py :8010 → JARVIS :8004, Ollama :11434
 ```
 
 Do aplikace Claude nejde nic nainstalovat ani ji zvětšit: konektor je jen adresa tvého PC, kterou si do Claude přidáš. Lokální AI přímo v telefonu řeší samostatná aplikace (viz konec návodu).
@@ -38,13 +42,33 @@ Do aplikace Claude nejde nic nainstalovat ani ji zvětšit: konektor je jen adre
 
 Vyzkoušej: „Použij JARVIS a řekni mi stav PC.“
 
+## Web JARVISe v Safari
+
+1. Na PC jednou sestav web (potřebuješ [Node.js](https://nodejs.org)): ve složce `hugginggpt\web` spusť `npm install` a `npm run build:phone`. Skript `start_remote.ps1` to udělá sám, pokud Node.js najde.
+2. V iPhonu otevři v Safari `https://tomas-pc.tail1234.ts.net/app/`, zadej heslo (stejné jako pro konektor).
+3. Sdílet → **Přidat na plochu**. JARVIS pak má vlastní ikonu a otevírá se přes celou obrazovku.
+
+Přihlášení v prohlížeči platí 30 dní. Web posílá JARVISovi jen zprávy, klíče a nastavení JARVISe z telefonu změnit nejde.
+
+## PocketPal AI (lokální AI v telefonu + JARVIS)
+
+PocketPal umí kromě modelů v telefonu připojit i vzdálený OpenAI-kompatibilní server. Tak budeš mít v jedné aplikaci offline model v telefonu i JARVISe z PC:
+
+1. Na PC vytvoř klíč: `.venv\Scripts\python jarvis_mcp.py --new-api-key`. Klíč se ukáže jen jednou, zkopíruj si ho.
+2. V PocketPalu: **Modely → Přidat server** (Add server / remote model). Adresa `https://tomas-pc.tail1234.ts.net/v1` (u některých verzí bez `/v1`), API klíč z kroku 1.
+3. Vyber model **`jarvis`** (celý JARVIS: plánování, expertní modely) nebo **`llama3.1:8b`** (rychlý lokální model z PC, nečerpá Claude).
+
+Co nejde: PocketPal nevidí obrázky, které JARVIS vytvoří (uvidíš jen cestu k souboru; obrázky ukáže web nebo aplikace Claude). Opačný směr, kdy by JARVIS na PC používal model z telefonu, PocketPal umí jen s placeným „Local API serverem“ (Plus) a iOS ho na pozadí uspává, takže to jako spolehlivou zálohu nedoporučuju. Do aplikace Claude PocketPal propojit nejde.
+
 ## Bezpečnost
 
-- Ven je vidět **jen port 8010** s tímto konektorem. JARVIS (8004), modely (8005) a Ollama zůstávají jen na PC. Nikdy nedávej do Funnelu port 8004: JARVIS server nemá přihlášení.
+- Ven je vidět **jen port 8010** s tímto serverem. JARVIS (8004), modely (8005) a Ollama zůstávají jen na PC. Nikdy nedávej do Funnelu port 8004: JARVIS server nemá přihlášení.
 - Přihlášení je OAuth 2.1 s PKCE. Registrovat se můžou jen aplikace Claude (návratová adresa `claude.ai`) a Claude Code; jiný web kód nedostane.
 - Heslo je uložené jen jako hash (PBKDF2). Po 5 špatných pokusech se přihlášení na 15 minut zamkne.
 - Tokeny se ukládají jen jako hashe; přístupový token platí 1 hodinu, obnovovací 30 dní a mění se při každém použití.
-- Ztracený telefon nebo podezření: `python jarvis_mcp.py --sign-out-all` (odhlásí všechna zařízení) a případně `--set-password` (nové heslo).
+- Ztracený telefon nebo podezření: `python jarvis_mcp.py --sign-out-all` (odhlásí všechna zařízení, smaže API klíče) a případně `--set-password` (nové heslo).
+- Web: přihlašovací cookie jen pro `/app` (HttpOnly, Secure), požadavky z cizích webů se odmítají, přísná Content Security Policy a odpovědi se zobrazují jako text, takže v nich nic nespustí kód.
+- API pro PocketPal: jen s API klíčem (uložený jako hash), přeposílá jen zprávy.
 - Akce na PC jsou jen ty ze seznamu `actions`, bez parametrů, spouštěné bez shellu.
 - `data/oauth_state.json` a `config.yaml` nesdílej a necommituj (jsou v `.gitignore`).
 - Doporučení: v `server/configs/config.pc.yaml` nastav `http_listen.host: 127.0.0.1`, ať JARVIS není vidět ani v domácí síti.
@@ -64,7 +88,7 @@ Máš-li vlastní doménu na Cloudflare: `cloudflared tunnel create jarvis`, DNS
 
 Aplikaci Claude zvětšit ani do ní přidat lokální model nejde. Lokální AI v telefonu spustíš ve vlastní aplikaci, model si stáhneš jednou a pak běží bez internetu:
 
-- **Locally AI** (zdarma, Apple MLX, rychlé na iPhonu): modely Gemma, Qwen, Llama. Doporučená volba.
-- **PocketPal AI** (zdarma, open source, GGUF z Hugging Face): libovolné modely, víc nastavení.
+- **PocketPal AI** (zdarma, open source, GGUF z Hugging Face): libovolné modely a navíc JARVIS z PC jako vzdálený server (viz výše). Doporučená volba.
+- **Locally AI** (zdarma, Apple MLX, rychlé na iPhonu): modely Gemma, Qwen, Llama, bez propojení s JARVISem.
 
 iPhone 17 má 8 GB RAM (17 Pro 12 GB), takže rozumně poběží modely kolem 3–4 miliard parametrů (např. Qwen3 4B nebo Gemma 3 4B, 2–3 GB), na Pro až 8B. Limit 20 GB je místo na disku pro víc modelů; větší modely by se do paměti telefonu nevešly.

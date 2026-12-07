@@ -1,7 +1,7 @@
 # JARVIS remote connector (MCP server) for the Claude apps: iPhone, web, desktop.
 # Copy to config.yaml and fill in public_url. Every value has a sensible default.
 
-assistant_name: JARVIS # the assistant's name everywhere on the phone (Claude connector, web app, PocketPal model)
+# assistant_name: Jarvis # empty = the same name as assistant_name in server/configs/config.pc.yaml
 language: cs # cs (default) or en: language of the sign-in page and of the connector's messages
 
 # The public HTTPS address of this PC, as Tailscale Funnel or Cloudflare Tunnel gives it,
@@ -14,6 +14,7 @@ listen: # keep 127.0.0.1: only the tunnel on this PC reaches the server
 
 jarvis: # the JARVIS server started with `python awesome_chat.py --config configs/config.pc.yaml --mode server`
   url: http://127.0.0.1:8004
+  server_config: ../server/configs/config.pc.yaml # where the shared assistant_name is read from
   public_dir: ../server/public # where JARVIS saves generated images and audio
   timeout_seconds: 280 # JARVIS can take minutes (planning + expert models)
   models_server: http://127.0.0.1:8005 # optional, models_server.py

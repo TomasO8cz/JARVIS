@@ -12,11 +12,11 @@ const CHAT_GPT_LLM = import.meta.env.VITE_CHAT_GPT_LLM || "llama3.1:8b"
 // A local server needs no API key; only api.openai.com does.
 const CHAT_GPT_NEEDS_KEY = CHAT_GPT_URL.includes("api.openai.com")
 
-// The assistant's name: set by the server (hugginggpt/remote, `assistant_name`) in
-// <meta name="assistant-name">, else VITE_ASSISTANT_NAME, else JARVIS.
+// The assistant's name (`assistant_name` in the server config): set by hugginggpt/remote in
+// <meta name="assistant-name"> on the phone, else VITE_ASSISTANT_NAME, else Jarvis.
 const ASSISTANT_NAME: string =
   document.querySelector<HTMLMetaElement>('meta[name="assistant-name"]')?.content ||
-  import.meta.env.VITE_ASSISTANT_NAME || "JARVIS"
+  import.meta.env.VITE_ASSISTANT_NAME || "Jarvis"
 
 const LANGUAGE: "cs" | "en" = import.meta.env.VITE_LANGUAGE === "en" ? "en" : "cs"
 

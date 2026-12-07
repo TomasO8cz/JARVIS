@@ -51,7 +51,7 @@ Not possible: PocketPal does not show images JARVIS creates (use the web app or 
 
 ## Renaming the assistant
 
-Set `assistant_name: Friday` in `remote/config.yaml` and restart `jarvis_mcp.py`. The name then shows in the Claude connector, the sign-in page, the web app (title, greeting, home-screen icon; no rebuild needed) and in PocketPal as model `friday`; `jarvis` keeps working.
+The name comes from `assistant_name` in `server/configs/config.pc.yaml` (or `remote/config.yaml` to override it for the phone); restart `jarvis_mcp.py` after changing it. The name then shows in the Claude connector, the sign-in page, the web app (title, greeting, home-screen icon; no rebuild needed) and in PocketPal as model `friday`; `jarvis` keeps working.
 
 ## Security
 

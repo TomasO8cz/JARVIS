@@ -99,10 +99,19 @@ def load_config(path: Path) -> dict:
     return config
 
 
+def core_name(config: dict) -> str | None:
+    """assistant_name of the JARVIS server config (config.pc.yaml), used when remote/config.yaml sets none."""
+    path = HERE / (config.get("jarvis") or {}).get("server_config", "../server/configs/config.pc.yaml")
+    try:
+        return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("assistant_name")
+    except (OSError, yaml.YAMLError):
+        return None
+
+
 def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
     lang = config.get("language", "cs")
     lang = lang if lang in MESSAGES else "cs"
-    name = str(config.get("assistant_name") or "JARVIS").strip()[:40]
+    name = str(config.get("assistant_name") or core_name(config) or "Jarvis").strip()[:40]
     # the assistant's name is configurable; messages use it in nominative only
     m = {k: v.replace("JARVIS", name) for k, v in MESSAGES[lang].items()}
     public_url = str(config.get("public_url") or "").rstrip("/")

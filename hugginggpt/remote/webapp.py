@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import json
 import mimetypes
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -179,8 +180,8 @@ def register(mcp, provider: OwnerOAuthProvider, *, public_url: str, dist_dir: Pa
         if target.name == "index.html":
             # the app reads its name from <meta name="assistant-name">, so renaming needs no rebuild
             page = target.read_text(encoding="utf-8")
-            page = page.replace("<title>JARVIS</title>", f"<title>{safe_name}</title>")
-            page = page.replace('content="JARVIS"', f'content="{safe_name}"')
+            page = re.sub(r"<title>[^<]*</title>", f"<title>{safe_name}</title>", page, count=1)
+            page = re.sub(r'(name="apple-mobile-web-app-title" content=")[^"]*', lambda mm: mm.group(1) + safe_name, page)
             page = page.replace("<head>", f'<head>\n    <meta name="assistant-name" content="{safe_name}" />', 1)
             return HTMLResponse(page, headers=headers)
         return FileResponse(target, headers=headers, media_type=media_type)

@@ -1,0 +1,323 @@
+"""Game mode: notice a game starting, make room for it on the PC, and put everything back after.
+
+Each change is written to a restore file before it is made, so even after a crash or a
+restart of JARVIS the next start puts the PC back (power plan, priorities, closed apps).
+"""
+import json
+import ntpath
+import os
+import time
+
+import requests
+
+from .system import POWER_PLANS, PRIORITIES, PROTECTED
+
+
+def exe_key(value):
+    """Lower-case file name of an exe path or name ("C:\\Games\\X.exe" -> "x.exe")."""
+    return ntpath.basename(str(value or "").strip().strip('"')).lower()
+
+
+class GameList:
+    """Games from the config plus games added by command, kept in a JSON file."""
+
+    def __init__(self, configured, path):
+        self.configured = [str(g) for g in configured or []]
+        self.path = path
+        self._mtime = None
+        self._added = []
+
+    def _reload(self):
+        try:
+            mtime = os.path.getmtime(self.path)
+        except OSError:
+            self._added, self._mtime = [], None
+            return
+        if mtime != self._mtime:
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    self._added = [str(g) for g in json.load(f).get("games", [])]
+            except (OSError, ValueError):
+                self._added = []
+            self._mtime = mtime
+
+    def all(self):
+        self._reload()
+        seen, result = set(), []
+        for game in self.configured + self._added:
+            if game.lower() not in seen:
+                seen.add(game.lower())
+                result.append(game)
+        return result
+
+    def _save(self):
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"games": self._added}, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.path)
+        self._mtime = os.path.getmtime(self.path)
+
+    def add(self, game):
+        self._reload()
+        if any(g.lower() == game.lower() for g in self.all()):
+            return False
+        self._added.append(game)
+        self._save()
+        return True
+
+    def remove(self, game):
+        """Remove by full path or exe name. Returns (removed, still_in_config)."""
+        self._reload()
+        key = exe_key(game)
+        before = len(self._added)
+        self._added = [g for g in self._added if g.lower() != game.lower() and exe_key(g) != key]
+        if len(self._added) != before:
+            self._save()
+        in_config = any(g.lower() == game.lower() or exe_key(g) == key for g in self.configured)
+        return len(self._added) != before, in_config
+
+    def match(self, proc):
+        """True if the process {name, exe} is one of the games. A full path in the list
+        must match the full path; a bare name matches that exe anywhere."""
+        name, exe = (proc.get("name") or "").lower(), (proc.get("exe") or "").lower()
+        for game in self.all():
+            g = game.strip().strip('"').lower()
+            if "\\" in g or "/" in g:
+                if exe and os.path.normcase(exe) == os.path.normcase(g):
+                    return True
+                if g.rstrip("/").endswith(".app") and exe.startswith(g.rstrip("/") + "/"):  # macOS bundle
+                    return True
+            elif g.endswith(".app") and g[:-4] == name:  # "Minecraft.app" -> process "Minecraft"
+                return True
+            elif g and (g == name or (not g.endswith(".exe") and g + ".exe" == name)):
+                return True
+        return False
+
+
+class GameWatcher:
+    """Looks for a running game. `exit_grace_seconds` keeps game mode on while a game
+    restarts itself (launcher -> game, anti-cheat restart)."""
+
+    def __init__(self, games, system, exit_grace_seconds=15, clock=time.monotonic):
+        self.games = games
+        self.system = system
+        self.grace = exit_grace_seconds
+        self.clock = clock
+        self.game = None  # {pid, name, exe, started}
+        self.missing_since = None
+
+    def check(self):
+        if not self.games.all():
+            self.game = None
+            return None
+        if self.game and self.system.is_running(self.game["pid"], self.game["name"]):
+            self.missing_since = None
+            return self.game
+        found = next((p for p in self.system.processes() if self.games.match(p)), None)
+        if found:
+            if not self.game or found["pid"] != self.game["pid"]:
+                started = self.game["started"] if self.game else time.time()
+                self.game = {"pid": found["pid"], "name": found["name"], "exe": found["exe"], "started": started}
+            self.missing_since = None
+            return self.game
+        if self.game:
+            now = self.clock()
+            if self.missing_since is None:
+                self.missing_since = now
+            if now - self.missing_since < self.grace:
+                return self.game
+        self.game, self.missing_since = None, None
+        return None
+
+
+class Optimizer:
+    """The PC changes for a game, each one optional in `modes.game` of the config."""
+
+    def __init__(self, settings, system, journal_path, logger, ollama_url=None, models_server_name="models_server.py"):
+        self.s = settings or {}
+        self.system = system
+        self.path = journal_path
+        self.logger = logger
+        self.ollama_url = (ollama_url or "").rstrip("/")
+        self.models_server_name = models_server_name
+        self.journal = self._load()
+
+    # --- restore file ---
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _save(self):
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.journal, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.path)
+
+    @property
+    def active(self):
+        return self.journal is not None
+
+    def _step(self, kind, **data):
+        self.journal["steps"].append({"kind": kind, **data})
+        self._save()
+
+    # --- apply ---
+    def apply(self, game=None):
+        """Make the changes; returns a list of short notes (what was done or skipped)."""
+        if self.journal is None:
+            self.journal = {"game": game, "steps": [], "notes": []}
+            self._save()
+        elif game:
+            self.journal["game"] = game
+            self._save()
+        notes = []
+        for name, step in (("unload_local_llm", self._unload_llm), ("power_plan", self._power_plan),
+                           ("lower_priority", self._lower_priority), ("game_priority", self._game_priority),
+                           ("close_apps", self._close_apps)):
+            if any(s.get("step") == name for s in self.journal.get("done", [])) and name != "game_priority":
+                continue
+            try:
+                note = step(game)
+            except Exception as e:
+                note = f"{name}: {e}"
+                self.logger.warning(f"game mode: {name} failed: {e}")
+            if note:
+                notes.append(note)
+            self.journal.setdefault("done", []).append({"step": name})
+        self.journal["notes"] = notes
+        self._save()
+        return notes
+
+    def unload_llm_now(self):
+        """Unload every model Ollama holds in VRAM. Returns the names unloaded."""
+        if not self.ollama_url:
+            return []
+        try:
+            loaded = requests.get(f"{self.ollama_url}/api/ps", timeout=5).json().get("models") or []
+        except (requests.RequestException, ValueError):
+            return []
+        names = []
+        for model in loaded:
+            name = model.get("name") or model.get("model")
+            try:
+                requests.post(f"{self.ollama_url}/api/generate", json={"model": name, "keep_alive": 0}, timeout=10)
+                names.append(name)
+            except requests.RequestException as e:
+                self.logger.warning(f"game mode: could not unload {name}: {e}")
+        return names
+
+    def _unload_llm(self, game):
+        if not self.s.get("unload_local_llm", True):
+            return None
+        names = self.unload_llm_now()
+        return "llm:" + ",".join(names) if names else None
+
+    def _power_plan(self, game):
+        wanted = str(self.s.get("power_plan", "high") or "keep").lower()
+        if wanted != "keep" and getattr(self.system, "is_mac", False) is True:
+            # macOS has no power plans; keeping the Mac awake while the game runs is the equivalent.
+            if game and self.system.keep_awake(game["pid"]):
+                self._step("keep_awake", pid=game["pid"])
+                return "power:caffeinate"
+            return None
+        if wanted == "keep" or not self.system.is_windows:
+            return None
+        guid = POWER_PLANS.get(wanted, wanted).lower()
+        current = self.system.active_power_plan()
+        if not current or current == guid:
+            return None
+        if guid not in self.system.power_plans():
+            if wanted == "ultimate" and POWER_PLANS["high"] in self.system.power_plans():
+                guid = POWER_PLANS["high"]
+            else:
+                return "power:missing"
+        self._step("power_plan", previous=current, set=guid)
+        self.system.set_power_plan(guid)
+        return "power:" + guid
+
+    def _lower_priority(self, game):
+        names = {n.lower() for n in self.s.get("lower_priority", ["ollama.exe", "ollama app.exe"]) or []}
+        changed = []
+        for proc in self.system.processes():
+            is_helper = proc["name"].lower() in names or proc["pid"] == os.getpid() or any(
+                self.models_server_name in str(part) for part in proc.get("cmdline") or [])
+            if not is_helper or (game and proc["pid"] == game.get("pid")):
+                continue
+            try:
+                previous = self.system.get_priority(proc["pid"])
+                if PRIORITIES.index(previous) <= PRIORITIES.index("below_normal"):
+                    continue
+                self._step("priority", pid=proc["pid"], name=proc["name"], previous=previous)
+                self.system.set_priority(proc["pid"], "below_normal")
+                changed.append(proc["name"])
+            except Exception as e:
+                self.logger.debug(f"game mode: priority of {proc['name']}: {e}")
+        return "lowered:" + ",".join(sorted(set(changed))) if changed else None
+
+    def _game_priority(self, game):
+        level = str(self.s.get("game_priority", "high") or "normal").lower()
+        if not game or level == "normal":
+            return None
+        if level not in PRIORITIES:
+            level = "high"
+        if any(s["kind"] == "priority" and s["pid"] == game["pid"] for s in self.journal["steps"]):
+            return None
+        previous = self.system.get_priority(game["pid"])
+        if previous == level:
+            return None
+        self._step("priority", pid=game["pid"], name=game["name"], previous=previous)
+        self.system.set_priority(game["pid"], level)  # anti-cheat may refuse; that is fine
+        return f"game:{level}"
+
+    def _close_apps(self, game):
+        wanted = [n for n in self.s.get("close_apps") or [] if n.lower() not in PROTECTED]
+        if not wanted:
+            return None
+        running = {}
+        for proc in self.system.processes():
+            running.setdefault(proc["name"].lower(), proc)
+        closed = []
+        for name in wanted:
+            proc = running.get(name.lower())
+            if not proc or (game and proc["pid"] == game.get("pid")):
+                continue
+            if self.system.close_app(proc["name"]):
+                self._step("closed", name=proc["name"], exe=proc["exe"])
+                closed.append(proc["name"])
+        return "closed:" + ",".join(closed) if closed else None
+
+    # --- restore ---
+    def restore(self):
+        """Undo every recorded change, newest first. Returns a list of what could not be undone."""
+        if self.journal is None:
+            return []
+        problems = []
+        for step in reversed(self.journal.get("steps", [])):
+            try:
+                if step["kind"] == "power_plan":
+                    # Only if nobody changed the plan meanwhile.
+                    if self.system.active_power_plan() == step["set"]:
+                        self.system.set_power_plan(step["previous"])
+                elif step["kind"] == "keep_awake":
+                    self.system.allow_sleep()
+                elif step["kind"] == "priority":
+                    if self.system.is_running(step["pid"], step["name"]):
+                        self.system.set_priority(step["pid"], step["previous"])
+                elif step["kind"] == "closed":
+                    if self.s.get("reopen_closed_apps", True) and step.get("exe"):
+                        if not any(p["name"].lower() == step["name"].lower() for p in self.system.processes()):
+                            self.system.start(step["exe"])
+            except Exception as e:
+                problems.append(f"{step['kind']}: {e}")
+                self.logger.warning(f"game mode: could not undo {step}: {e}")
+        self.journal = None
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+        return problems

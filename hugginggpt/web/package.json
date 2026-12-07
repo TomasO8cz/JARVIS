@@ -9,7 +9,8 @@
     "build-only": "vite build",
     "type-check": "vue-tsc --noEmit",
     "e:dev": "yarn build && cp -r electron/. dist && cd dist && yarn && yarn dev",
-    "e:build": "yarn build && cp -r electron/. dist && cd dist && yarn && yarn build"
+    "e:build": "yarn build && cp -r electron/. dist && cd dist && yarn && yarn build",
+    "build:phone": "vite build --mode phone"
   },
   "dependencies": {
     "axios": "^1.3.4",

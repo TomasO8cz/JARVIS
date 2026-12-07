@@ -89,20 +89,86 @@ First replace `openai.key` and `huggingface.token` in `server/configs/config.def
 ```bash
 # setup env
 cd server
-conda create -n jarvis python=3.8
+conda create -n jarvis python=3.10 # the Claude SDK (anthropic) needs Python 3.10+
 conda activate jarvis
 conda install pytorch torchvision torchaudio pytorch-cuda=11.7 -c pytorch -c nvidia
 pip install -r requirements.txt
 
-# download models. Make sure that `git-lfs` is installed.
+# download models: only the files that are loaded (about 30 GB for the full tier, not 100+ GB)
 cd models
-bash download.sh # required when `inference_mode` is `local` or `hybrid`. 
+bash download.sh --tier full # Windows: .\download.ps1 --tier full; --dir D:/jarvis-models to pick a drive; --dry-run lists sizes
 
 # run server
 cd ..
 python models_server.py --config configs/config.default.yaml # required when `inference_mode` is `local` or `hybrid`
-python awesome_chat.py --config configs/config.default.yaml --mode server # for text-davinci-003
+python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
+
+#### Local first: `routing.style`
+
+With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT only suggests ideas: Claude gets them with the request and turns what is correct into the guidance, and Claude does all reviews and edits. ChatGPT reviews only during a Claude outage, and such answers are still marked as not checked by Claude; the local model learns only from Claude's checks. If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.
+
+#### No subscription needed: `subscriptions`
+
+Jarvis runs without any subscription. Set what you have in `subscriptions` (`claude`: none, free, pro, max5, max20, api; `chatgpt`: none, free, go, plus, pro, api), and the settings marked `auto` follow from it (`tiers.py`): who leads, the Claude backend, the weekly Claude budget (Pro 25, Max5 125, Max20 500, API 10 USD a week) and how much work the leading model takes. With none, Jarvis runs fully on the local model: `local.model: auto` picks it for the GPU and RAM (qwen3:8b on 8 GB VRAM), `local.vision_model: auto` adds a local vision model for images, task plans are checked for valid JSON and fixed by the local model, and text-to-speech uses the free Edge TTS. Claude Free has no Claude Code, so it counts as none. ChatGPT Free and Go do not list the Codex CLI; Jarvis tries them and sets ChatGPT aside if the plan refuses.
+
+#### Which AI leads: `primary_provider`
+
+`primary_provider` in the config picks the subscription that plans, writes the answers and checks the local model: `claude` (Claude Pro + local), `chatgpt` (ChatGPT through the Codex CLI + local, Claude not used), `both` (Claude leads, ChatGPT takes over and reviews when Claude is unavailable or out of its weekly budget) or `local` (offline, local model only).
+
+#### Expert models on demand
+
+With `lazy_loading` (in `configs/config.pc.yaml`), every expert model can be installed but none is loaded at start: a model is loaded when a task needs it, kept in RAM up to `max_ram_gb`, and unloaded when it is the least recently used one and room is needed, or after `idle_unload_minutes`. So `local_deployment: full` runs on 16 GB RAM and 8 GB VRAM. `models_dirs` can split the models over an SSD and an HDD (searched in order). `GET /loaded` on the model server shows what is in RAM. If a model is not downloaded or fails to load, the task runs online.
+
+#### Controller LLM: Claude + a local model
+
+The controller LLM (task planning, model selection and the final answer) runs on Claude and on a local model served by [Ollama](https://ollama.com), chosen per request:
+
++ **Claude** (`claude-opus-5-5`) plans the tasks and writes the final answer. Sign in with `ant auth login`, or set `ANTHROPIC_API_KEY` (or `anthropic.api_key` in the config).
++ **The local model** (`ollama pull llama3.1:8b`, then keep `ollama serve` running) does the repetitive and token-heavy work: model selection for every task, plain conversation, and any request larger than `routing.max_claude_input_tokens`. This keeps Claude usage low.
++ If one backend is unreachable (offline, no credentials, Ollama stopped), the other one takes over and the failed one is skipped for `routing.cooldown_seconds`.
+
+Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.default.yaml`: `routing.mode: claude` or `routing.mode: local` forces one backend, and `routing.stages` sets the preferred backend per stage. Remove the `routing` section to use Claude only.
+
+**Claude checks the local model, and the local model learns from Claude** (`routing.learning`):
+
++ While the local model is not yet reliable for a stage, Claude checks every local answer for it, and replaces the answer when it is wrong.
++ The approval rate per stage is kept in `data/distill/local_stats.json`. Once a stage has at least `min_reviews` checks with at least `target_accuracy` approved, Claude only spot-checks `spot_check_rate` of its answers.
++ Every answer Claude writes or corrects, and every local answer Claude approves, is saved to `data/distill/<stage>.jsonl` in the chat format that fine-tuning tools for local models (Unsloth, Axolotl, LLaMA-Factory) read, so the local model can be fine-tuned on Claude's work.
++ In `config.pc.yaml` Claude checks every local answer (`review_rate` and `spot_check_rate` at 1.0). An answer Claude could not check (weekly budget used up, offline) says so.
+
+For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.yaml`: `local_deployment: standard`, fewer candidate models, and the local LLM is unloaded from the GPU before an expert model runs. The comments at its top list the Ollama settings to use.
+
+**Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers can handle the rest (ASR, segmentation, ...), but they are paid, so they run only with `online.allow_paid: true`. Text-to-video is paid per video and also needs an entry in `online.tasks`. The assistant's name is `assistant_name: Jarvis` in the config (and `VITE_ASSISTANT_NAME` for the web client); change both to rename it. By default it decides on its own for reversible steps and asks only before irreversible ones. Start a message with `lokálně:` (or `local:`) to run that one request only on the local model. A Claude refusal is final and is not passed on to another backend. The language is set by `language: cs` (default) or `en`, for answers, speech and the web client (`VITE_LANGUAGE`). On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
+
+**Subscriptions instead of API keys** (`config.pc.yaml`, personal use on your own PC):
+
++ `anthropic.backend: claude_code` runs Claude through Claude Code (`claude -p`) signed in with a Claude Pro/Max plan. Anthropic allows this for your own use; a product for other people must use an API key.
++ `chatgpt` runs ChatGPT through the OpenAI Codex CLI (`codex exec`) signed in with a ChatGPT plan (`codex login`). Whether a plan (e.g. ChatGPT Go) includes Codex CLI is up to OpenAI; if it does not, JARVIS skips ChatGPT.
++ `routing.fallback_order: [claude, chatgpt, local]`: when Claude is out of budget or at its limit, ChatGPT takes the work before the local model. Claude checks every ChatGPT and local answer it can afford.
++ `routing.budget` paces Claude over the week: a primary share for planning and answers, a review share for checks, an even daily pace with a one-day head start, and recalibration when Claude reports the weekly limit. Usage is stored in `data/claude_budget.json`.
+
+For a fully offline setup with no cloud calls at all, use `configs/config.local.yaml` (local model only, `inference_mode: local`, no HuggingFace token needed).
+
+The web client reads `VITE_HUGGINGGPT_BASE_URL`, `VITE_CHAT_GPT_URL` and `VITE_CHAT_GPT_LLM` from `web/.env.local`; its direct chat mode defaults to the local Ollama server.
+
+#### Connected apps
+
+JARVIS can use your apps (`apps` in `configs/config.pc.yaml`, code in `server/apps/`): music (Spotify, or any player through the Windows media controls), Google Calendar and Outlook calendar, spreadsheets attached to e-mails turned into calendar events, reading Gmail and Outlook mail, Microsoft 365 (OneDrive, To Do, Excel, Word, PowerPoint), Google Workspace (Drive, Docs, Sheets, Slides) and opening apps on Windows. The planner gets one task per app (`music-control`, `calendar`, `email-to-calendar`, `email`, `onedrive`, `todo`, `excel`, `word`, `powerpoint`, `google-drive`, `google-sheets`, `google-docs`, `google-slides`, `open-app`); the LLM (stage `app_command`, Claude by default) only turns the request into a strict JSON command, and the code carries it out through the app's API, checks dates, never guesses which event to change, and never creates the same event twice.
+
+Sign in once on the PC: `python apps_setup.py login google`, `login microsoft`, `login spotify`, then `python apps_setup.py check`. Step-by-step setup: [APPS_GUIDE.md](APPS_GUIDE.md) (English), [APPS_NAVOD.md](APPS_NAVOD.md) (Czech). The apps answer in the top-level `language` (`cs` by default, or `en`) and understand commands in both languages. Tests: `python -m pytest tests` in `server`.
+
+**PC control** (`pc_control` in `config.pc.yaml`): files and folders, programs, sound, brightness, Wi-Fi, power, display and Windows settings, clipboard, screenshots, commands, and any app through the screen with mouse and keyboard. Reversible steps run on their own and can be undone ("vrať to"); irreversible ones wait for "ano <code>" from the PC or the iPhone; Windows, program and JARVIS folders are never changed; every step is logged. Check it on the PC with `python pc_selftest.py`. Guide: [PC_NAVOD.md](PC_NAVOD.md) (Czech), [PC_GUIDE.md](PC_GUIDE.md) (English).
+
+**iCloud and iPhone** (tasks `icloud-photos`, `icloud-drive`, `contacts`, `iphone-notifications`, `iphone-send`, `phone-call`, and `icloud` as a calendar): iCloud Calendar and Contacts over CalDAV/CardDAV with an app-specific password (`python apps_setup.py login icloud`), photos and iCloud Drive through the iCloud for Windows folders, texts, calls and notifications through Microsoft Phone Link, and Apple Shortcuts through `server/iphone_bridge.py`. Texts are sent only after you confirm. What works and what Apple does not allow: [ICLOUD_IPHONE_NAVOD.md](ICLOUD_IPHONE_NAVOD.md) (Czech), [ICLOUD_IPHONE_GUIDE.md](ICLOUD_IPHONE_GUIDE.md) (English).
+
+#### Modes: game, school, work, night
+
+JARVIS has notification modes (`modes` in `configs/config.pc.yaml`, code in `server/modes/`). Each mode says where JARVIS' notifications go: a Windows notification on the PC, a push to the iPhone (free ntfy app), both, a summary when the mode ends, or nowhere. Game mode turns on by itself when a program you marked as a game starts ("tohle je hra" while it runs, or `python modes_setup.py add hra.exe`): notifications go to the phone, the local model leaves the GPU, expert models run online, background work waits, the High performance power plan and a higher game priority are set, and listed apps close; everything is put back when the game ends (also after a crash). School mode follows a two-week timetable or a command ("jsem ve škole do 14:30"), work mode follows shift events in the calendar, night mode a schedule. Setup: [MODES_NAVOD.md](MODES_NAVOD.md) (Czech), [MODES_GUIDE.md](MODES_GUIDE.md) (English).
+
+#### macOS
+
+JARVIS also runs on a Mac (macOS 13+, Apple Silicon first, Intel too): `hugginggpt/macos/install_mac.sh` (or double-click `Instalovat Jarvis.command`) installs everything with Homebrew and starts JARVIS at login with launchd. `configs/config.mac.yaml` extends `config.pc.yaml` (`base:`) and picks the local model by the Mac's unified memory (`local.model: auto`). The OS layer is `server/jarvis_platform/`. On the Mac: Metal/MPS for models, AppleScript for apps, media and settings, Homebrew for installs, Focus through Shortcuts, the Photos library and iCloud Drive natively, and real iMessage/SMS and calls through Messages and FaceTime. Guide: [MACOS_NAVOD.md](MACOS_NAVOD.md) (Czech), [MACOS_GUIDE.md](MACOS_GUIDE.md) (English).
 
 Now you can access Jarvis' services by the Web API. 
 

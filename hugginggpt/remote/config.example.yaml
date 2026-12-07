@@ -1,0 +1,55 @@
+# JARVIS remote connector (MCP server) for the Claude apps: iPhone, web, desktop.
+# Copy to config.yaml and fill in public_url. Every value has a sensible default.
+
+# assistant_name: Jarvis # empty = the same name as assistant_name in server/configs/config.pc.yaml
+language: cs # cs (default) or en: language of the sign-in page and of the connector's messages
+
+# The public HTTPS address of this PC, as Tailscale Funnel or Cloudflare Tunnel gives it,
+# without a path. The connector URL to add in Claude is then <public_url>/mcp
+public_url: https://REPLACE-ME.ts.net
+
+listen: # keep 127.0.0.1: only the tunnel on this PC reaches the server
+  host: 127.0.0.1
+  port: 8010
+
+jarvis: # the JARVIS server started with `python awesome_chat.py --config configs/config.pc.yaml --mode server`
+  url: http://127.0.0.1:8004
+  server_config: ../server/configs/config.pc.yaml # where the shared assistant_name is read from
+  public_dir: ../server/public # where JARVIS saves generated images and audio
+  timeout_seconds: 280 # JARVIS can take minutes (planning + expert models)
+  models_server: http://127.0.0.1:8005 # optional, models_server.py
+
+web: # the JARVIS web app in the phone's browser at <public_url>/app/, same password
+  enabled: true
+  dist_dir: ../web/dist # built with `npm run build:phone` in hugginggpt/web
+
+openai_api: # OpenAI-compatible API at <public_url>/v1 for PocketPal AI; key: python jarvis_mcp.py --new-api-key
+  enabled: true
+
+ollama: # local model for quick questions without Claude
+  url: http://127.0.0.1:11434
+  model: llama3.1:8b
+
+security:
+  allow_claude_code: true # also allow Claude Code (loopback sign-in) to connect
+  max_failed_logins: 5 # after this many wrong passwords ...
+  lockout_minutes: 15 # ... the sign-in is locked this long
+  refresh_token_days: 30 # how long a phone stays signed in without using JARVIS
+  state_file: data/oauth_state.json # password hash and token hashes; never share it
+
+# PC actions the connector may run. Only what is listed here can run, without any arguments
+# from the phone, so Claude can never run an arbitrary command. Remove what you do not want.
+# command: a program and its arguments, as a list (no shell).
+actions:
+  lock_pc:
+    description: Zamkne Windows (Win+L) / Locks Windows
+    command: [rundll32.exe, user32.dll,LockWorkStation]
+  sleep_pc:
+    description: Uspí PC / Puts the PC to sleep
+    command: [rundll32.exe, powrprof.dll,SetSuspendState, "0,1,0"]
+  open_notepad:
+    description: Otevře Poznámkový blok / Opens Notepad
+    command: [notepad.exe]
+  # shutdown_pc:
+  #   description: Vypne PC za 60 s (zrušit: shutdown /a) / Shuts the PC down in 60 s
+  #   command: [shutdown.exe, /s, /t, "60"]

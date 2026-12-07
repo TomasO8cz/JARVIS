@@ -1,12 +1,38 @@
-openai: 
-  api_key: REPLACE_WITH_YOUR_OPENAI_API_KEY_HERE
+anthropic:
+  api_key: # optional: leave empty to use ANTHROPIC_API_KEY or an `ant auth login` profile
+  model: claude-opus-5-5
+  effort: medium # low, medium, high, xhigh or max
+  max_tokens: 16000
+  context_length: 200000 # used to trim chat history (token counts are approximated)
+local: # local OpenAI-compatible server (Ollama by default)
+  endpoint: http://localhost:11434 # "/v1/chat/completions" is appended
+  model: llama3.1:8b # as listed by `ollama list`
+  api_key: # optional, Ollama ignores it
+  context_length: 8192
+routing: # Claude plans and answers, the local model does the repetitive and token-heavy work; remove this section to use Claude only
+  mode: auto # auto, claude or local
+  max_claude_input_tokens: 6000 # larger requests go to the local model to save Claude limits; 0 = no limit
+  stages: # preferred backend per stage in auto mode; the other one is used if it fails
+    parse_task: claude
+    choose_model: local
+    response_results: claude
+    chitchat: local
+  cooldown_seconds: 300 # how long to skip a backend that is offline or has no credentials
+  learning: # Claude checks the local model and the local model learns from Claude
+    enabled: true
+    target_accuracy: 0.95 # a stage counts as reliable once Claude approves this share of local answers
+    min_reviews: 50 # ... over at least this many checks
+    spot_check_rate: 0.1 # share of local answers Claude still checks once a stage is reliable
+    dataset_dir: data/distill # Claude's answers and corrections, saved as fine-tuning data
+assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
+language: cs # language of JARVIS: cs (default) or en
 huggingface:
   token: REPLACE_WITH_YOUR_HUGGINGFACE_TOKEN_HERE # required: huggingface token @ https://huggingface.co/settings/tokens
 dev: false
 debug: false
 log_file: logs/debug.log
-model: text-davinci-003 # currently only support text-davinci-003, gpt-4, we will support more open-source LLMs in the future
-use_completion: true
+model: claude-opus-5-5 # used for token counting; the backends are set in `anthropic`, `local` and `routing`
+use_completion: false # Claude only supports chat
 inference_mode: huggingface # local, huggingface or hybrid, prefer hybrid
 local_deployment: minimal # minimal, standard or full, prefer full
 num_candidate_models: 5

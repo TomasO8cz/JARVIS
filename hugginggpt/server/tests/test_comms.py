@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from apps.common import StateStore, set_language
 from fakes import LOG
 from comms import Comms, PhoneFanout, commands
-from comms.calls import Calls, CallSessions, TwilioCaller
+from comms.calls import Calls, CallSessions, LiveSettings, TwilioCaller
 from comms.proactive import Proactive
 from comms.speech import speakable
 from comms.telegram import TelegramBot, TelegramPhone
@@ -335,6 +335,61 @@ class CallTests(unittest.TestCase):
         self.assertNotIn("phone", result["via"])
         self.now.value += dt.timedelta(days=1)
         self.assertEqual(twilio.calls_today(), 0)
+
+    def get(self, url, auth=None, timeout=None):  # fake requests for the Twilio credential check
+        self.gets.append((url, auth))
+        return self.account
+
+    def test_settings_follow_the_config_file(self):
+        import yaml
+        path = f"{self.tmp}/config.yaml"
+        cfg = {"comms": {"calls": {"phone": {"enabled": False, "account_sid": "AC1"}}}}
+        yaml.safe_dump(cfg, open(path, "w"))
+        twilio = TwilioCaller(LiveSettings({}, path), LOG, self.state, self.now)
+        self.assertFalse(twilio.enabled)
+        self.assertEqual(twilio.missing(), ["auth_token", "from_number", "to_number"])
+        cfg["comms"]["calls"]["phone"].update(enabled=True, auth_token="t", from_number="+1", to_number="+420")
+        yaml.safe_dump(cfg, open(path, "w"))
+        os.utime(path, (1, 1))  # a different mtime, as when Jarvis Hub saves
+        self.assertTrue(twilio.enabled)
+        self.assertEqual(twilio.missing(), [])
+        open(path, "w").write("comms: [broken")  # half-written file: keep the last good settings
+        os.utime(path, (2, 2))
+        self.assertTrue(twilio.enabled)
+        status = twilio.status()
+        self.assertNotIn("auth_token", json.dumps(status))
+        self.assertEqual((status["max_calls_per_day"], status["price"]["number_usd_month"]), (3, 1.15))
+
+    def test_auth_token_from_the_environment(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"TWILIO_AUTH_TOKEN": "envtok"}):
+            self.assertEqual(TwilioCaller({"account_sid": "AC1"}, LOG, self.state, self.now).s["auth_token"], "envtok")
+
+    def test_test_call_works_while_switched_off_but_keeps_the_limit(self):
+        self.posts = []
+        cfg = {"enabled": False, "account_sid": "AC1", "auth_token": "t", "from_number": "+1555", "to_number": "+420777",
+               "max_calls_per_day": 1}
+        twilio = TwilioCaller(cfg, LOG, self.state, self.now, session=self)
+        self.calls(twilio=twilio).ring("x", "y", urgent=True)
+        self.assertEqual(self.posts, [])  # the switch is off: alerts never ring the real phone
+        self.assertEqual(twilio.test_call(), {"ok": True, "sid": "CA1"})
+        self.assertIn("zkušební telefonát", self.posts[0][1]["Twiml"])
+        self.assertTrue(self.state.get("calls", "twilio_last")["test"])
+        second = twilio.test_call()
+        self.assertFalse(second["ok"])
+        self.assertIn("max_calls_per_day", second["error"])
+        self.assertFalse(TwilioCaller({}, LOG, self.state, self.now).test_call()["ok"])
+
+    def test_credential_check_is_free(self):
+        self.posts, self.gets = [], []
+        twilio = TwilioCaller({"account_sid": "AC1", "auth_token": "t", "from_number": "+1", "to_number": "+420"},
+                              LOG, self.state, self.now, session=self)
+        self.account = Response({"status": "active", "type": "Trial"})
+        self.assertEqual(twilio.check(), {"ok": True, "account_status": "active", "trial": True})
+        self.account = Response({"message": "Authenticate"}, 401)
+        self.assertIn("wrong Account SID", twilio.check()["error"])
+        self.assertEqual(self.posts, [])
+        self.assertFalse(TwilioCaller({}, LOG, self.state, self.now).check()["ok"])
 
     def test_sessions_expire(self):
         clock = Clock(1000.0)

@@ -88,7 +88,9 @@ comms:
       to_number: "+420..."   # tvůj iPhone
 ```
 
-Zkouška: `python comms_setup.py twilio-test`. Během telefonátu Jarvis jen mluví; odpovídat mu můžeš v Telegramu nebo v hovoru v Safari.
+Nejjednodušší je zapnout to v **Jarvis Hubu** v sekci „Zprávy a volání“: přepínač, údaje z Twilia, tlačítko na ověření údajů (zdarma) a na zkušební hovor. Změna platí hned, bez restartu Jarvise. Auth Token můžeš místo configu dát do proměnné prostředí `TWILIO_AUTH_TOKEN`.
+
+Z příkazové řádky: `python comms_setup.py twilio-check` ověří údaje bez volání, `python comms_setup.py twilio-test` jednou zavolá (placené; funguje i s vypnutým přepínačem, protože o hovor žádáš sám, denní limit platí). Během telefonátu Jarvis jen mluví; odpovídat mu můžeš v Telegramu nebo v hovoru v Safari.
 
 ## Bezpečnost
 

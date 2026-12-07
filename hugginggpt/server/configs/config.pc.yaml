@@ -227,12 +227,16 @@ comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up 
     # May Jarvis call (ring the iPhone) in this mode? allow, urgent_only or never. Otherwise he writes.
     policy: {normal: allow, game: urgent_only, school: urgent_only, work: urgent_only, night: urgent_only}
     voice_message: true # a call also sends the message as a Telegram voice message
-    phone: # a REAL phone call through Twilio. PAID (about $0.15 a minute to a Czech mobile + a US number $1.15 a month); off until you agree
+    # A REAL phone call through Twilio. PAID (about $0.15 a minute to a Czech mobile + a US number $1.15 a month,
+    # about $3 a month in all); off until you agree. Jarvis Hub switches it in "Zprávy a volání"; a change here
+    # applies without restarting Jarvis. Test: Hub's button, POST /comms/test-call {"kind": "phone"} or
+    # python comms_setup.py twilio-test (one call, even while switched off); free check: twilio-check.
+    phone:
       enabled: false
       only_urgent: true # only urgent things ring the real phone; the rest uses the free call page
       max_calls_per_day: 3
       account_sid: # from console.twilio.com
-      auth_token:
+      auth_token: # or leave empty and set the TWILIO_AUTH_TOKEN environment variable
       from_number: # your Twilio number, e.g. +1...
       to_number: # your iPhone, e.g. +420...
       voice: Google.cs-CZ-Standard-A

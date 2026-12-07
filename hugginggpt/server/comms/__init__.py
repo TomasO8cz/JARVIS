@@ -20,7 +20,7 @@ import tempfile
 from apps.common import StateStore, timezone
 
 from . import commands
-from .calls import Calls, CallSessions, TwilioCaller
+from .calls import Calls, CallSessions, LiveSettings, TwilioCaller
 from .proactive import Proactive
 from .speech import Speech
 from .telegram import TelegramBot, TelegramPhone
@@ -60,8 +60,10 @@ class PhoneFanout:
 
 class Comms:
     def __init__(self, settings, logger, *, modes=None, ask=None, calendar_source=None, mail_sources=None,
-                 public_dir="public", now=None, telegram=None, speech=None, pc_probe=None, weather=None):
-        """ask(text, history) -> Jarvis' answer (the whole JARVIS pipeline)."""
+                 public_dir="public", now=None, telegram=None, speech=None, pc_probe=None, weather=None,
+                 config_path=None, twilio_session=None):
+        """ask(text, history) -> Jarvis' answer (the whole JARVIS pipeline). config_path: the
+        config file, read again for `comms.calls.phone` when Jarvis Hub changes it."""
         self.s = dict(settings or {})
         self.logger = logger
         self.name = str(self.s.get("assistant_name") or "Jarvis")
@@ -89,7 +91,8 @@ class Comms:
 
         calls_cfg = dict(self.s.get("calls") or {})
         self.sessions = CallSessions()
-        twilio = TwilioCaller(calls_cfg.get("phone") or {}, logger, self.state, self.now)
+        twilio = TwilioCaller(LiveSettings(calls_cfg.get("phone") or {}, config_path), logger, self.state, self.now,
+                              session=twilio_session)
         self.calls = Calls(calls_cfg, logger, self.name, self.now, self.state, self.notify, self.current_mode,
                            phone=self.ntfy, telegram=self.telegram, speech=self.speech, sessions=self.sessions,
                            twilio=twilio)
@@ -159,6 +162,31 @@ class Comms:
         base = self.public_url()
         key = self.owner_key()
         return f"{base}/call#k={key}" if base and key else None
+
+    def status(self):
+        """Everything Jarvis Hub shows in "Zprávy a volání" (no secrets)."""
+        tg = self.telegram
+        return {
+            "assistant_name": self.name,
+            "mode": self.current_mode(),
+            "telegram": {"enabled": tg is not None, "token": bool(tg is not None and tg.token),
+                         "paired": bool(tg is not None and tg.configured)},
+            "ntfy": {"configured": bool(self.ntfy is not None and self.ntfy.configured)},
+            "call_page": {"public_url": self.public_url() or None, "key": bool(self.owner_key()),
+                          "port": int(((self.s.get("calls") or {}).get("page") or {}).get("port", 8020))},
+            "policy": {m: self.calls.policy(m) for m in ("normal", "game", "school", "work", "night")},
+            "phone": self.calls.twilio.status(),
+            "reminders": len(self.proactive.list_reminders()),
+            "last_call": self.state.get("calls", "last"),
+        }
+
+    def test_call(self, kind="phone"):
+        """The test button: kind "phone" = one real Twilio call (paid, even while the switch is
+        off, because pressing it is the owner's request); "ring" = the free call (push + Telegram)."""
+        if kind == "phone":
+            return self.calls.twilio.test_call(self.name)
+        result = self.calls.ring(f"Tady {self.name}. Tohle je zkušební hovor.", "Zkouška", False, True)
+        return {"ok": bool(result.get("called")), **{k: v for k, v in result.items() if k != "token"}}
 
     # --- commands from any channel ("zavolej mi", "připomeň mi v 17:00 ...", "ranní přehled") ---
     def quick(self, text):

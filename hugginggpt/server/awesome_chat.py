@@ -241,7 +241,7 @@ if (config.get("comms") or {}).get("enabled"):
         "assistant_name": config.get("assistant_name") or "Jarvis",
         "timezone": (config.get("apps") or {}).get("timezone") or "Europe/Prague",
         **config["comms"]}, logger, modes=MODES, ask=_comms_ask, calendar_source=_mode_calendar_source(),
-        mail_sources=_comms_mail_sources())
+        mail_sources=_comms_mail_sources(), config_path=args.config)
 choose_model_tprompt = config["tprompt"]["choose_model"]
 # Language of everything JARVIS says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
@@ -1914,6 +1914,27 @@ def server():
         sent = MODES.notify(str(data.get("category") or "jarvis"), str(data.get("title") or "JARVIS"),
                             str(data.get("text") or ""), str(data.get("priority") or "default"))
         return jsonify({"sent": sent, "mode": MODES.current})
+
+    @app.route('/comms/status', methods=['GET'])
+    def comms_status():
+        """For Jarvis Hub ("Zprávy a volání"): Telegram, ntfy, the call page, Twilio (no secrets)."""
+        if COMMS is None:
+            return jsonify({"error": "comms are off (comms.enabled in the config)"}), 400
+        return jsonify(COMMS.status())
+
+    @app.route('/comms/test-call', methods=['POST'])
+    def comms_test_call():
+        """{"kind": "phone"} = one real Twilio call (paid; the owner pressed the button), {"kind": "ring"}
+        = the free call (push + Telegram), {"kind": "check"} = only check the Twilio credentials (free)."""
+        if COMMS is None:
+            return jsonify({"error": "comms are off (comms.enabled in the config)"}), 400
+        kind = str((request.get_json(silent=True) or {}).get("kind") or "phone")
+        if kind == "check":
+            return jsonify(COMMS.calls.twilio.check())
+        if kind not in ("phone", "ring"):
+            return jsonify({"error": "kind: phone, ring or check"}), 400
+        result = COMMS.test_call(kind)
+        return jsonify(result), (200 if result.get("ok") else 400)
 
     @app.route('/mode', methods=['GET'])
     def mode():

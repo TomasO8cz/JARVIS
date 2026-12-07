@@ -209,6 +209,21 @@ class Integration(unittest.TestCase):
         self.assertEqual(seen[0][-1], {"role": "user", "content": "ahoj"})
         self.assertEqual(len(seen[0]), 2)
 
+    def test_comms_endpoints_for_jarvis_hub(self):
+        g = self.g
+        captured = {}
+        with mock.patch.object(g["waitress"], "serve", lambda app, host, port: captured.setdefault("app", app)):
+            g["server"]()
+        client = captured["app"].test_client()
+        status = client.get("/comms/status").json
+        self.assertFalse(status["phone"]["enabled"])
+        self.assertEqual(status["policy"]["school"], "urgent_only")
+        answer = client.post("/comms/test-call", json={"kind": "phone"})
+        self.assertEqual(answer.status_code, 400)  # no Twilio credentials in the test config
+        self.assertIn("missing", answer.json["error"])
+        self.assertFalse(client.post("/comms/test-call", json={"kind": "check"}).json["ok"])
+        self.assertEqual(client.post("/comms/test-call", json={"kind": "nope"}).status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

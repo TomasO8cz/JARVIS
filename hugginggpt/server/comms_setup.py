@@ -5,7 +5,9 @@
     python comms_setup.py test              # a test message, voice message and "call" to the iPhone
     python comms_setup.py briefing          # show the morning briefing now (and send it with --send)
     python comms_setup.py status            # what is set up
-    python comms_setup.py twilio-test       # one real phone call through Twilio (PAID, only if enabled)
+    python comms_setup.py twilio-check      # check the Twilio credentials (free, no call)
+    python comms_setup.py twilio-test       # one real phone call through Twilio (PAID; works even while switched off)
+    python comms_setup.py status --json     # the same as Jarvis Hub reads from GET /comms/status
 
 Use --config to pick another config (default configs/config.pc.yaml).
 """
@@ -49,7 +51,8 @@ def build(config_path, with_modes=True):
         if "email" in hub.tasks:
             mail_sources = lambda: hub.part("email").sources  # noqa: E731
     import comms
-    return comms.Comms(settings, logger, modes=modes, calendar_source=calendar_source, mail_sources=mail_sources)
+    return comms.Comms(settings, logger, modes=modes, calendar_source=calendar_source, mail_sources=mail_sources,
+                       config_path=config_path)
 
 
 def tailscale_name():
@@ -158,8 +161,10 @@ def status(c):
                           "token je, chybí spárování" if tg is not None and tg.token else "nenastavený"))
     print("ntfy: " + ("nastavené" if c.ntfy is not None and c.ntfy.configured else "nenastavené (python modes_setup.py phone)"))
     print("Hovor: " + (c.public_url() + "/call" if c.public_url() and c.owner_key() else "nenastavený (python comms_setup.py call)"))
-    tw = c.calls.twilio
-    print("Twilio (placené): " + ("ZAPNUTÉ" if tw.enabled else "vypnuté") + (f", chybí: {', '.join(tw.missing())}" if tw.enabled and tw.missing() else ""))
+    tw = c.calls.twilio.status()
+    print("Twilio (placené): " + ("ZAPNUTÉ" if tw["enabled"] else "vypnuté")
+          + (f", chybí: {', '.join(tw['missing'])}" if tw["missing"] else "")
+          + f", dnes {tw['calls_today']}/{tw['max_calls_per_day']} hovorů")
     items = c.proactive.list_reminders()
     print(f"Připomínky: {len(items)}")
     return 0
@@ -167,7 +172,8 @@ def status(c):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Jarvis on the iPhone: Telegram, calls, briefing")
-    parser.add_argument("command", choices=["telegram", "call", "test", "briefing", "status", "twilio-test"])
+    parser.add_argument("command", choices=["telegram", "call", "test", "briefing", "status", "twilio-check", "twilio-test"])
+    parser.add_argument("--json", action="store_true", help="status, twilio-check, twilio-test: answer as JSON (for Jarvis Hub)")
     parser.add_argument("--config", default="configs/config.pc.yaml")
     parser.add_argument("--token", help="telegram: the bot token from @BotFather")
     parser.add_argument("--url", help="call: the public address, e.g. https://pc.tailnet.ts.net:8443")
@@ -186,14 +192,21 @@ def main(argv=None):
         print(c.proactive.send_briefing(force_call=False) if a.send else c.proactive.briefing_text(c.now()))
         return 0
     if a.command == "status":
+        if a.json:
+            print(json.dumps(c.status(), ensure_ascii=False))
+            return 0
         return status(c)
+    if a.command == "twilio-check":
+        result = c.calls.twilio.check()
+        print(json.dumps(result, ensure_ascii=False) if a.json else
+              ("Twilio: údaje fungují" + (" (zkušební účet: volá jen na ověřená čísla)" if result.get("trial") else ""))
+              if result.get("ok") else f"Twilio: {result.get('error') or result.get('account_status')}")
+        return 0 if result.get("ok") else 1
     if a.command == "twilio-test":
-        tw = c.calls.twilio
-        if not tw.enabled:
-            print("Twilio je vypnuté (comms.calls.phone.enabled: false). Je placené, zapni ho jen pokud souhlasíš s cenou.")
-            return 1
-        print("Volám: " + str(tw.call(f"Tady {c.name}. Tohle je zkušební telefonát.", c.name)))
-        return 0
+        result = c.test_call("phone")
+        print(json.dumps(result, ensure_ascii=False) if a.json else
+              (f"Volám (placené), hovor {result['sid']}" if result.get("ok") else f"Nevolám: {result['error']}"))
+        return 0 if result.get("ok") else 1
     return 1
 
 

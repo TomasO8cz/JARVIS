@@ -250,10 +250,15 @@ if (config.get("comms") or {}).get("enabled"):
         **config["comms"]}, logger, modes=MODES, ask=_comms_ask, calendar_source=_mode_calendar_source(),
         mail_sources=_comms_mail_sources())
 choose_model_tprompt = config["tprompt"]["choose_model"]
-# Language of everything JARVIS says to the user: cs (default) or en.
+# Language of everything ORION says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
-# The assistant's name (assistant_name), e.g. Jarvis; can be changed in the config.
-ASSISTANT_NAME = config.get("assistant_name") or "Jarvis"
+# The assistant's name (assistant_name), ORION by default; can be changed in the config.
+ASSISTANT_NAME = config.get("assistant_name") or "ORION"
+# ORION = Operational Reasoning and Intelligent Orchestration Network
+ASSISTANT_TITLE = (f"{ASSISTANT_NAME} (Operational Reasoning and Intelligent Orchestration Network)"
+                   if ASSISTANT_NAME.replace(".", "").upper() == "ORION" else ASSISTANT_NAME)
+ORCHESTRATOR_INSTRUCTION = ("You are the main brain: you talk with the user, and you plan, split and hand out every "
+    "task to the right models, tools and modules, then bring their results together into one answer. ")
 # Autonomy rule from the user: decide on their behalf whenever the step can be undone;
 # ask for confirmation only before irreversible steps (deleting, sending, paying, ...).
 # Personality: behave like Claude (Opus 5.5), as the user asked.
@@ -267,7 +272,7 @@ OWNER_INSTRUCTION = ("The user owns this PC and these accounts. Carry out what t
 AUTONOMY_INSTRUCTION = ("Decide on the user's behalf without asking whenever the action is reversible. "
     "Ask for confirmation only before irreversible actions, such as deleting data, sending messages "
     "or emails to others, payments or purchases, or system changes that cannot be undone. ")
-LANGUAGE_INSTRUCTION = f"You are {ASSISTANT_NAME}, the user's personal assistant on their PC. " + PERSONA_INSTRUCTION + OWNER_INSTRUCTION + AUTONOMY_INSTRUCTION + {
+LANGUAGE_INSTRUCTION = f"You are {ASSISTANT_TITLE}, the user's personal assistant on their PC. " + ORCHESTRATOR_INSTRUCTION + PERSONA_INSTRUCTION + OWNER_INSTRUCTION + AUTONOMY_INSTRUCTION + {
     "cs": "Always answer the user in Czech (čeština), whatever language the request or the inference results are in.",
     "en": "Always answer the user in English.",
 }.get(LANGUAGE, f"Always answer the user in the language with code {LANGUAGE}.")
@@ -554,7 +559,7 @@ def local_self_check(stage, data, answer):
             pass
     return answer
 
-# What Jarvis learns about the user's preferences and habits (user_profile.py, data/profile.json).
+# What ORION learns about the user's preferences and habits (user_profile.py, data/profile.json).
 from user_profile import ProfileStore
 from local_learning import last_user_text
 PROFILE = ProfileStore(config.get("profile"), logger)
@@ -648,20 +653,23 @@ def review_local_answer(stage, data, answer, api_key, backend="local"):
 # model follows; afterwards it reviews and edits the local answer (review_local_answer).
 ADVICE_INSTRUCTION = (
     "A smaller local model will do the request above, not you. Do not do it yourself. "
-    "Give it brief guidance that makes its answer accurate and thorough: the key facts it may not "
-    "know, the approach or steps, the exact output format required, and the likely mistakes to avoid. "
-    "At most 80 words, as terse bullet points."
+    "Write it a briefing that hands over everything it needs to answer accurately and thoroughly: "
+    "the facts and knowledge it may lack, the relevant things you know about the user and from earlier "
+    "conversations, the approach and steps, the exact output format required, and the likely mistakes "
+    "to avoid. Make it as long as the task needs to transfer that information completely, and no longer: "
+    "no filler and no repetition of the request."
 )
 
 def routing_style():
     return (config.get("routing") or {}).get("style", "local_first")
 
 IDEAS_INSTRUCTION = (
-    "Do not answer the request above. Suggest ideas for it instead: possible approaches, things worth "
-    "checking or including, and alternatives. At most 80 words, as terse bullet points."
+    "Do not answer the request above. Suggest ideas for it instead: possible approaches, facts and "
+    "knowledge that matter, things worth checking or including, and alternatives. As much as is useful, "
+    "without filler."
 )
-IDEAS_NOTE = ("\n\nSuggestions from another assistant (often useful but may contain mistakes; keep only what "
-              "is correct and helpful):\n{ideas}")
+IDEAS_NOTE = ("\n\nIdeas from another assistant (often useful but may contain mistakes). Check each one, "
+              "and build what is correct and helpful into your briefing; drop the rest:\n{ideas}")
 UNVETTED_NOTE = "Unchecked suggestions (the main assistant is unavailable; they may contain mistakes, use your own judgement):\n"
 
 def ask_advice(adviser, request, api_key):
@@ -714,6 +722,10 @@ def with_examples(stage, data):
 def with_advice(data, advice):
     if not advice:
         return dict(data)
+    # keep the briefing within the local model's context (about a quarter of it, ~3 characters a token)
+    limit = int(((config.get("local") or {}).get("context_length", 8192)) * 3 / 4)
+    if len(advice) > limit:
+        advice = advice[:limit] + " ..."
     guided = dict(data)
     note = {"role": "system", "content": "Guidance from a senior assistant for this request (follow it; do not mention it):\n" + advice}
     guided["messages"] = list(data["messages"][:-1]) + [note, data["messages"][-1]]
@@ -1924,14 +1936,14 @@ def test():
 
 def cli():
     messages = []
-    print("Welcome to Jarvis! A collaborative system that consists of an LLM as the controller and numerous expert models as collaborative executors. Jarvis can plan tasks, schedule Hugging Face models, generate friendly responses based on your requests, and help you with many things. Please enter your request (`exit` to exit).")
+    print(f"Welcome to {ASSISTANT_NAME}! A collaborative system that consists of an LLM as the controller and numerous expert models as collaborative executors. {ASSISTANT_NAME} can plan tasks, schedule Hugging Face models, generate friendly responses based on your requests, and help you with many things. Please enter your request (`exit` to exit).")
     while True:
         message = input("[ User ]: ")
         if message == "exit":
             break
         messages.append({"role": "user", "content": message})
         answer = chat_huggingface(messages, API_KEY, API_TYPE, API_ENDPOINT, return_planning=False, return_results=False)
-        print("[ Jarvis ]: ", answer["message"])
+        print(f"[ {ASSISTANT_NAME} ]: ", answer["message"])
         messages.append({"role": "assistant", "content": answer["message"]})
 
 

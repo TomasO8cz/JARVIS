@@ -12,7 +12,7 @@ out the large models), or the local model fails, the task runs online instead:
   only runs with `online.allow_paid: true`.
 
 Each result uses the same keys as local inference ("generated image", "generated audio",
-"generated video", "generated text"), so the rest of JARVIS does not see a difference.
+"generated video", "generated text"), so the rest of ORION does not see a difference.
 """
 import asyncio
 import io

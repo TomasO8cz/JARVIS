@@ -6,7 +6,7 @@ of an API key. Read-only sandbox, nothing saved to disk.
 
 Whether a plan can use Codex this way is OpenAI's decision and has changed during 2026
 (some sources list ChatGPT Go with Codex CLI access, others without). If the plan cannot,
-`codex exec` fails, JARVIS sets ChatGPT aside for a while and uses the other backends.
+`codex exec` fails, ORION sets ChatGPT aside for a while and uses the other backends.
 
 Setup: install the Codex CLI, run `codex login` and sign in with the ChatGPT account.
 """

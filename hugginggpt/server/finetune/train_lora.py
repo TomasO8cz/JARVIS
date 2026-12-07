@@ -1,14 +1,14 @@
 """Teach the local model what the leading model (Claude) corrected: LoRA fine-tuning on this PC.
 
-Jarvis saves every answer the leading model wrote or corrected, and every local answer it
+ORION saves every answer the leading model wrote or corrected, and every local answer it
 approved, in data/distill/*.jsonl. Once enough new examples are there, this script trains a
 LoRA adapter on the local model with Unsloth (4-bit, fits an 8 GB GPU), exports it to GGUF,
-and registers it in Ollama as `jarvis-local`. Jarvis then uses it instead of the base model
+and registers it in Ollama as `orion-local`. ORION then uses it instead of the base model
 (data/distill/finetuned.json), as long as the base model has not changed.
 
     python finetune/train_lora.py --check     # exit 0 when there are enough new examples
     python finetune/train_lora.py --dry-run   # build the training set only, no GPU needed
-    python finetune/train_lora.py             # train, export, `ollama create jarvis-local`
+    python finetune/train_lora.py             # train, export, `ollama create orion-local`
 
 Run it from hugginggpt/server when the PC is idle (about 30 to 60 minutes on an RTX 4060).
 Needs: pip install unsloth (plus triton-windows on Windows), and Ollama.
@@ -89,7 +89,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--epochs", type=float, default=2)
     parser.add_argument("--max-seq-length", type=int, default=3072)
-    parser.add_argument("--name", default="jarvis-local")
+    parser.add_argument("--name", default="orion-local")
     args = parser.parse_args()
 
     state = load_state()
@@ -150,7 +150,7 @@ def main():
     with open(STATE, "w", encoding="utf-8") as f:
         json.dump({"model": f"{args.name}:latest", "base": base, "examples": len(texts),
                    "trained_until": max(e["time"] for e in examples), "trained_at": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, indent=2)
-    print(f"done: Ollama model {args.name} is used from the next start of Jarvis")
+    print(f"done: Ollama model {args.name} is used from the next start of ORION")
     return 0
 
 

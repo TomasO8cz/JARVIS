@@ -29,8 +29,8 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
 #   base_url: REPLACE_WITH_YOUR_ENDPOINT_HERE
 #   deployment_name: REPLACE_WITH_YOUR_DEPLOYMENT_NAME_HERE
 #   api_version: "2022-12-01"
-assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
-language: cs # language of JARVIS: cs (default) or en
+assistant_name: ORION # the assistant's name in answers, voice and the web client; change it as you like
+language: cs # language of ORION: cs (default) or en
 huggingface:
   token: REPLACE_WITH_YOUR_HUGGINGFACE_TOKEN_HERE # required: huggingface token @ https://huggingface.co/settings/tokens
 dev: false

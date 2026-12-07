@@ -1,6 +1,6 @@
 """Short commands for the phone channels, understood without any LLM call (Czech and English):
 
-    zavolej mi                      -> Jarvis calls right away (the call page)
+    zavolej mi                      -> ORION calls right away (the call page)
     zavolej mi v 6:45 ať vstanu     -> a call at that time (also: zítra v 7, za 20 minut, za hodinu)
     připomeň mi v 17:00 koupit mléko
     napiš mi za 10 minut vyndat prádlo

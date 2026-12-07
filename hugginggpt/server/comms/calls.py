@@ -1,14 +1,14 @@
-"""Jarvis "calls" Tomáš.
+"""ORION "calls" Tomáš.
 
-Free (default): the iPhone rings with a push ("📞 Jarvis volá", ntfy at high priority and a
+Free (default): the iPhone rings with a push ("📞 ORION volá", ntfy at high priority and a
 Telegram voice message with a button). Tapping it opens the call page on the PC (through
-Tailscale), Jarvis says why he is calling and then listens: a hands-free voice conversation.
+Tailscale), ORION says why he is calling and then listens: a hands-free voice conversation.
 
 Paid (off until Tomáš agrees): a real phone call to his number through Twilio, in which
-Jarvis reads the message aloud in Czech. Twilio bills each call (see KOMUNIKACE_NAVOD.md),
+ORION reads the message aloud in Czech. Twilio bills each call (see KOMUNIKACE_NAVOD.md),
 so it is behind `calls.phone.enabled: false` and a daily limit.
 
-Whether Jarvis may call at all depends on the mode: by default only urgent things call during
+Whether ORION may call at all depends on the mode: by default only urgent things call during
 school, work, night and games; otherwise he just writes.
 """
 import html
@@ -72,7 +72,7 @@ PRICE = {"number_usd_month": 1.15, "call_usd_minute": 0.15, "estimate_usd_month"
 
 class LiveSettings:
     """`comms.calls.phone` read again from the config file when the file changes, so a switch
-    flipped in Jarvis Hub applies without restarting Jarvis. Without a file: the dict given."""
+    flipped in Jarvis Hub applies without restarting ORION. Without a file: the dict given."""
 
     def __init__(self, initial, config_path=None, keys=("comms", "calls", "phone")):
         self.initial = dict(initial or {})
@@ -169,7 +169,7 @@ class TwilioCaller:
         return {"ok": data.get("status") == "active", "account_status": data.get("status"),
                 "trial": data.get("type") == "Trial"}
 
-    def call(self, text, name="Jarvis", test=False):
+    def call(self, text, name="ORION", test=False):
         """test=True: the test-call button of Jarvis Hub / `comms_setup.py twilio-test`. Pressing it is
         the owner's own request, so it works even while `enabled` is false; the daily limit still holds."""
         s = self.s
@@ -197,7 +197,7 @@ class TwilioCaller:
                                                 "test": bool(test)})
         return call_sid
 
-    def test_call(self, name="Jarvis"):
+    def test_call(self, name="ORION"):
         """One test call; a dict for Jarvis Hub instead of an exception."""
         try:
             return {"ok": True, "sid": self.call(f"Tady {name}. Tohle je zkušební telefonát. Volání funguje.", name, test=True)}

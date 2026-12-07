@@ -1,4 +1,4 @@
-"""Set up how Jarvis writes to and calls your iPhone (run in hugginggpt/server). See KOMUNIKACE_NAVOD.md.
+"""Set up how ORION writes to and calls your iPhone (run in hugginggpt/server). See KOMUNIKACE_NAVOD.md.
 
     python comms_setup.py telegram          # connect your own Telegram bot and pair it with your chat
     python comms_setup.py call              # the call page: a key and the address through Tailscale
@@ -27,7 +27,7 @@ def build(config_path, with_modes=True):
         config = yaml.safe_load(f)
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logger = logging.getLogger("comms")
-    settings = {"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "Jarvis",
+    settings = {"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "ORION",
                 "timezone": (config.get("apps") or {}).get("timezone") or "Europe/Prague", **(config.get("comms") or {})}
     modes = None
     if with_modes and (config.get("modes") or {}).get("enabled"):
@@ -72,7 +72,7 @@ def setup_telegram(c, token=None, wait_minutes=5):
         print("Telegram je vypnutý (comms.telegram.enabled).")
         return 1
     if token or not bot.token:
-        print("1. V Telegramu napiš @BotFather, pošli /newbot, zvol jméno (např. Jarvis) a uživatelské jméno končící na „bot“.")
+        print("1. V Telegramu napiš @BotFather, pošli /newbot, zvol jméno (např. ORION) a uživatelské jméno končící na „bot“.")
         print("2. BotFather pošle token (vypadá jako 123456:ABC...). Vlož ho sem:")
         token = token or input("Token: ").strip()
         bot.set_token(token)
@@ -93,7 +93,7 @@ def setup_telegram(c, token=None, wait_minutes=5):
                 message = update.get("message")
                 if message and bot.accept(message):
                     c.handle_telegram(message, paired=True)
-                    print("Spárováno. Jarvis ti poslal první zprávu do Telegramu.")
+                    print("Spárováno. ORION ti poslal první zprávu do Telegramu.")
                     return 0
         except KeyboardInterrupt:
             return 1
@@ -124,7 +124,7 @@ def setup_call(c, url=None, port=8020, new_key=False):
     print("2. Na iPhonu měj zapnutou aplikaci Tailscale (stejný účet).")
     link = c.owner_call_url()
     print(f"3. Odkaz na hovor (obsahuje klíč, nikomu ho nedávej):\n   {link}")
-    print("   V Safari ho otevři, Sdílet → Přidat na plochu. Ikona pak funguje jako „zavolat Jarvisovi“.")
+    print("   V Safari ho otevři, Sdílet → Přidat na plochu. Ikona pak funguje jako „zavolat ORIONovi“.")
     if c.telegram is not None and c.telegram.configured:
         c.telegram.send_text("Tvůj odkaz na hovor se mnou. Otevři ho v Safari a přidej na plochu:", button=("📞 Hovor", link))
         print("   Poslal jsem ho i do Telegramu.")
@@ -171,7 +171,7 @@ def status(c):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Jarvis on the iPhone: Telegram, calls, briefing")
+    parser = argparse.ArgumentParser(description="ORION on the iPhone: Telegram, calls, briefing")
     parser.add_argument("command", choices=["telegram", "call", "test", "briefing", "status", "twilio-check", "twilio-test"])
     parser.add_argument("--json", action="store_true", help="status, twilio-check, twilio-test: answer as JSON (for Jarvis Hub)")
     parser.add_argument("--config", default="configs/config.pc.yaml")

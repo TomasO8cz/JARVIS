@@ -619,7 +619,7 @@ class CommsTests(unittest.TestCase):
     def test_pairing_welcome_and_help(self):
         c = self.comms()
         c.handle_telegram(message("/start 123"), paired=True)
-        self.assertTrue(self.http.texts()[-1].startswith("Spárováno. Jsem Jarvis"))
+        self.assertTrue(self.http.texts()[-1].startswith("Spárováno. Jsem ORION"))
         c.handle_telegram(message("/pomoc"))
         self.assertTrue(self.http.texts()[-1].startswith("Co umím"))
 
@@ -638,7 +638,7 @@ class CommsTests(unittest.TestCase):
         self.assertIsInstance(modes.phone, PhoneFanout)
         modes._set("school", at(2026, 12, 7, 23, 0))
         self.assertEqual(modes.notify("calendar", "Připomínka", "Matika"), "phone")
-        self.assertIn("Jarvis: Připomínka\nMatika", self.http.texts())
+        self.assertIn("ORION: Připomínka\nMatika", self.http.texts())
         self.assertEqual(len(sent), 1)  # ntfy too
         self.assertEqual(modes.notify("jarvis", "Hotovo", "x"), "later")  # school: the rest waits
         self.assertEqual(c.current_mode(), "school")

@@ -21,7 +21,7 @@
 #   from an HDD; after that it stays in RAM until it is unloaded.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
-assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
+assistant_name: ORION # the assistant's name in answers, voice and the web client; change it as you like
 language: cs # language of JARVIS: cs (default) or en
 subscriptions: # what you pay for; nothing is required. Sets the presets marked `auto` below (tiers.py)
   claude: pro # none, free, pro, max5, max20 or api (Claude Free has no Claude Code, so it counts as none)

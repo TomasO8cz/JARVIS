@@ -1,10 +1,10 @@
-"""Telegram bot: Jarvis writes to Tomáš and Tomáš writes or speaks back (free, two-way).
+"""Telegram bot: ORION writes to Tomáš and Tomáš writes or speaks back (free, two-way).
 
 The bot uses the Telegram Bot API with long polling, so the PC needs no public address.
 Only one chat is served: the owner's, paired once with a one-time code
 (`python comms_setup.py telegram`). Messages from anyone else are ignored.
 
-A bot cannot make a Telegram call (the Bot API has no calls), so "Jarvis is calling"
+A bot cannot make a Telegram call (the Bot API has no calls), so "ORION is calling"
 is a voice message plus a button that opens the call page (see calls.py).
 """
 import json

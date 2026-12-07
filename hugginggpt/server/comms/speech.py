@@ -1,4 +1,4 @@
-"""Speech for the phone channels: what Tomáš says (speech-to-text) and how Jarvis answers aloud.
+"""Speech for the phone channels: what Tomáš says (speech-to-text) and how ORION answers aloud.
 
 - Speech-to-text runs on the PC with faster-whisper (free, offline after the first download).
   It reads Telegram voice messages (OGG/Opus) and the call page's recordings (MP4/AAC from

@@ -1,13 +1,13 @@
-"""How Jarvis writes to and calls Tomáš's iPhone, and how Tomáš answers. See KOMUNIKACE_NAVOD.md.
+"""How ORION writes to and calls Tomáš's iPhone, and how Tomáš answers. See KOMUNIKACE_NAVOD.md.
 
-- Telegram bot (free): two-way chat; text and voice messages, Jarvis answers in text and voice.
-- ntfy (free, from the modes): pushes, including "📞 Jarvis volá" with a link to the call page.
+- Telegram bot (free): two-way chat; text and voice messages, ORION answers in text and voice.
+- ntfy (free, from the modes): pushes, including "📞 ORION volá" with a link to the call page.
 - Call page (free): a hands-free voice conversation in Safari, through Tailscale.
-- Phone call through Twilio (paid, off): Jarvis rings the real phone number and speaks.
+- Phone call through Twilio (paid, off): ORION rings the real phone number and speaks.
 - Proactive: the morning briefing, calendar reminders, important e-mails, PC alerts, and
   reminders or calls Tomáš asks for ("zavolej mi v 6:45").
 
-The modes decide where each message goes and whether Jarvis may call (school, work, night,
+The modes decide where each message goes and whether ORION may call (school, work, night,
 games: only urgent things call).
 """
 import datetime as dt
@@ -62,11 +62,11 @@ class Comms:
     def __init__(self, settings, logger, *, modes=None, ask=None, calendar_source=None, mail_sources=None,
                  public_dir="public", now=None, telegram=None, speech=None, pc_probe=None, weather=None,
                  config_path=None, twilio_session=None):
-        """ask(text, history) -> Jarvis' answer (the whole JARVIS pipeline). config_path: the
+        """ask(text, history) -> ORION' answer (the whole JARVIS pipeline). config_path: the
         config file, read again for `comms.calls.phone` when Jarvis Hub changes it."""
         self.s = dict(settings or {})
         self.logger = logger
-        self.name = str(self.s.get("assistant_name") or "Jarvis")
+        self.name = str(self.s.get("assistant_name") or "ORION")
         self.owner_name = str(self.s.get("owner_name") or "")
         self.tz = timezone(self.s)
         self.now = now or (lambda: dt.datetime.now(self.tz))

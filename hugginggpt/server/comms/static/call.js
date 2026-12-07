@@ -1,4 +1,4 @@
-// Hands-free call with Jarvis: Jarvis speaks, then the page listens, sends what you said
+// Hands-free call with ORION: ORION speaks, then the page listens, sends what you said
 // when you pause, plays the answer and listens again. Keys come in the URL fragment.
 (function () {
   "use strict";
@@ -127,7 +127,7 @@
       return api("hello");
     }).then(function (r) {
       session = r.session;
-      $("name").textContent = r.name || "Jarvis";
+      $("name").textContent = r.name || "ORION";
       say("ai", r.text);
       play(r.audio, listen);
     }).catch(function (e) {

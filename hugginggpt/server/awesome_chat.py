@@ -423,7 +423,13 @@ def choose_backends(stage, data):
     if mode in ["claude", "chatgpt", "local"]:
         return [mode]
     stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
-    preferred = "local" if routing_style() == "local_first" else stages.get(stage, "claude")
+    # local_first: the local model takes every stage except lead_stages, which turn a request into
+    # actions on the PC or in apps (e.g. deleting files) and so stay with the leading model.
+    lead_stages = routing.get("lead_stages", ["app_command", "pc_command"])
+    if routing_style() == "local_first" and stage not in lead_stages:
+        preferred = "local"
+    else:
+        preferred = stages.get(stage, "claude")
     if preferred == "claude" or (preferred == "chatgpt" and not chatgpt_enabled()):
         preferred = LEAD if preferred == "claude" else "local"  # "claude" in the stages means the leading model
     max_claude_tokens = routing.get("max_claude_input_tokens", 0)

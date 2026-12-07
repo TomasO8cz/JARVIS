@@ -171,7 +171,8 @@ button:disabled { opacity: .5; cursor: default; box-shadow: none; transform: non
   box-shadow: 0 0 12px rgba(92, 200, 255, .2); }
 .chip .ord { font-size: 11px; opacity: .8; margin-right: 4px; }
 .list-ed .item { display: flex; gap: 6px; margin-bottom: 6px; max-width: 560px; }
-.list-ed .item input { flex: 1; }
+.list-ed .item input { flex: 1; min-width: 160px; }
+.list-ed .item select { flex: none; width: auto; }
 
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }

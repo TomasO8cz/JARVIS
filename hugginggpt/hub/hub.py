@@ -388,6 +388,8 @@ class Handler(BaseHTTPRequestHandler):
             return lora_schedule.status()
         if path == "/api/version":
             return h.actions.version()
+        if path == "/api/admin-autostart":
+            return h.actions.admin_autostart_status()
         if path == "/api/backups":
             return {"main": h.main.backups(), "remote": h.remote.backups() if h.remote_available() else []}
         if path == "/api/autoconfig":
@@ -447,6 +449,11 @@ class Handler(BaseHTTPRequestHandler):
             return learning.delete_memory(SERVER, h.main.plain(), b.get("items"), bool(b.get("all")))
         if path == "/api/lora":
             h.actions.train_lora()
+            return {"ok": True}
+        if path == "/api/admin-autostart":
+            if not isinstance(b.get("enabled"), bool):
+                raise ValueError("enabled")
+            h.actions.admin_autostart(b["enabled"])
             return {"ok": True}
         if path == "/api/comms":
             return h.actions.comms(b.get("cmd", ""), h.jarvis_url()) or {"ok": True}

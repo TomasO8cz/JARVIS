@@ -71,7 +71,7 @@ Pozn.: když v configu změníš `assistant_name`, pojmenuj zkratky podle novéh
 ## Posílání zpráv krok za krokem
 1. „Napiš Petrovi, že přijdu o 10 minut později.“
 2. Asistent najde Petra v kontaktech iCloudu (mobilní číslo) a ukáže: *Mám poslat zprávu pro Petr Novák (+420…): „Přijdu o 10 minut později“?*
-3. Napíšeš „pošli“ (nebo „zruš“). Bez potvrzení se nic neodešle, potvrzení platí 10 minut.
+3. Napíšeš „pošli“ nebo „ano“ (nebo „zruš“). Bez potvrzení se nic neodešle; když napíšeš cokoli jiného nebo uplyne 10 minut, připravená zpráva se zahodí.
 4. Podle `apps.iphone.send_via`:
    - `shortcut` (výchozí): zpráva čeká, odešle ji zkratka **Jarvis odeslat** z iPhonu (iMessage i SMS, jako bys ji psal sám).
    - `phone-link`: otevře se okno zprávy v Propojení s telefonem, odešleš Enterem.

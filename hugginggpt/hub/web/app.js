@@ -37,9 +37,32 @@ const T = {
     warnings: "Upozornění", error: "Chyba", jobDone: "Hotovo", none: "—", startJarvis: "Spustit Jarvis", quit: "Zavřít Hub",
     loadedFrom: "Soubor", chooseDays: "Dny", week: "Týden", from: "Od", to: "Do", daily: "Každý den", addRow: "Přidat řádek",
     name: "Název", value: "Hodnota", category: { urgent: "Naléhavé", calendar: "Kalendář", reminder: "Připomínky", email: "E-maily",
-      jarvis: "Hotové úkoly", system: "Systém", default: "Ostatní" },
+      jarvis: "Hotové úkoly", system: "Systém", briefing: "Ranní přehled", default: "Ostatní" },
     modes: { normal: "Běžný", game: "Hra", school: "Škola", work: "Práce", night: "Noc" }, inherit: "(jako Ostatní)",
     unsavedLeave: "Máš neuložené změny. Zahodit je?", copy: "Kopírovat", copied: "Zkopírováno.",
+    facts: "Co si o tobě Jarvis pamatuje", noFacts: "Zatím nic. Jarvis se učí z rozhovorů (nebo řekni „zapamatuj si, že …“).",
+    addFact: "Přidat", forget: "Zapomenout", saveFacts: "Uložit profil", factsSaved: "Profil uložen.",
+    habits: "Zvyky (co obvykle chceš a kdy)", noHabits: "Zatím žádné.", clearHabits: "Smazat zvyky", clearHabitsConfirm: "Smazat všechny zaznamenané zvyky?",
+    forgetAll: "Zapomenout vše", forgetAllConfirm: "Opravdu zapomenout všechno, co si o tobě Jarvis pamatuje?",
+    learn: "Jak se učí lokální model", stage: "Krok", checks: "Kontrol", accuracy: "Schváleno", trusted: "spolehlivý", learning: "učí se",
+    examples: (a, n) => `Uložené příklady od hlavní AI: ${a} (nových od posledního tréninku: ${n})`,
+    lora: "Doladění lokálního modelu (LoRA)", loraNone: "Zatím neproběhlo.", loraDone: (m, d, n) => `Model ${m}, ${n} příkladů, ${d}`,
+    loraReady: "Je dost nových příkladů, trénink se vyplatí.", loraNotReady: (n, m) => `Na trénink je potřeba ${m} nových příkladů, teď ${n}.`,
+    loraStart: "Spustit trénink", loraConfirm: "Trénink běží 30–60 minut na grafice. Spusť ho, když PC nepotřebuješ (nehraj při tom). Spustit?",
+    loraEarly: (n, m) => `Je jen ${n} z doporučených ${m} nových příkladů. Přesto spustit?`, loraStarted: "Trénink se spustil v novém okně.",
+    loraMissing: "Skript finetune/train_lora.py zatím není nainstalovaný.",
+    lessons: "Ponaučení z chyb", noLessons: "Zatím žádná. Jarvis si je zapisuje, když se spletl nebo ho opravíš.",
+    memory: "Paměť rozhovorů", memorySearch: "Hledat v rozhovorech…", memoryCount: (m, t) => `${m} z ${t} rozhovorů`,
+    more: "Načíst další", del: "Smazat", delAllMemory: "Smazat celou paměť", delAllMemoryConfirm: "Smazat všechny zapamatované rozhovory? Nejde to vrátit (zůstane jen poslední záloha).",
+    filter: "Filtrovat…", you: "Ty", saveList: "Uložit",
+    twilioCheck: "Ověřit údaje Twilio (zdarma)",
+    commsTitle: "Nastavení a zkoušky", pairTelegram: "Spárovat Telegram", setupCall: "Nastavit stránku pro hovor",
+    testMsg: "Poslat zkušební zprávu", statusComms: "Co je nastavené", briefingNow: "Ukázat ranní přehled", twilioTest: "Zkušební skutečný hovor",
+    twilioConfirm: "Zavolá na tvůj iPhone přes Twilio. Hovor je placený (asi 0,15 USD za minutu). Zavolat?",
+    twilioOff: "Nejdřív vyplň údaje Twilio a ulož.", opened: "Otevřelo se nové okno, pokračuj v něm.",
+    commsMissing: "Zprávy a volání (PR 10) zatím nejsou nainstalované.",
+    restartAsk: "Nastavení je uložené. Jarvis ho načte až po restartu. Restartovat Jarvise teď?", restarted: "Jarvis se restartuje.",
+    loraTask: "Naplánovaný trénink", loraTaskNone: "nenaplánováno", loraTaskNext: d => `další spuštění: ${d}`, loraSyncFail: "Naplánování se nepovedlo:",
   },
   en: {
     language: "Language", save: "Save", discard: "Discard", unsaved: n => `Unsaved changes: ${n}`, saved: "Saved. A backup is in configs/backups.",
@@ -73,9 +96,32 @@ const T = {
     warnings: "Warnings", error: "Error", jobDone: "Done", none: "—", startJarvis: "Start Jarvis", quit: "Close Hub",
     loadedFrom: "File", chooseDays: "Days", week: "Week", from: "From", to: "To", daily: "Daily", addRow: "Add row",
     name: "Name", value: "Value", category: { urgent: "Urgent", calendar: "Calendar", reminder: "Reminders", email: "E-mails",
-      jarvis: "Finished tasks", system: "System", default: "Everything else" },
+      jarvis: "Finished tasks", system: "System", briefing: "Morning briefing", default: "Everything else" },
     modes: { normal: "Normal", game: "Game", school: "School", work: "Work", night: "Night" }, inherit: "(like everything else)",
     unsavedLeave: "You have unsaved changes. Discard them?", copy: "Copy", copied: "Copied.",
+    facts: "What Jarvis remembers about you", noFacts: "Nothing yet. Jarvis learns from conversations (or say “remember that …”).",
+    addFact: "Add", forget: "Forget", saveFacts: "Save profile", factsSaved: "Profile saved.",
+    habits: "Habits (what you usually want and when)", noHabits: "None yet.", clearHabits: "Clear habits", clearHabitsConfirm: "Clear all recorded habits?",
+    forgetAll: "Forget everything", forgetAllConfirm: "Really forget everything Jarvis remembers about you?",
+    learn: "How the local model learns", stage: "Stage", checks: "Checks", accuracy: "Approved", trusted: "reliable", learning: "learning",
+    examples: (a, n) => `Saved examples from the leading AI: ${a} (new since the last training: ${n})`,
+    lora: "Fine-tuning the local model (LoRA)", loraNone: "Not done yet.", loraDone: (m, d, n) => `Model ${m}, ${n} examples, ${d}`,
+    loraReady: "There are enough new examples, training is worth it.", loraNotReady: (n, m) => `Training needs ${m} new examples, now ${n}.`,
+    loraStart: "Start training", loraConfirm: "Training runs 30–60 minutes on the GPU. Start it when you do not need the PC (no gaming). Start?",
+    loraEarly: (n, m) => `Only ${n} of the recommended ${m} new examples. Start anyway?`, loraStarted: "Training started in a new window.",
+    loraMissing: "finetune/train_lora.py is not installed yet.",
+    lessons: "Lessons from mistakes", noLessons: "None yet. Jarvis writes one when it gets something wrong or you correct it.",
+    memory: "Conversation memory", memorySearch: "Search conversations…", memoryCount: (m, t) => `${m} of ${t} conversations`,
+    more: "Load more", del: "Delete", delAllMemory: "Delete all memory", delAllMemoryConfirm: "Delete every remembered conversation? This cannot be undone (only the last backup stays).",
+    filter: "Filter…", you: "You", saveList: "Save",
+    twilioCheck: "Check Twilio details (free)",
+    commsTitle: "Setup and tests", pairTelegram: "Pair Telegram", setupCall: "Set up the call page",
+    testMsg: "Send a test message", statusComms: "What is set up", briefingNow: "Show the morning briefing", twilioTest: "Real test call",
+    twilioConfirm: "This calls your iPhone through Twilio. The call is paid (about 0.15 USD a minute). Call?",
+    twilioOff: "First fill in the Twilio details and save.", opened: "A new window opened, continue there.",
+    commsMissing: "Messages and calls (PR 10) are not installed yet.",
+    restartAsk: "Settings saved. Jarvis reads them when it starts. Restart Jarvis now?", restarted: "Jarvis is restarting.",
+    loraTask: "Scheduled training", loraTaskNone: "not scheduled", loraTaskNext: d => `next run: ${d}`, loraSyncFail: "Scheduling failed:",
   },
 };
 
@@ -343,6 +389,7 @@ function widget(f, val, onChange) {
       return h("div", { class: "row" }, inp, h("button", { type: "button", class: "small ghost", onclick: () => { inp.type = inp.type === "password" ? "text" : "password"; } }, "👁"));
     }
     case "date": return h("input", { type: "date", value: val || "", onchange: e => onChange(e.target.value) });
+    case "time": return h("input", { type: "time", value: val || "", onchange: e => onChange(e.target.value) });
     case "list": case "paths": return listWidget(f, val, onChange, f.type === "paths" ? "D:\\jarvis-models" : (f.exe ? "hra.exe" : ""));
     case "dict": return dictWidget(f, val, onChange);
     case "schedule": return scheduleWidget(f, val, onChange);
@@ -422,7 +469,11 @@ function render() {
 const SPECIAL = {};
 
 function badge(ok, yes, no, warn) { return h("span", { class: "badge " + (ok ? "ok" : (warn ? "warn" : "bad")) }, ok ? yes : no); }
-function meter(pct) { const p = Math.max(0, Math.min(100, pct || 0)); return h("div", { class: "meter" + (p > 90 ? " full" : p > 75 ? " hot" : "") }, h("div", { style: `width:${p}%` })); }
+function meter(pct, plain) { const p = Math.max(0, Math.min(100, pct || 0)); return h("div", { class: "meter" + (plain ? "" : p > 90 ? " full" : p > 75 ? " hot" : "") }, h("div", { style: `width:${p}%` })); }
+const SLOT_CS = { weekday: "všední den", weekend: "víkend", morning: "ráno", afternoon: "odpoledne", evening: "večer", night: "noc" };
+const slotName = s => S.lang === "en" ? s : s.split(" ").map(w => SLOT_CS[w] || w).join(" ");
+function stageName(id) { const f = findField("routing.lead_stages") || {}; const all = [...(findField("routing.advise_stages")?.options || []), ...(f.options || [])];
+  const o = all.find(x => x.value === id); return o ? optLabel(o) : id; }
 function every(ms, fn) { fn(); S.timers.push(setInterval(fn, ms)); }
 
 SPECIAL.dashboard = () => {
@@ -601,13 +652,130 @@ SPECIAL.iphone = () => {
           } catch (e) { toast(e.message, true); } } }, t("newKey"))),
       keyBox,
       h("div", { class: "svc" }, h("span", { class: "name" }, t("devices", r.state.devices)),
-        h("button", { class: "danger", onclick: async () => {
+        h("button", { onclick: () => run("twilio-check") }, t("twilioCheck")),
+      h("button", { class: "danger", onclick: async () => {
           if (!(await confirmBox(t("signOutConfirm")))) return;
           try { await api("/api/remote/signout", {}); draw(); } catch (e) { toast(e.message, true); } } }, t("signOutAll"))),
       h("p", { class: "muted" }, t("restartConnector"), " ", h("button", { class: "small", onclick: () => service("remote", "start") }, t("start"))));
   };
   draw();
   return { top: [card] };
+};
+
+// An editable list of profile texts (facts or lessons) with a filter.
+function textListCard(card, title, entries, empty, kind, reload, extra) {
+  const items = entries.map(f => f.text);
+  let filter = "";
+  const list = h("div", { class: "list-ed" });
+  const draw = () => fill(list, ...items.map((txt, i) => (filter && !txt.toLowerCase().includes(filter)) ? null : h("div", { class: "item" },
+    h("input", { type: "text", value: txt, maxlength: 300, oninput: e => { items[i] = e.target.value; } }),
+    h("button", { type: "button", class: "small ghost danger", onclick: () => { items.splice(i, 1); draw(); } }, t("forget")))),
+    h("button", { type: "button", class: "small", onclick: () => { filter = ""; search.value = ""; items.push(""); draw(); list.querySelector(".item:last-of-type input")?.focus(); } }, "+ " + t("addFact")));
+  const search = h("input", { type: "text", placeholder: t("filter"), style: "max-width:260px", oninput: e => { filter = e.target.value.trim().toLowerCase(); draw(); } });
+  draw();
+  const save = async body => { try { await api("/api/profile", body); toast(t("factsSaved")); reload(); } catch (e) { toast(e.message, true); } };
+  fill(card, h("h2", {}, `${title} (${entries.length})`), ...(extra || []),
+    entries.length > 8 ? h("div", { style: "margin-bottom:8px" }, search) : null,
+    entries.length ? null : h("p", { class: "muted" }, empty), list,
+    h("div", { class: "row", style: "margin-top:10px" },
+      h("button", { class: "primary", onclick: () => save({ [kind]: items.filter(x => x.trim()) }) }, t("saveList")),
+      entries.length ? h("button", { class: "ghost danger", onclick: async () => { if (await confirmBox(t("forgetAllConfirm"))) save({ [kind]: [] }); } }, t("forgetAll")) : null));
+}
+
+function memoryCard(card) {
+  let q = "", offset = 0, items = [];
+  const search = h("input", { type: "text", placeholder: t("memorySearch"), style: "max-width:360px" });
+  const body = h("div");
+  const load = async (append) => {
+    let r; try { r = await api(`/api/memory?q=${encodeURIComponent(q)}&offset=${offset}&limit=30`); } catch (e) { toast(e.message, true); return; }
+    items = append ? items.concat(r.items) : r.items;
+    fill(body, h("p", { class: "muted" }, t("memoryCount", r.matches, r.total)),
+      items.length ? h("table", {}, ...items.map(m => h("tr", {},
+        h("td", { class: "muted", style: "white-space:nowrap" }, m.time || ""),
+        h("td", {}, h("div", {}, h("b", {}, t("you") + ": "), m.question), h("div", { class: "muted" }, String(m.answer).slice(0, 400))),
+        h("td", {}, h("button", { class: "small ghost danger", onclick: async () => {
+          try { await api("/api/memory/delete", { items: [{ i: m.i, time: m.time }] }); offset = 0; load(false); } catch (e) { toast(e.message, true); } } }, t("del"))))))
+        : h("p", { class: "muted" }, t("nothing")),
+      items.length < r.matches ? h("button", { class: "small", onclick: () => { offset = items.length; load(true); } }, t("more")) : null,
+      r.total ? h("div", { style: "margin-top:10px" }, h("button", { class: "ghost danger", onclick: async () => {
+        if (!(await confirmBox(t("delAllMemoryConfirm")))) return;
+        try { await api("/api/memory/delete", { all: true }); offset = 0; load(false); } catch (e) { toast(e.message, true); } } }, t("delAllMemory"))) : null);
+  };
+  let timer;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { q = search.value; offset = 0; load(false); }, 300); });
+  fill(card, h("h2", {}, t("memory")), h("div", { style: "margin-bottom:8px" }, search), body);
+  load(false);
+}
+
+SPECIAL.profile = () => {
+  const facts = h("div", { class: "card" }, h("h2", {}, t("facts")));
+  const lessons = h("div", { class: "card" }, h("h2", {}, t("lessons")));
+  const habits = h("div", { class: "card" }, h("h2", {}, t("habits")));
+  const memory = h("div", { class: "card" }, h("h2", {}, t("memory")));
+  const learn = h("div", { class: "card" }, h("h2", {}, t("learn")));
+  const lora = h("div", { class: "card" }, h("h2", {}, t("lora")));
+  const load = async () => {
+    let r; try { r = await api("/api/profile"); } catch (e) { toast(e.message, true); return; }
+    const p = r.profile, l = r.learning;
+    textListCard(facts, t("facts"), p.facts, t("noFacts"), "facts", load);
+    textListCard(lessons, t("lessons"), p.lessons, t("noLessons"), "lessons", load);
+    const saveHabits = async () => { try { await api("/api/profile", { clear_habits: true }); toast(t("factsSaved")); load(); } catch (e) { toast(e.message, true); } };
+    fill(habits, h("h2", {}, t("habits")),
+      p.habits.length ? h("table", {}, ...p.habits.map(x => h("tr", {}, h("td", {}, slotName(x.slot)), h("td", {}, x.topic), h("td", { class: "muted" }, `${x.count}×`),
+        h("td", {}, x.habit ? h("span", { class: "badge ok" }, "✓") : null))))
+        : h("p", { class: "muted" }, t("noHabits")),
+      p.habits.length ? h("button", { class: "ghost danger", style: "margin-top:10px", onclick: async () => { if (await confirmBox(t("clearHabitsConfirm"))) saveHabits(); } }, t("clearHabits")) : null);
+    fill(learn, h("h2", {}, t("learn")),
+      l.stages.length ? h("table", {}, h("tr", {}, h("th", {}, t("stage")), h("th", {}, t("checks")), h("th", {}, t("accuracy")), h("th")),
+        ...l.stages.map(s => h("tr", {}, h("td", {}, stageName(s.stage)), h("td", {}, s.reviewed), h("td", {}, `${Math.round(s.accuracy * 100)} %`, meter(s.accuracy * 100, true)),
+          h("td", {}, s.trusted ? h("span", { class: "badge ok" }, t("trusted")) : h("span", { class: "badge warn" }, t("learning"))))))
+        : h("p", { class: "muted" }, t("nothing")),
+      h("p", {}, t("examples", l.examples, l.new_examples)));
+    const pct = Math.min(100, 100 * l.new_examples / l.lora_min_new);
+    fill(lora, h("h2", {}, t("lora")),
+      h("p", {}, l.lora ? t("loraDone", l.lora.model, (l.lora.trained_at || "").replace("T", " "), l.lora.examples) : t("loraNone")),
+      h("div", {}, l.lora_ready ? t("loraReady") : t("loraNotReady", l.new_examples, l.lora_min_new)), meter(pct, true),
+      l.lora_available ? h("button", { class: l.lora_ready ? "primary" : "", style: "margin-top:10px", onclick: async () => {
+        if (!l.lora_ready && !(await confirmBox(t("loraEarly", l.new_examples, l.lora_min_new)))) return;
+        if (!(await confirmBox(t("loraConfirm")))) return;
+        try { await api("/api/lora", {}); toast(t("loraStarted")); } catch (e) { toast(e.message, true); } } }, t("loraStart"))
+        : h("p", { class: "muted" }, t("loraMissing")));
+  };
+  load();
+  memoryCard(memory);
+  (async () => {
+    try {
+      const st = await api("/api/lora");
+      if (!st.supported) return;
+      lora.append(h("p", { class: "muted" }, `${t("loraTask")}: `, st.exists ? t("loraTaskNext", st.next_run || "?") : t("loraTaskNone")));
+    } catch (e) { /* not on Windows */ }
+  })();
+  return { top: [facts, lessons, memory, habits], bottom: [learn, lora] };
+};
+
+SPECIAL.comms = () => {
+  const out = h("pre", { class: "out", hidden: true });
+  const run = async (cmd) => {
+    try {
+      const r = await api("/api/comms", { cmd });
+      if (r.running === false) { out.hidden = false; out.textContent = r.output; }
+      else if (r.running) { out.hidden = false; out.textContent = "…"; pollJob("comms", out); }
+      else toast(t("opened"));
+    } catch (e) { toast(/comms_setup/.test(e.message) ? t("commsMissing") : e.message, true); }
+  };
+  const card = h("div", { class: "card" }, h("h2", {}, t("commsTitle")),
+    h("div", { class: "row" },
+      h("button", { onclick: () => run("telegram") }, t("pairTelegram")),
+      h("button", { onclick: () => run("call") }, t("setupCall")),
+      h("button", { onclick: () => run("test") }, t("testMsg")),
+      h("button", { class: "ghost", onclick: () => run("briefing") }, t("briefingNow")),
+      h("button", { class: "ghost", onclick: () => run("status") }, t("statusComms")),
+      h("button", { class: "danger", onclick: async () => {
+        const v = S.state.values.main;
+        if (!v["comms.calls.phone.account_sid"] || !v["comms.calls.phone.to_number"]) { toast(t("twilioOff"), true); return; }
+        if (await confirmBox(t("twilioConfirm"))) run("twilio-test");
+      } }, "☎ " + t("twilioTest"))), out);
+  return { top: [], bottom: [card] };
 };
 
 SPECIAL.updates = () => {
@@ -670,7 +838,11 @@ async function save() {
     const langChanged = "language" in S.draft.main;
     S.draft = { main: {}, remote: {} }; S.errors = {};
     await reload(langChanged);
-    toast(t("saved") + " " + t("restart"));
+    if (r.lora && !r.lora.ok && r.lora.state !== "unsupported") toast(`${t("loraSyncFail")} ${r.lora.error || ""}`, true);
+    else toast(t("saved"));
+    if (r.jarvis_running && r.restart && await confirmBox(t("restartAsk"))) {
+      try { await api("/api/restart", {}); toast(t("restarted")); } catch (e) { toast(e.message, true); }
+    }
   } catch (e) { toast(e.message, true); }
   finally { btn.disabled = false; }
 }

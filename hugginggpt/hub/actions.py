@@ -158,6 +158,49 @@ class Actions:
                     continue
         return stopped
 
+    def restart_jarvis(self, port, wait=20):
+        """Config is read only at start: stop Jarvis (if it runs) and start it again."""
+        was = status.port_open("127.0.0.1", port)
+        if was:
+            self.stop("jarvis", port)
+            for _ in range(wait * 2):
+                if not status.port_open("127.0.0.1", port):
+                    break
+                time.sleep(0.5)
+        self.start("jarvis")
+        return {"ok": True, "was_running": was}
+
+    # --- messages and calls (comms_setup.py of the comms PR) -------------------------------------
+    COMMS_INTERACTIVE = ("telegram", "call")
+    COMMS_JOBS = ("test", "status", "twilio-check", "twilio-test", "briefing")
+    COMMS_SERVER = {"test": "ring", "twilio-check": "check", "twilio-test": "phone"}  # POST /comms/test-call kinds
+
+    def comms(self, cmd, jarvis_url=None):
+        """Through running Jarvis when it runs (POST /comms/test-call), else comms_setup.py."""
+        if cmd not in self.COMMS_INTERACTIVE and cmd not in self.COMMS_JOBS:
+            raise ValueError(cmd)
+        if jarvis_url and cmd in self.COMMS_SERVER:
+            try:
+                r = status.http_json(jarvis_url.rstrip("/") + "/comms/test-call", timeout=90, data={"kind": self.COMMS_SERVER[cmd]})
+                job = {"name": "comms", "running": False, "code": 0, "output": json.dumps(r, ensure_ascii=False, indent=1)}
+                self.jobs["comms"] = job
+                return job
+            except urllib.error.HTTPError as e:  # 400 {ok: false, error, missing}
+                body = e.read().decode("utf-8", "replace")
+                job = {"name": "comms", "running": False, "code": 1, "output": body}
+                self.jobs["comms"] = job
+                return job
+            except (OSError, ValueError, urllib.error.URLError):
+                pass  # Jarvis is not running: use the command line
+        script = os.path.join(self.p["server"], "comms_setup.py")
+        if not os.path.isfile(script):
+            raise FileNotFoundError("comms_setup.py")
+        if cmd in self.COMMS_INTERACTIVE:  # asks for the bot token / shows the pairing steps
+            self._spawn([self.python(), "comms_setup.py", "--config", self.p["config"], cmd], self.p["server"])
+            return None
+        extra = ["--json"] if cmd in ("status", "twilio-check", "twilio-test") else []
+        return self._job("comms", [self.python(), "comms_setup.py", "--config", self.p["config"], cmd, *extra], self.p["server"], 180)
+
     # --- local models ------------------------------------------------------------------------
     def pull_model(self, name):
         exe = shutil.which("ollama")
@@ -166,6 +209,13 @@ class Actions:
         if not name or not all(ch.isalnum() or ch in ".:-_/" for ch in name) or len(name) > 100:
             raise ValueError(name)
         return self._job("pull", [exe, "pull", name], os.path.expanduser("~"), 7200)
+
+    def train_lora(self):
+        """LoRA training of the local model (finetune/train_lora.py) in its own console: 30 to 60 min on the GPU."""
+        script = os.path.join(self.p["server"], "finetune", "train_lora.py")
+        if not os.path.isfile(script):
+            raise FileNotFoundError("finetune/train_lora.py")
+        self._spawn([self.python(), script, "--config", self.p["config"]], self.p["server"])
 
     # --- PC control ----------------------------------------------------------------------------
     def undo(self, jarvis_url):

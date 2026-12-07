@@ -329,15 +329,22 @@ def test_autoconfig_recommend():
     assert r["device"] == "cpu" and r["local.context_length"] == 4096 and r["lazy_loading.max_ram_gb"] == 2
     r = autoconfig.recommend({"ram_gb": 64, "vram_gb": 24, "language": "en"})
     assert r["local.context_length"] == 16384 and r["lazy_loading.max_ram_gb"] == 32
+    assert autoconfig.recommend({"ram_gb": 16, "vram_gb": 8})["routing.learning.lora.schedule"] == "weekly"
+    assert autoconfig.recommend({"ram_gb": 16, "vram_gb": 0})["routing.learning.lora.schedule"] == "off"
+    rec = autoconfig.recommend({"ram_gb": 16, "vram_gb": 8})
+    assert rec["profile.memory"] and rec["profile.lessons"] and rec["routing.learning.recall_examples"] == 2
     for key, value in autoconfig.recommend({"ram_gb": 16, "vram_gb": 8}).items():
         schema.validate(schema.find(key), value)  # every recommendation passes validation
 
 
 def test_autoconfig_apply(tree, monkeypatch):
+    import lora_schedule
+    monkeypatch.setattr(lora_schedule, "sync", lambda settings, *a, **k: {"ok": True, "state": settings.get("schedule")})
     monkeypatch.setattr(autoconfig, "detect", lambda: {"ram_gb": 32, "vram_gb": 8, "gpu": "RTX 4060", "language": "cs"})
     h = make_hub(tree)
     r = h.auto_apply()
     assert r["applied"]["lazy_loading.max_ram_gb"] == 14
+    assert r["lora"] == {"ok": True, "state": "weekly"}
     assert h.main.plain()["lazy_loading"]["max_ram_gb"] == 14
     assert h.auto_preview()["changes"] == []
 
@@ -477,3 +484,142 @@ def test_remote_backups_are_separate(tree):
     h.save({"main": {"assistant_name": "B"}, "remote": {"listen.port": 8030}})
     assert len(h.main.backups()) == 2 and len(h.remote.backups()) == 2
     assert all(b["name"].startswith("remote-config.") for b in h.remote.backups())
+
+
+def test_profile_read_edit_forget(tree):
+    h = make_hub(tree)
+    data = tree / "server" / "data"
+    data.mkdir(parents=True)
+    (data / "profile.json").write_text(json.dumps({
+        "facts": [{"text": "Poslouchá hudbu na Spotify", "time": "2026-12-01T10:00:00"}, {"text": "Říkej mi Tome", "time": "t2"}],
+        "habits": {"weekday evening": {"music": 5, "email": 1}}}, ensure_ascii=False), encoding="utf-8")
+    import learning
+    p = learning.read_profile(str(tree / "server"), h.main.plain())
+    assert [f["text"] for f in p["facts"]] == ["Poslouchá hudbu na Spotify", "Říkej mi Tome"]
+    assert p["habits"][0] == {"slot": "weekday evening", "topic": "music", "count": 5, "habit": True}
+    p = learning.write_profile(str(tree / "server"), h.main.plain(), ["Poslouchá hudbu na Spotify", "  Má rád   kafe ", "", "má rád kafe"])
+    assert [f["text"] for f in p["facts"]] == ["Poslouchá hudbu na Spotify", "Má rád kafe"]
+    assert p["facts"][0]["time"] == "2026-12-01T10:00:00"  # kept
+    assert (data / "profile.json.bak").exists()
+    p = learning.write_profile(str(tree / "server"), h.main.plain(), None, clear_habits=True)
+    assert p["habits"] == [] and len(p["facts"]) == 2
+    with pytest.raises(ValueError):
+        learning.write_profile(str(tree / "server"), h.main.plain(), ["x" * 301])
+
+
+def test_learning_status(tree):
+    h = make_hub(tree)
+    d = tree / "server" / "data" / "distill"
+    d.mkdir(parents=True)
+    (d / "local_stats.json").write_text(json.dumps({"parse_task": {"reviewed": 60, "approved": 58, "recent": [1] * 58 + [0] * 2},
+                                                   "chitchat": {"reviewed": 10, "approved": 5, "recent": [1, 0] * 5}}))
+    lines = [json.dumps({"source": "claude", "time": f"2026-12-0{i}T00:00:00", "messages": []}) for i in range(1, 6)]
+    lines.append(json.dumps({"source": "other", "time": "2026-12-09"}))
+    (d / "parse_task.jsonl").write_text("\n".join(lines) + "\nbroken\n")
+    (d / "finetuned.json").write_text(json.dumps({"model": "jarvis-local:latest", "trained_until": "2026-12-03T00:00:00"}))
+    import learning
+    s = learning.learning_status(str(tree / "server"), h.main.plain())
+    assert s["examples"] == 5 and s["new_examples"] == 2 and not s["lora_ready"]
+    by = {x["stage"]: x for x in s["stages"]}
+    assert by["parse_task"]["trusted"] and not by["chitchat"]["trusted"]
+
+
+def test_profile_http(served):
+    h, url, token = served
+    code, body = call(url, "/api/profile", token)
+    assert code == 200 and json.loads(body)["profile"]["facts"] == []
+    code, body = call(url, "/api/profile", token, {"facts": ["Bydlí v Brně"]})
+    assert code == 200 and json.loads(body)["facts"][0]["text"] == "Bydlí v Brně"
+    assert call(url, "/api/lora", token, {})[0] == 400  # no train_lora.py in the test tree
+
+
+def test_lessons_edit(tree):
+    h = make_hub(tree)
+    import learning
+    p = learning.write_profile(str(tree / "server"), h.main.plain(), lessons=["Ptej se na čas schůzky", "ptej se na čas schůzky"])
+    assert [x["text"] for x in p["lessons"]] == ["Ptej se na čas schůzky"] and p["facts"] == []
+
+
+def test_memory_search_and_delete(tree):
+    h = make_hub(tree)
+    d = tree / "server" / "data"
+    d.mkdir(parents=True, exist_ok=True)
+    rows = [{"time": f"2026-12-0{i} 10:00", "question": q, "answer": a} for i, (q, a) in enumerate(
+        [("pusť hudbu", "Pouštím Spotify"), ("co mám zítra", "Zítra máš školu"), ("pusť rock hudbu", "Pouštím rock")], 1)]
+    (d / "memory.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\nbroken\n", encoding="utf-8")
+    import learning
+    cfg = h.main.plain()
+    r = learning.read_memory(str(tree / "server"), cfg)
+    assert r["matches"] == 3 and r["items"][0]["question"] == "pusť rock hudbu"  # newest first
+    r = learning.read_memory(str(tree / "server"), cfg, "HUDBU pusť")
+    assert [x["question"] for x in r["items"]] == ["pusť rock hudbu", "pusť hudbu"]
+    stale = {"i": 0, "time": "wrong"}
+    assert learning.delete_memory(str(tree / "server"), cfg, [stale])["removed"] == 0  # time must match
+    first = r["items"][1]
+    assert learning.delete_memory(str(tree / "server"), cfg, [first])["removed"] == 1
+    left = learning.read_memory(str(tree / "server"), cfg)
+    assert [x["question"] for x in left["items"]] == ["pusť rock hudbu", "co mám zítra"]
+    assert (d / "memory.jsonl.bak").exists()
+    assert learning.delete_memory(str(tree / "server"), cfg, everything=True)["removed"] == 3  # incl. the broken line
+    assert learning.read_memory(str(tree / "server"), cfg)["total"] == 0
+
+
+def test_lora_schedule_args_and_sync():
+    import lora_schedule
+    assert lora_schedule.schtasks_args({"schedule": "off"}, "py", "/hub", "c.yaml") is None
+    a = lora_schedule.schtasks_args({"schedule": "weekly", "weekday": 6, "time": "03:30"}, "C:/v/python.exe", "/hub", "c.yaml")
+    assert a[:6] == ["schtasks", "/Create", "/F", "/TN", "Jarvis LoRA", "/TR"]
+    assert a[-4:] == ["/SC", "WEEKLY", "/D", "SUN"] and "03:30" in a and "lora_scheduled.py" in a[6]
+    calls = []
+
+    class P:
+        returncode = 0
+        stdout = stderr = ""
+
+    def fake(args, **kw):
+        calls.append(args)
+        return P()
+    assert lora_schedule.sync({"schedule": "daily", "time": "02:00"}, "py", "/hub", "c", run=fake) == {"ok": True, "state": "daily"}
+    assert calls[-1][-2:] == ["/SC", "DAILY"]
+    assert lora_schedule.sync({"schedule": "off"}, "py", "/hub", "c", run=fake)["state"] == "off"
+    assert calls[-1][:2] == ["schtasks", "/Delete"]
+
+
+def test_save_lora_and_comms_fields(tree, monkeypatch):
+    import lora_schedule
+    seen = []
+    monkeypatch.setattr(lora_schedule, "sync", lambda settings, *a, **k: seen.append(dict(settings)) or {"ok": True, "state": settings["schedule"]})
+    h = make_hub(tree)
+    r = h.save({"main": {"routing.learning.lora.schedule": "weekly", "routing.learning.lora.time": "4:15",
+                         "profile.memory": False, "profile.lessons": False, "routing.learning.recall_examples": 0,
+                         "comms.calls.phone.enabled": True, "comms.calls.phone.to_number": "+420777123456",
+                         "comms.proactive.briefing.time": "06:45", "comms.proactive.briefing.weekend_time": "off"}})
+    assert r["ok"], r
+    assert r["lora"] == {"ok": True, "state": "weekly"} and seen[0]["time"] == "04:15"
+    cfg = yaml.safe_load((tree / "server" / "configs" / "config.user.yaml").read_text(encoding="utf-8"))
+    assert cfg["profile"]["memory"] is False and cfg["profile"]["lessons"] is False
+    assert cfg["routing"]["learning"]["recall_examples"] == 0
+    assert cfg["comms"]["calls"]["phone"]["enabled"] is True and cfg["comms"]["calls"]["phone"]["to_number"] == "+420777123456"
+    assert cfg["comms"]["proactive"]["briefing"]["time"] == "06:45"  # a string for PyYAML, not 405
+    assert any("Twilio" in w["en"] and "account_sid" in w["en"] for w in r["warnings"])  # sid and number missing
+    bad = h.save({"main": {"comms.calls.phone.to_number": "777123456", "comms.calls.phone.account_sid": "XX1"}})
+    assert set(bad["errors"]) == {"main:comms.calls.phone.to_number", "main:comms.calls.phone.account_sid"}
+
+
+def test_comms_action_validates(tree):
+    h = make_hub(tree)
+    with pytest.raises(FileNotFoundError):
+        h.actions.comms("test")  # comms_setup.py not in the test tree
+    (tree / "server" / "comms_setup.py").write_text("print('ok')")
+    with pytest.raises(ValueError):
+        h.actions.comms("rm")
+
+
+def test_comms_through_running_jarvis(tree, monkeypatch):
+    h = make_hub(tree)
+    import actions as actions_mod
+    sent = []
+    monkeypatch.setattr(actions_mod.status, "http_json", lambda url, timeout=0, data=None: sent.append((url, data)) or {"ok": True, "trial": False})
+    job = h.actions.comms("twilio-check", "http://127.0.0.1:8004")
+    assert sent == [("http://127.0.0.1:8004/comms/test-call", {"kind": "check"})]
+    assert job["running"] is False and '"ok": true' in job["output"]

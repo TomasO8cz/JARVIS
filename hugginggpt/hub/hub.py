@@ -31,6 +31,8 @@ sys.path.insert(0, HUB)
 
 import actions as actions_mod  # noqa: E402
 import autoconfig  # noqa: E402
+import learning  # noqa: E402
+import lora_schedule  # noqa: E402
 import schema  # noqa: E402
 import status  # noqa: E402
 from config_store import ConfigStore, get_path, to_plain  # noqa: E402
@@ -174,8 +176,20 @@ class Hub:
             self.remote.update(remote_changes)
             written.append(self.remote.path)
         values, _, _ = self.values()
-        return {"ok": True, "written": written, "warnings": self.warnings(values[schema.MAIN]),
-                "restart": bool(main_changes) or bool(remote_changes)}
+        result = {"ok": True, "written": written, "warnings": self.warnings(values[schema.MAIN]),
+                  "restart": bool(main_changes) or bool(remote_changes)}
+        if any(k.startswith("routing.learning.lora.") for k in main_changes):
+            result["lora"] = self.sync_lora()
+        main = self.main.plain()
+        result["jarvis_running"] = status.port_open("127.0.0.1", get_path(main, "http_listen.port", 8004))
+        return result
+
+    def sync_lora(self):
+        settings = get_path(self.main.plain(), "routing.learning.lora") or {}
+        try:
+            return lora_schedule.sync(settings, self.actions.python(), HUB, self.config_path)
+        except OSError as e:
+            return {"ok": False, "state": "error", "error": str(e)}
 
     # --- auto config ------------------------------------------------------------------------
     def auto_preview(self):
@@ -186,10 +200,13 @@ class Hub:
     def auto_apply(self, keys=None):
         preview = self.auto_preview()
         changes = {c["key"]: c["new"] for c in preview["changes"] if keys is None or c["key"] in keys}
+        result = {"hardware": preview["hardware"], "applied": changes}
         if changes:
             self.main.ensure()
             self.main.update(changes, reason="auto")
-        return {"hardware": preview["hardware"], "applied": changes}
+            if any(k.startswith("routing.learning.lora.") for k in changes):
+                result["lora"] = self.sync_lora()  # the scheduled training task follows the config
+        return result
 
     # --- PC control log ------------------------------------------------------------------------
     def pc_log(self, count=50):
@@ -356,6 +373,14 @@ class Handler(BaseHTTPRequestHandler):
             rs = RemoteState(os.path.join(REMOTE, get_path(h.remote.plain(), "security.state_file") or "data/oauth_state.json"))
             return {"available": h.remote_available(), "exists": h.remote.exists(), "state": rs.summary(),
                     "tailscale": status.tailscale(), "public_url": get_path(h.remote.plain(), "public_url")}
+        if path == "/api/profile":
+            main = h.main.plain()
+            return {"profile": learning.read_profile(SERVER, main), "learning": learning.learning_status(SERVER, main),
+                    "jarvis_running": status.port_open("127.0.0.1", get_path(main, "http_listen.port", 8004))}
+        if path == "/api/memory":
+            return learning.read_memory(SERVER, h.main.plain(), q.get("q", ""), q.get("offset", 0), q.get("limit", 50))
+        if path == "/api/lora":
+            return lora_schedule.status()
         if path == "/api/version":
             return h.actions.version()
         if path == "/api/backups":
@@ -411,6 +436,18 @@ class Handler(BaseHTTPRequestHandler):
             rs = RemoteState(os.path.join(REMOTE, get_path(h.remote.plain(), "security.state_file") or "data/oauth_state.json"))
             rs.sign_out_all()
             return {"ok": True}
+        if path == "/api/profile":
+            return learning.write_profile(SERVER, h.main.plain(), b.get("facts"), bool(b.get("clear_habits")), b.get("lessons"))
+        if path == "/api/memory/delete":
+            return learning.delete_memory(SERVER, h.main.plain(), b.get("items"), bool(b.get("all")))
+        if path == "/api/lora":
+            h.actions.train_lora()
+            return {"ok": True}
+        if path == "/api/comms":
+            return h.actions.comms(b.get("cmd", ""), h.jarvis_url()) or {"ok": True}
+        if path == "/api/restart":
+            main = h.main.plain()
+            return h.actions.restart_jarvis(get_path(main, "http_listen.port", 8004))
         if path == "/api/update/check":
             return h.actions.check_updates()
         if path == "/api/update":

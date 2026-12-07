@@ -66,9 +66,27 @@ class ProfileStore:
         self.min_habit_count = settings.get("min_habit_count", 3)
         self.logger = logger
         self.lock = threading.Lock()
+        self._mtime = None
         self.data = self._load()
 
+    @staticmethod
+    def _stat(path):
+        try:
+            st = os.stat(path)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _refresh(self):
+        """Reload when another program (e.g. Jarvis Hub) changed the file; call with the lock held."""
+        if self._stat(self.path) != self._mtime:
+            self.data = self._load()
+        if self._stat(self.memory_file) != self._memory_mtime:
+            self.memory = []
+            self._load_memory()
+
     def _load(self):
+        self._mtime = self._stat(self.path)
         if os.path.exists(self.path):
             try:
                 with open(self.path, "r", encoding="utf-8") as f:
@@ -83,6 +101,7 @@ class ProfileStore:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.path)
+        self._mtime = self._stat(self.path)
 
     # --- facts ---------------------------------------------------------------------
     def remember(self, fact):
@@ -90,6 +109,7 @@ class ProfileStore:
         if not fact or len(fact) > 300:
             return False
         with self.lock:
+            self._refresh()
             facts = self.data.setdefault("facts", [])
             if any(normalize(f["text"]) == normalize(fact) for f in facts):
                 return False
@@ -104,6 +124,7 @@ class ProfileStore:
         if not words:
             return 0
         with self.lock:
+            self._refresh()
             facts = self.data.setdefault("facts", [])
             keep = [f for f in facts if len(words & set(re.findall(r"\w+", normalize(f["text"])))) < max(1, len(words) // 2)]
             removed = len(facts) - len(keep)
@@ -116,6 +137,7 @@ class ProfileStore:
 
     # --- long-term memory of conversations ------------------------------------------
     def _load_memory(self):
+        self._memory_mtime = self._stat(self.memory_file)
         if not os.path.exists(self.memory_file):
             return
         try:
@@ -132,9 +154,11 @@ class ProfileStore:
     def remember_conversation(self, question, answer):
         entry = {"time": time.strftime("%Y-%m-%d %H:%M"), "question": question[:2000], "answer": str(answer)[:2000]}
         with self.lock:
+            self._refresh()
             os.makedirs(os.path.dirname(self.memory_file) or ".", exist_ok=True)
             with open(self.memory_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            self._memory_mtime = self._stat(self.memory_file)
             self.memory.append((words(question + " " + str(answer)), entry["time"], entry["question"], entry["answer"]))
 
     def recall_conversations(self, query, exclude=""):
@@ -144,6 +168,7 @@ class ProfileStore:
             return []
         scored = []
         with self.lock:
+            self._refresh()
             for w, when, question, answer in self.memory:
                 if question == exclude:
                     continue
@@ -159,6 +184,7 @@ class ProfileStore:
         if not lesson or len(lesson) > 300:
             return False
         with self.lock:
+            self._refresh()
             lessons = self.data.setdefault("lessons", [])
             if any(normalize(l["text"]) == normalize(lesson) for l in lessons):
                 return False
@@ -176,6 +202,7 @@ class ProfileStore:
         when = time.localtime(when or time.time())
         slot = f"{'weekend' if when.tm_wday >= 5 else 'weekday'} {day_part(when.tm_hour)}"
         with self.lock:
+            self._refresh()
             counts = self.data.setdefault("habits", {}).setdefault(slot, {})
             counts[topic] = counts.get(topic, 0) + 1
             self._save()
@@ -194,6 +221,8 @@ class ProfileStore:
         with the facts and earlier conversations most related to the current request."""
         if not self.enabled:
             return ""
+        with self.lock:
+            self._refresh()
         facts = [f["text"] for f in self.data.get("facts", [])]
         if len(facts) > self.facts_in_prompt:
             q = words(query)

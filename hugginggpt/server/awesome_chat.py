@@ -587,7 +587,7 @@ def review_local_answer(stage, data, answer, api_key, backend="local"):
         retry_at = verdict.pop("retry_at", None)
         if verdict.pop("unavailable", False):
             mark_backend_down(reviewer, verdict["error"]["message"], retry_at)
-    ROUTE_INFO.verified = True  # the leading model approved it or wrote the corrected answer
+    ROUTE_INFO.verified = reviewer == LEAD  # the leading model approved it or wrote the corrected answer
     if verdict.strip().strip(".").upper() == "APPROVED":
         if reviewer == LEAD:  # the local model learns only from the leading model's checks
             LEARNING.record_review(stats_key, approved=True)

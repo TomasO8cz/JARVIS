@@ -29,6 +29,7 @@ openpyxl>=3.1.0
 python-docx>=1.1.0
 python-pptx>=1.0.0
 tzdata  # time zones on Windows
+psutil>=5.9.0  # modes: detect games, process priorities
 winrt-Windows.Media.Control; sys_platform == "win32"  # optional: control any media player
 winrt-Windows.Foundation; sys_platform == "win32"
 # PC control (pc_control/): files, programs, sound, brightness, clipboard, screen, mouse and keyboard

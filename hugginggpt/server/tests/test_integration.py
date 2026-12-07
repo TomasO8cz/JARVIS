@@ -22,6 +22,8 @@ def load_jarvis():
     config.update(inference_mode="huggingface", log_file=os.path.join(tmp, "debug.log"))
     config["huggingface"]["token"] = "hf_test"
     config["apps"]["data_dir"] = os.path.join(tmp, "apps")
+    config["modes"]["data_dir"] = os.path.join(tmp, "modes")
+    config["modes"]["signal_file"] = os.path.join(tmp, "modes", "game_mode.json")
     config["pc_control"]["data_dir"] = os.path.join(tmp, "pc")
     config["routing"]["learning"]["dataset_dir"] = os.path.join(tmp, "distill")
     path = os.path.join(tmp, "config.yaml")
@@ -105,6 +107,82 @@ class Integration(unittest.TestCase):
 
     def test_route_prefers_claude_for_app_command(self):
         self.assertEqual(self.g["choose_backends"]("app_command", {"messages": [{"content": "x"}]})[0], "claude")
+
+
+    # --- modes ---
+    def test_planner_knows_modes(self):
+        self.assertIn('"jarvis-mode"', self.g["parse_task_tprompt"])
+
+    def test_quick_mode_command_skips_llm(self):
+        g = self.g
+        modes = g["MODES"]
+        try:
+            with mock.patch.dict(g, {"send_request": lambda data: self.fail("no LLM call expected")}):
+                answer = g["chat_huggingface"]([{"role": "user", "content": "jsem ve škole do 23:59"}], "", "auto", "auto")
+            self.assertIn("školní režim do 23:59", answer["message"])
+            self.assertEqual(modes.current, "school")
+            with mock.patch.dict(g, {"send_request": lambda data: self.fail("no LLM call expected")}):
+                answer = g["chat_huggingface"]([{"role": "user", "content": "automatický režim"}], "", "auto", "auto")
+            self.assertIn("automatické", answer["message"])
+        finally:
+            modes.state.put("modes", "manual", None)
+
+    def test_mode_task_from_planner_answers_directly(self):
+        g = self.g
+        modes = g["MODES"]
+        stages = []
+
+        def fake_send_request(data):
+            stages.append(data["stage"])
+            if data["stage"] == "parse_task":
+                return json.dumps([{"task": "jarvis-mode", "id": 0, "dep": [-1],
+                                    "args": {"text": "přepni na režim, kdy jsem ve vyučování, do 23:58"}}])
+            if data["stage"] == "app_command":
+                return json.dumps({"action": "set", "mode": "school", "until": "23:58"})
+            raise AssertionError(f"unexpected stage {data['stage']}")
+
+        try:
+            with mock.patch.dict(g, {"send_request": fake_send_request}):
+                answer = g["chat_huggingface"]([{"role": "user", "content": "přepni mě prosím na ten režim, kdy jsem ve vyučování, až do 23:58 dnes večer"}], "", "auto", "auto")
+            self.assertEqual(stages, ["parse_task", "app_command"])
+            self.assertIn("školní režim do 23:58", answer["message"])
+        finally:
+            modes.state.put("modes", "manual", None)
+            modes.tick()
+
+    def test_game_mode_keeps_local_model_off_the_gpu(self):
+        g = self.g
+        modes = g["MODES"]
+        data = {"messages": [{"content": "x"}]}
+        self.assertEqual(g["choose_backends"]("chitchat", data)[0], "local")
+        with mock.patch.object(modes, "current", "game"):
+            order = g["choose_backends"]("chitchat", data)
+            self.assertEqual(order[-1], "local")  # only as the last resort
+            self.assertNotEqual(order[0], "local")
+            with mock.patch.dict(modes.game_cfg, {"local_llm_while_gaming": "never"}):
+                self.assertNotIn("local", g["choose_backends"]("chitchat", data))
+            with mock.patch("requests.post") as post:
+                result = g["local_model_inference"]("runwayml/stable-diffusion-v1-5", {"text": "kočka"}, "text-to-image")
+            post.assert_not_called()
+            self.assertIn("Game mode", result["error"])
+
+    def test_notify_and_mode_endpoints(self):
+        g = self.g
+        captured = {}
+        with mock.patch.object(g["waitress"], "serve", lambda app, host, port: captured.setdefault("app", app)):
+            g["server"]()
+        client = captured["app"].test_client()
+        modes = g["MODES"]
+        toasts = []
+        with mock.patch.object(modes.system, "toast", lambda title, text: toasts.append((title, text))), \
+                mock.patch.object(modes, "resolve", return_value=("normal", "default")):
+            modes.tick()
+            self.assertEqual(client.get("/mode").json["mode"], "normal")
+            answer = client.post("/notify", json={"category": "calendar", "title": "Za 10 min", "text": "Trénink"}).json
+            self.assertEqual(answer, {"sent": "pc", "mode": "normal"})
+            self.assertEqual(toasts, [(f"{modes.name}: Za 10 min", "Trénink")])
+            self.assertEqual(modes.name, g["config"].get("assistant_name") or "ORION")
+            self.assertEqual(client.post("/notify", json={}).status_code, 400)
 
 
 class PCIntegration(unittest.TestCase):

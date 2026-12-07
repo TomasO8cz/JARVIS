@@ -104,6 +104,15 @@ python models_server.py --config configs/config.default.yaml # required when `in
 python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
 
+#### A personal assistant: `profile`
+
+After each conversation the local model (no subscription usage) picks out lasting preferences and facts about the user (apps and services they use, people, how they want things done) and the topic of the request, in the background. Topics are counted by time of day and weekday/weekend as habits. Both go into Jarvis's instructions, so it fills in what the user leaves open the way they would want and, when it fits, offers what they usually want at that time. It also learns from mistakes: failed tasks, crashes and the user saying the previous answer was wrong become short lessons that Jarvis follows from then on. Every conversation is kept in `data/memory.jsonl`, and the earlier conversations most related to a new request are given to Jarvis with it, so it remembers across restarts; "zapamatuj si, že ..." stores a fact word for word. Facts are in `data/profile.json` on the PC; "zapomeň, že ..." removes a fact.
+
+#### How the local model learns
+
+1. Worked examples, from the first correction: before the local model answers, Jarvis shows it up to `recall_examples` (2) earlier requests most like this one, with the answer the leading model wrote or corrected. No training needed.
+2. Fine-tuning, after a few hundred corrections: `python finetune/train_lora.py --check` says when there are `--min-new` (300) new examples; `python finetune/train_lora.py` then trains a LoRA adapter with Unsloth on the PC (4-bit, 8 GB GPU, about 30 to 60 minutes), exports it to GGUF and registers it in Ollama as `jarvis-local`, which Jarvis uses from its next start.
+
 #### Local first: `routing.style`
 
 With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT only suggests ideas: Claude gets them with the request and turns what is correct into the guidance, and Claude does all reviews and edits. ChatGPT reviews only during a Claude outage, and such answers are still marked as not checked by Claude; the local model learns only from Claude's checks. `routing.decider: chatgpt` is the mirror image: ChatGPT decides, guides, reviews and edits, and Claude only suggests ideas (and takes over during a ChatGPT outage). If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.
@@ -159,6 +168,10 @@ JARVIS can use your apps (`apps` in `configs/config.pc.yaml`, code in `server/ap
 Sign in once on the PC: `python apps_setup.py login google`, `login microsoft`, `login spotify`, then `python apps_setup.py check`. Step-by-step setup: [APPS_GUIDE.md](APPS_GUIDE.md) (English), [APPS_NAVOD.md](APPS_NAVOD.md) (Czech). The apps answer in the top-level `language` (`cs` by default, or `en`) and understand commands in both languages. Tests: `python -m pytest tests` in `server`.
 
 **PC control** (`pc_control` in `config.pc.yaml`): files and folders, programs, sound, brightness, Wi-Fi, power, display and Windows settings, clipboard, screenshots, commands, and any app through the screen with mouse and keyboard. Reversible steps run on their own and can be undone ("vrať to"); irreversible ones wait for "ano <code>" from the PC or the iPhone; with `system_access: full` it also changes Windows itself (registry, services, drivers) after a restore point; every step is logged. A performance monitor keeps the PC stable and gives way to game mode. Check it on the PC with `python pc_selftest.py`. Guide: [PC_NAVOD.md](PC_NAVOD.md) (Czech), [PC_GUIDE.md](PC_GUIDE.md) (English).
+
+#### Modes: game, school, work, night
+
+ORION has notification modes (`modes` in `configs/config.pc.yaml`, code in `server/modes/`). Each mode says where ORION' notifications go: a Windows notification on the PC, a push to the iPhone (free ntfy app), both, a summary when the mode ends, or nowhere. Game mode turns on by itself when a program you marked as a game starts ("tohle je hra" while it runs, or `python modes_setup.py add hra.exe`): notifications go to the phone, the local model leaves the GPU, expert models run online, background work waits, the High performance power plan and a higher game priority are set, and listed apps close; everything is put back when the game ends (also after a crash). School mode follows a two-week timetable or a command ("jsem ve škole do 14:30"), work mode follows shift events in the calendar, night mode a schedule. Setup: [MODES_NAVOD.md](MODES_NAVOD.md) (Czech), [MODES_GUIDE.md](MODES_GUIDE.md) (English).
 
 Now you can access Jarvis' services by the Web API. 
 

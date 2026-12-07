@@ -32,6 +32,7 @@ except ImportError:
     InferenceApi = None
 import online_inference
 import apps as app_connectors
+import modes as jarvis_modes
 import pc_control
 
 parser = argparse.ArgumentParser()
@@ -47,6 +48,17 @@ config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
 # Presets for the user's subscriptions (none needed) and hardware: see tiers.py.
 import tiers
 config = tiers.apply(config)
+# A local model fine-tuned on the leading model's corrections (finetune/train_lora.py) replaces
+# its base model, as long as the base model is still the one configured.
+_finetuned_file = os.path.join(((config.get("routing") or {}).get("learning") or {}).get("dataset_dir", "data/distill"), "finetuned.json")
+if config.get("local") and os.path.exists(_finetuned_file):
+    try:
+        _finetuned = json.load(open(_finetuned_file, "r", encoding="utf-8"))
+        if _finetuned.get("base") == config["local"].get("model") and _finetuned.get("model"):
+            print(f"using the fine-tuned local model {_finetuned['model']} (base {_finetuned['base']})")
+            config["local"]["model"] = _finetuned["model"]
+    except (OSError, ValueError):
+        pass
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -203,6 +215,32 @@ if PC is not None:
     PC.monitor.notify = _pc_notify
     parse_task_tprompt += PC.planner_note()
     parse_task_demos_or_presteps = json.dumps(json.loads(parse_task_demos_or_presteps) + PC.planner_demos(), ensure_ascii=False)
+
+def _mode_calendar_source():
+    """Events for the calendar-driven modes (e.g. work shifts), from the connected calendars."""
+    if APPS is None or "calendar" not in APPS.tasks:
+        return None
+    def events(start, end):
+        found = []
+        for calendar in APPS.part("calendars").values():
+            try:
+                found += calendar.list(start, end)
+            except Exception as e:  # one calendar not signed in must not hide the other
+                logger.debug(f"modes: calendar {calendar.name}: {e}")
+        return found
+    return events
+
+# Modes (normal, game, school, work, night): where notifications go, and game mode: see modes/.
+MODES = None
+if (config.get("modes") or {}).get("enabled"):
+    _local_endpoint = (config.get("local") or {}).get("endpoint") or ""
+    MODES = jarvis_modes.ModeManager({
+        "language": config.get("language", "cs"),
+        "assistant_name": config.get("assistant_name") or "ORION",
+        "timezone": (config.get("apps") or {}).get("timezone") or "Europe/Prague",
+        "ollama_url": _local_endpoint.rstrip("/").removesuffix("/v1"),  # Ollama's own API, to unload models for games
+        **config["modes"]}, logger, calendar_source=_mode_calendar_source())
+    parse_task_tprompt += jarvis_modes.TASK_NOTE
 choose_model_tprompt = config["tprompt"]["choose_model"]
 # Language of everything JARVIS says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
@@ -436,6 +474,11 @@ def choose_backends(stage, data):
         fallback = ["local", "claude"]  # a simple stage for the ChatGPT helper: the local model backs it up, not Claude
     order = [preferred] + [b for b in fallback if b != preferred]
     order = [b for b in order if backend_enabled(b)]
+    # Game mode: the local model would take the GPU from the game, so it answers only
+    # when nothing else can (last_resort) or not at all (never).
+    policy = MODES.local_llm_policy() if MODES is not None else "normal"
+    if policy != "normal" and "local" in order:
+        order = [b for b in order if b != "local"] + (["local"] if policy == "last_resort" else [])
     # Skip a backend that failed recently (offline, no credentials, usage limit, local
     # server stopped), unless all did.
     available = [b for b in order if is_backend_available(b)]
@@ -502,6 +545,18 @@ def local_self_check(stage, data, answer):
         except ValueError:
             pass
     return answer
+
+# What Jarvis learns about the user's preferences and habits (user_profile.py, data/profile.json).
+from user_profile import ProfileStore
+from local_learning import last_user_text
+PROFILE = ProfileStore(config.get("profile"), logger)
+
+def profile_prompt(query=""):
+    try:
+        return PROFILE.prompt(query)
+    except Exception as e:
+        logger.warning(f"profile: {e}")
+        return ""
 
 LEARNING = LearningStore((config.get("routing") or {}).get("learning"), logger) if config.get("routing") else None
 # Weekly Claude budget (routing.budget), e.g. to stay inside a Claude Pro weekly limit.
@@ -636,6 +691,18 @@ def get_advice(stage, data, api_key):
         return UNVETTED_NOTE + ideas
     return None
 
+def with_examples(stage, data):
+    """Worked examples from earlier answers and corrections of the leading model, shown to the
+    local model before the request (learning from examples, no training needed)."""
+    examples = LEARNING.similar_examples(stage, data["messages"]) if LEARNING is not None else []
+    if not examples:
+        return data
+    shots = []
+    for question, answer in examples:
+        shots += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+    logger.info(f"stage {stage}: showing the local model {len(examples)} earlier corrected example(s)")
+    return dict(data, messages=list(data["messages"][:-1]) + shots + [data["messages"][-1]])
+
 def with_advice(data, advice):
     if not advice:
         return dict(data)
@@ -659,7 +726,7 @@ def route_request(data, api_key):
         elif backend == "chatgpt":
             result = send_chatgpt_request(dict(data))
         else:
-            result = send_local_request(with_advice(data, get_advice(stage, data, api_key)))
+            result = send_local_request(with_advice(with_examples(stage, data), get_advice(stage, data, api_key)))
         if not isinstance(result, dict):
             logger.info(f"stage {stage} answered by {backend}")
             ROUTE_INFO.backend = backend
@@ -750,7 +817,13 @@ def get_id_reason(choose_str):
     choose = {"id": id, "reason": reason}
     return id.strip(), reason.strip(), choose
 
+REQUEST_PROBLEMS = {}  # user input -> what went wrong while answering it (for learning from mistakes)
+
 def record_case(success, **args):
+    if not success and isinstance(args.get("input"), str):
+        problems = REQUEST_PROBLEMS.setdefault(args["input"], [])
+        if len(problems) < 5:
+            problems.append(str(args.get("reason", ""))[:300])
     if success:
         f = open("logs/log_success.jsonl", "a")
     else:
@@ -815,7 +888,7 @@ def unfold(tasks):
 def chitchat(messages, api_key, api_type, api_endpoint):
     data = {
         "model": LLM,
-        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION}] + [m for m in messages if m["role"] != "system"],
+        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION + profile_prompt(last_user_text(messages))}] + [m for m in messages if m["role"] != "system"],
         "api_key": api_key,
         "api_type": api_type,
         "api_endpoint": api_endpoint,
@@ -826,7 +899,9 @@ def chitchat(messages, api_key, api_type, api_endpoint):
 def parse_task(context, input, api_key, api_type, api_endpoint):
     demos_or_presteps = parse_task_demos_or_presteps
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": parse_task_tprompt})
+    preferences = profile_prompt(input)
+    messages.insert(0, {"role": "system", "content": parse_task_tprompt + (
+        "\nUse the following only to fill in task arguments the user leaves open:" + preferences if preferences else "")})
 
     # cut chat logs
     start = 0
@@ -895,7 +970,7 @@ def response_results(input, results, api_key, api_type, api_endpoint):
         "processes": results
     })
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": response_results_tprompt})
+    messages.insert(0, {"role": "system", "content": response_results_tprompt + profile_prompt(input)})
     messages.append({"role": "user", "content": prompt})
     logger.debug(messages)
     data = {
@@ -1181,6 +1256,9 @@ def free_vram_for_expert_models():
         logger.debug(f"could not unload the local LLM: {e}")
 
 def local_model_inference(model_id, data, task):
+    if MODES is not None and MODES.blocks_gpu():
+        # Game mode: the GPU belongs to the game; run_task then tries the task online.
+        return {"error": "Game mode is on, so the local expert models do not use the GPU now."}
     task_url = f"{Model_Server}/models/{model_id}"
     free_vram_for_expert_models()
     
@@ -1533,6 +1611,10 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
 
     if APPS is not None and task in APPS.tasks:
         return run_app_task(command, results, api_key, api_type, api_endpoint)
+    if MODES is not None and task == jarvis_modes.TASK:
+        result = MODES.run(args.get("text", ""), app_llm(api_key, api_type, api_endpoint))
+        results[id] = collect_result(command, {"id": "jarvis-mode", "reason": "JARVIS modes."}, result)
+        return "error" not in result
     if PC is not None and task == pc_control.TASK:
         return run_pc_task(command, results, api_key, api_type, api_endpoint)
 
@@ -1650,7 +1732,30 @@ def force_local(messages, api_type, api_endpoint):
     logger.info("the owner asked for the local model for this request")
     return messages, "local", f"{config['local']['endpoint'].rstrip('/')}/v1/chat/completions"
 
+def learn_from_conversation(question, answer, previous="", problems=()):
+    """The local model picks out preferences and habits in the background (no subscription usage)."""
+    def ask_local(prompt):
+        if not config.get("local") or not is_backend_available("local"):
+            return None  # the conversation is still remembered; only the extraction is skipped
+        reply = send_local_request({"messages": [{"role": "user", "content": prompt}], "temperature": 0})
+        return reply if isinstance(reply, str) else None
+    PROFILE.learn(question, answer, ask_local, previous=previous, problems=problems)
+
 def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
+    try:
+        result = _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning, return_results)
+    except Exception as e:  # a crash is a mistake to learn from too
+        REQUEST_PROBLEMS.setdefault(messages[-1].get("content"), []).append(f"crash: {e}")
+        result = {"message": f"Error: {e}"}
+        logger.exception("chat failed")
+    content = messages[-1].get("content")
+    problems = REQUEST_PROBLEMS.pop(content, []) if isinstance(content, str) else []
+    if not return_planning and not return_results and isinstance(result, dict) and isinstance(content, str):
+        previous = next((m.get("content") for m in reversed(messages[:-1]) if m.get("role") == "assistant"), "")
+        learn_from_conversation(LOCAL_PREFIX.sub("", content, count=1), result.get("message", ""), previous, problems)
+    return result
+
+def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
     messages, api_type, api_endpoint = force_local(messages, api_type, api_endpoint)
     start = time.time()
     context = messages[:-1]
@@ -1664,6 +1769,13 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
         if quick is not None:
             record_case(success=True, **{"input": input, "task": "pc-control (quick)", "response": quick["generated text"], "op": "pc"})
             return {"message": quick["generated text"]}
+
+    if MODES is not None and isinstance(input, str):
+        quick = MODES.quick(input)  # "herní režim", "jsem ve škole do 14:30", "tohle je hra" without any LLM call
+        if quick is not None:
+            message = quick.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(quick.get("error"))
+            record_case(success="error" not in quick, **{"input": input, "task": "jarvis-mode (quick)", "response": message, "op": "mode"})
+            return {"message": message}
 
     if APPS is not None and isinstance(input, str):
         quick = APPS.quick(input)  # "další", "pauza", ... without any LLM call
@@ -1746,7 +1858,8 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     if return_results:
         return results
 
-    direct_tasks = set(APPS.tasks if APPS is not None else []) | ({pc_control.TASK} if PC is not None else set())
+    direct_tasks = set(APPS.tasks if APPS is not None else []) | ({pc_control.TASK} if PC is not None else set()) | (
+        {jarvis_modes.TASK} if MODES is not None else set())
     # PC results are always passed on word for word when they hold a confirmation code.
     pc_waits = PC is not None and any(r["task"]["task"] == pc_control.TASK and r["inference result"].get("waiting")
                                       for r in results.values())
@@ -1849,15 +1962,40 @@ def server():
             return jsonify({"error": "Please provide api_key, api_type and api_endpoint"}) 
         response = chat_huggingface(messages, api_key, api_type, api_endpoint)
         return jsonify(response)
+
+    @app.route('/notify', methods=['POST'])
+    def notify():
+        """For other parts of JARVIS on this PC (e.g. the iPhone connector or a script):
+        {"category": "calendar", "title": "...", "text": "...", "priority": "default"}"""
+        data = request.get_json(silent=True) or {}
+        if MODES is None:
+            return jsonify({"error": "modes are off (modes.enabled in the config)"}), 400
+        if not str(data.get("title") or data.get("text") or "").strip():
+            return jsonify({"error": "title or text is required"}), 400
+        sent = MODES.notify(str(data.get("category") or "jarvis"), str(data.get("title") or "JARVIS"),
+                            str(data.get("text") or ""), str(data.get("priority") or "default"))
+        return jsonify({"sent": sent, "mode": MODES.current})
+
+    @app.route('/mode', methods=['GET'])
+    def mode():
+        if MODES is None:
+            return jsonify({"error": "modes are off (modes.enabled in the config)"}), 400
+        if MODES.current is None:
+            MODES.tick()
+        return jsonify({"mode": MODES.current, "reason": MODES.reason, "status": MODES.status_text()})
     print("server running...")
     waitress.serve(app, host=host, port=port)
 
 if __name__ == "__main__":
+    if MODES is not None and args.mode in ["server", "cli"]:
+        MODES.start()  # watches for games, the schedule and work shifts
     if PC is not None and args.mode in ["server", "cli"] and sys.platform == "win32":
         PC.monitor.start()  # performance monitor (pc_control.monitor)
     if APPS is not None and args.mode in ["server", "cli"]:
         # e.g. the e-mail watcher that makes calendar events from new spreadsheets (if enabled)
-        APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT))
+        APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT),
+                              notify=MODES.notify if MODES is not None else None,
+                              paused=MODES.background_paused if MODES is not None else None)
     if args.mode == "test":
         test()
     elif args.mode == "server":

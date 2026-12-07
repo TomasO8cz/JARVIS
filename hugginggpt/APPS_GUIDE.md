@@ -1,14 +1,16 @@
-# Jarvis and your apps: setup guide
+# ORION and your apps: setup guide
+
+ORION (Operational Reasoning and Intelligent Orchestration Network) is the assistant's name. You can change it in the config (`assistant_name`); the folders for new files and the wake word ("ORION, next song") follow the new name.
 
 *Česká verze: [APPS_NAVOD.md](APPS_NAVOD.md)*
 
-Jarvis can control music, your calendar (Google and Outlook), read your mail, turn spreadsheets attached to e-mails into calendar events, work with Microsoft 365 (OneDrive, To Do, Excel, Word, PowerPoint) and Google Workspace (Drive, Docs, Sheets, Slides), and open apps on Windows.
+ORION can control music, your calendar (Google and Outlook), read your mail, turn spreadsheets attached to e-mails into calendar events, work with Microsoft 365 (OneDrive, To Do, Excel, Word, PowerPoint) and Google Workspace (Drive, Docs, Sheets, Slides), and open apps on Windows.
 
 Everything is set in `server/configs/config.pc.yaml`, section `apps`. You sign in once, on your own PC, and the tokens stay in `server/data/apps` (never uploaded to GitHub).
 
 Run every command below in `hugginggpt/server`.
 
-**Language:** Jarvis answers in Czech by default (`language: cs` at the top of the config). Set `language: en` for English. Commands are understood in both languages either way ("next song" and "další písnička" both work).
+**Language:** ORION answers in Czech by default (`language: cs` at the top of the config). Set `language: en` for English. Commands are understood in both languages either way ("next song" and "další písnička" both work).
 
 ## 0. Install
 
@@ -18,25 +20,25 @@ pip install -r requirements.txt
 
 ## 1. Google (Gmail, Calendar, Drive, Docs, Sheets, Slides)
 
-1. Open https://console.cloud.google.com/ and create a project (e.g. "Jarvis").
+1. Open https://console.cloud.google.com/ and create a project (e.g. "ORION").
 2. In **APIs & Services → Library** enable: Gmail API, Google Calendar API, Google Drive API, Google Docs API, Google Sheets API, Google Slides API.
 3. In **Google Auth Platform → Branding / Audience** make the app *External* and add your Gmail address as a *Test user*.
-   Important: while the app is in *Testing*, Google ends the sign-in after 7 days. So afterwards click **Publish app** in **Audience** (Google warns about an unverified app, which is fine for a personal app; when signing in, click *Advanced → Go to Jarvis*).
+   Important: while the app is in *Testing*, Google ends the sign-in after 7 days. So afterwards click **Publish app** in **Audience** (Google warns about an unverified app, which is fine for a personal app; when signing in, click *Advanced → Go to ORION*).
 4. In **Clients** create an OAuth client of type **Desktop app**, download the JSON and save it as `server/data/apps/google_client.json`.
 5. Run `python apps_setup.py login google`, sign in in the browser and allow access.
 
-Jarvis only reads mail (never sends or deletes) and never deletes or shares Drive files.
+ORION only reads mail (never sends or deletes) and never deletes or shares Drive files.
 
 ## 2. Microsoft 365 (Outlook mail and calendar, OneDrive, To Do, Excel, Word, PowerPoint)
 
 1. Open https://portal.azure.com → **Microsoft Entra ID → App registrations → New registration**.
-2. Name "Jarvis", account type **Accounts in any organizational directory and personal Microsoft accounts**.
+2. Name "ORION", account type **Accounts in any organizational directory and personal Microsoft accounts**.
 3. Redirect URI: platform **Public client/native (mobile & desktop)**, address `http://localhost`.
 4. In **Authentication** turn on **Allow public client flows**. No client secret is needed.
 5. Copy the **Application (client) ID** into `apps.microsoft.client_id` in the config.
 6. Run `python apps_setup.py login microsoft` and allow access (Mail.Read, Calendars.ReadWrite, Files.ReadWrite, Tasks.ReadWrite).
 
-Word and PowerPoint work without signing in too: on the PC Jarvis looks for files in Documents, Desktop, Downloads and the OneDrive folder, and saves new ones to `Documents\Jarvis`. With Microsoft connected, new files go to OneDrive in the `Jarvis` folder (unless you say "on the PC").
+Word and PowerPoint work without signing in too: on the PC ORION looks for files in Documents, Desktop, Downloads and the OneDrive folder, and saves new ones to `Documents\ORION`. With Microsoft connected, new files go to OneDrive in the `ORION` folder (unless you say "on the PC").
 
 If you don't use Outlook, leave `client_id` empty and remove `microsoft` from `apps.calendar.providers` and `apps.mail.providers`. If you don't use Google, remove `google` there and set `apps.google.enabled: false`.
 
@@ -50,7 +52,7 @@ For "play Queen", the queue, "what's playing" or an exact volume:
 2. Copy the **Client ID** into `apps.spotify.client_id`.
 3. Run `python apps_setup.py login spotify`.
 
-Since February 2026 Spotify allows playback control through a developer app only with a **Premium** account. Without Premium, Jarvis opens the search in Spotify instead.
+Since February 2026 Spotify allows playback control through a developer app only with a **Premium** account. Without Premium, ORION opens the search in Spotify instead.
 
 ## 4. Check
 
@@ -75,10 +77,10 @@ python apps_setup.py try "what's on my calendar tomorrow"
 
 ## Safety
 
-- Jarvis does everything that can be undone on its own. Before deleting something (such as cancelling a calendar event) it asks and waits for your "yes". The answer counts for 5 minutes; "no" or any other request drops the deletion.
+- ORION does everything that can be undone on its own. Before deleting something (such as cancelling a calendar event) it asks and waits for your "yes". The answer counts for 5 minutes; "no" or any other request drops the deletion.
 
-- An event is never created twice: Jarvis remembers what it made from which table and also checks the calendar.
-- When several events or tasks match, Jarvis asks which one you mean and changes nothing.
+- An event is never created twice: ORION remembers what it made from which table and also checks the calendar.
+- When several events or tasks match, ORION asks which one you mean and changes nothing.
 - A table with more than 100 events is not imported (`apps.email_to_calendar.max_events`).
 - Automatic mail watching (`apps.email_to_calendar.watch`) is off. When on, it only handles e-mails from senders in `allowed_senders`.
 - A new Word or PowerPoint file never overwrites an existing one. Before text is added to a file on the PC, a backup is saved; a file on OneDrive is replaced only if nobody changed it in the meantime (the previous version stays in the OneDrive version history).

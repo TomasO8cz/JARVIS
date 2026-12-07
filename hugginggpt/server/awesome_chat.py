@@ -191,7 +191,7 @@ response_results_prompt = config["prompt"]["response_results"]
 parse_task_tprompt = config["tprompt"]["parse_task"]
 # App connectors (music, calendar, e-mail, Microsoft 365, Google Workspace, opening apps): see apps/.
 # Language of the apps' replies: `apps.language`, else the top-level `language` (cs by default, or en).
-APPS = app_connectors.AppHub({"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "Jarvis",
+APPS = app_connectors.AppHub({"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "ORION",
                               **config["apps"]}, logger) if (config.get("apps") or {}).get("enabled") else None
 if APPS is not None:
     parse_task_tprompt += APPS.planner_note()

@@ -151,6 +151,10 @@ pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, scr
   # full = like standard, and also ignores ask_outside_allowed_folders.
   # Forbidden steps (Windows and program folders, disk formatting, ...) never run at any level.
   permission_level: standard
+  # full = complete access to Windows: system folders, HKLM registry, services, drivers, power and GPU limits
+  #   (a restore point is made before such a change; deep or irreversible ones still ask; start Jarvis as
+  #   administrator once with start_jarvis_admin.ps1). standard = those stay off limits.
+  system_access: full
   data_dir: data/pc # log of actions (actions.jsonl), undo history, JARVIS' trash; never commit this folder
   always_confirm: [] # actions that always ask first, e.g. [move, organize_folder, ui_task]
   never_confirm: [] # only for permission_level careful: low-risk actions that do not ask, e.g. [set_volume]
@@ -169,6 +173,25 @@ pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, scr
   commands:
     enabled: true # PowerShell/cmd commands; read-only ones run, others ask first, dangerous ones never run
     timeout_seconds: 120
+  monitor: # watches performance and keeps the PC stable (see PC_NAVOD.md); in game mode the game always wins
+    enabled: true
+    interval_seconds: 15
+    sustain_seconds: 120 # how long a value must stay bad before Jarvis acts
+    recover_seconds: 600 # how long it must be fine before temporary changes are put back
+    auto_actions: true # false = only notify, never change anything
+    cpu_process_percent: 50 # a background program using this share of the CPU gets a lower priority
+    cpu_process_percent_game: 20 # ... during game mode
+    ram_percent: 90
+    vram_percent: 95
+    gpu_temp: 83 # °C: unload the local model, then Balanced plan and a lower GPU power limit (not during games)
+    gpu_temp_critical: 90
+    gpu_power_limit_percent: 85 # of the card's default power limit, while it is hot
+    cpu_temp: 90 # °C; CPU temperature needs LibreHardwareMonitor running (free)
+    disk_free_percent: 10
+    disk_free_gb: 15
+    hung_seconds: 60 # a frozen app: Jarvis asks whether to close it
+    alert_cooldown_minutes: 30
+    ignore_processes: [] # e.g. [obs64.exe, HandBrake.exe]
   screen: # operating any app by looking at the screen (Claude with screenshots)
     enabled: true
     max_steps: 15 # mouse/keyboard steps per task (each one is a Claude request with a screenshot)

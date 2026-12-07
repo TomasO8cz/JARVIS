@@ -355,3 +355,224 @@ class WindowsSystem:
             return None
         name, util, used, total, temp = [p.strip() for p in out.strip().splitlines()[0].split(",")]
         return {"name": name, "load": int(util), "memory_used_mb": int(used), "memory_total_mb": int(total), "temperature": int(temp)}
+
+    # --- Full system access (system_access: full) ---------------------------------------------
+    # Registry --------------------------------------------------------------------------------
+    HIVES = {"HKCU": "HKEY_CURRENT_USER", "HKEY_CURRENT_USER": "HKEY_CURRENT_USER", "HKLM": "HKEY_LOCAL_MACHINE",
+             "HKEY_LOCAL_MACHINE": "HKEY_LOCAL_MACHINE", "HKCR": "HKEY_CLASSES_ROOT", "HKEY_CLASSES_ROOT": "HKEY_CLASSES_ROOT",
+             "HKU": "HKEY_USERS", "HKEY_USERS": "HKEY_USERS"}
+    REG_TYPES = {"string": "REG_SZ", "expand_string": "REG_EXPAND_SZ", "dword": "REG_DWORD", "qword": "REG_QWORD",
+                 "multi_string": "REG_MULTI_SZ", "binary": "REG_BINARY"}
+
+    def _reg(self, key):
+        import winreg
+        hive, _, sub = str(key).replace("/", "\\").partition("\\")
+        name = self.HIVES.get(hive.upper().rstrip(":"))
+        if not name:
+            raise AppError(tr(f"Neznámá větev registru: {hive}", f"Unknown registry hive: {hive}"))
+        return winreg, getattr(winreg, name), sub
+
+    def registry_get(self, key, value=None):
+        """(data, type name) of a value, a dict of all values when value is None; None if missing."""
+        winreg, hive, sub = self._reg(key)
+        try:
+            with winreg.OpenKey(hive, sub) as k:
+                if value is not None:
+                    data, kind = winreg.QueryValueEx(k, value)
+                    return data, {v: n for n, v in self._kind_ids(winreg).items()}.get(kind, str(kind))
+                out, i = {}, 0
+                while True:
+                    try:
+                        name, data, _ = winreg.EnumValue(k, i)
+                    except OSError:
+                        return out
+                    out[name] = data
+                    i += 1
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def _kind_ids(winreg):
+        return {"string": winreg.REG_SZ, "expand_string": winreg.REG_EXPAND_SZ, "dword": winreg.REG_DWORD,
+                "qword": winreg.REG_QWORD, "multi_string": winreg.REG_MULTI_SZ, "binary": winreg.REG_BINARY}
+
+    def registry_set(self, key, value, data, kind="string"):
+        winreg, hive, sub = self._reg(key)
+        kind_id = self._kind_ids(winreg).get(kind)
+        if kind_id is None:
+            raise AppError("type: " + ", ".join(self.REG_TYPES))
+        if kind in ("dword", "qword"):
+            data = int(data)
+        with winreg.CreateKeyEx(hive, sub, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, value, 0, kind_id, data)
+
+    def registry_delete_value(self, key, value):
+        winreg, hive, sub = self._reg(key)
+        with winreg.OpenKey(hive, sub, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, value)
+
+    def registry_export(self, key, path):
+        """Backup of a whole key (reg export); restored with registry_import."""
+        code, out = _run(["reg", "export", str(key).replace("/", "\\"), path, "/y"], timeout=60)
+        if code != 0:
+            raise AppError(tr("Zálohu registru se nepodařilo udělat: ", "Could not back up the registry: ") + out.strip()[:200])
+
+    def registry_import(self, path):
+        code, out = _run(["reg", "import", path], timeout=60)
+        if code != 0:
+            raise AppError(tr("Obnova registru selhala: ", "Restoring the registry failed: ") + out.strip()[:200])
+
+    def registry_delete_key(self, key):
+        code, out = _run(["reg", "delete", str(key).replace("/", "\\"), "/f"], timeout=60)
+        if code != 0:
+            raise AppError(out.strip()[:200])
+
+    # Services ---------------------------------------------------------------------------------
+    def services(self, name=None):
+        import psutil
+        out = []
+        for s in psutil.win_service_iter():
+            try:
+                info = s.as_dict()
+            except Exception:
+                continue
+            if name and fold_text(name) not in fold_text(info["name"] + " " + info["display_name"]):
+                continue
+            out.append({"name": info["name"], "display_name": info["display_name"], "status": info["status"],
+                        "start_type": info["start_type"]})
+        return out
+
+    def service_control(self, name, action):
+        verb = {"start": "Start-Service", "stop": "Stop-Service", "restart": "Restart-Service"}[action]
+        code, out = self.run_command(f"{verb} -Name '{name}' -ErrorAction Stop" + (" -Force" if action != "start" else ""), timeout=90)
+        if code != 0:
+            raise AppError(out.strip()[:300])
+
+    def service_startup(self, name, start_type):
+        st = {"automatic": "Automatic", "manual": "Manual", "disabled": "Disabled", "auto": "Automatic"}[start_type]
+        code, out = self.run_command(f"Set-Service -Name '{name}' -StartupType {st} -ErrorAction Stop", timeout=60)
+        if code != 0:
+            raise AppError(out.strip()[:300])
+
+    # Power plans, priorities, memory -----------------------------------------------------------------
+    def power_plans(self):
+        code, out = _run(["powercfg", "/list"])
+        plans = {}
+        for line in out.splitlines():
+            m = re.search(r"([0-9a-fA-F-]{36})\s+\((.+?)\)(\s*\*)?", line)
+            if m:
+                plans[m.group(1).lower()] = {"name": m.group(2), "active": bool(m.group(3))}
+        return plans
+
+    def active_power_plan(self):
+        return next((g for g, p in self.power_plans().items() if p["active"]), None)
+
+    def set_power_plan(self, guid):
+        code, out = _run(["powercfg", "/setactive", guid])
+        if code != 0:
+            raise AppError(out.strip()[:200])
+
+    PRIORITY = {"idle": 0x40, "below_normal": 0x4000, "normal": 0x20, "above_normal": 0x8000, "high": 0x80}
+
+    def get_priority(self, pid):
+        import psutil
+        value = psutil.Process(pid).nice()
+        return next((k for k, v in self.PRIORITY.items() if v == value), "normal")
+
+    def set_priority(self, pid, priority):
+        import psutil
+        psutil.Process(pid).nice(self.PRIORITY[priority])
+
+    def trim_memory(self, pid):
+        """Ask Windows to page out memory a background program is not using (safe; it comes back on use)."""
+        PROCESS_SET_QUOTA, PROCESS_QUERY = 0x0100, 0x0400
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY, False, pid)
+        if not handle:
+            return False
+        try:
+            return bool(ctypes.windll.psapi.EmptyWorkingSet(handle))
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+
+    def hung_windows(self):
+        """[(pid, title)] of windows that do not respond ("Neodpovídá")."""
+        user32 = ctypes.windll.user32
+        found = []
+        EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def callback(hwnd, _):
+            if user32.IsWindowVisible(hwnd) and user32.IsHungAppWindow(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                buffer = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buffer, length + 1)
+                pid = ctypes.c_ulong()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if buffer.value:
+                    found.append((pid.value, buffer.value))
+            return True
+        user32.EnumWindows(EnumProc(callback), 0)
+        return found
+
+    def foreground_pid(self):
+        pid = ctypes.c_ulong()
+        ctypes.windll.user32.GetWindowThreadProcessId(ctypes.windll.user32.GetForegroundWindow(), ctypes.byref(pid))
+        return pid.value
+
+    # Restore points, drivers, sensors -------------------------------------------------------------
+    def create_restore_point(self, description):
+        code, out = self.run_command(
+            f"Checkpoint-Computer -Description '{description[:60]}' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop", timeout=300)
+        if code != 0 or "warning" in out.lower() or "upozorn" in out.lower():
+            raise AppError(out.strip()[:300] or tr("Bod obnovení nevznikl (zapni Ochranu systému pro disk C:).",
+                                                   "No restore point (turn on System Protection for C:)."))
+
+    def drivers(self):
+        code, out = self.run_command("Get-CimInstance Win32_PnPSignedDriver | Where-Object DeviceName | "
+                                     "Select-Object DeviceName, DriverVersion, DriverDate | Format-Table -AutoSize | Out-String -Width 200",
+                                     timeout=120)
+        return out
+
+    def gpu_stats(self):
+        """Load, temperature, VRAM, power and throttling of the NVIDIA card (None without nvidia-smi)."""
+        fields = "name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw,power.limit,power.default_limit,clocks_throttle_reasons.active"
+        try:
+            code, out = _run(["nvidia-smi", f"--query-gpu={fields}", "--format=csv,noheader,nounits"], timeout=10)
+        except AppError:
+            return None
+        if code != 0 or not out.strip():
+            return None
+        v = [p.strip() for p in out.strip().splitlines()[0].split(",")]
+
+        def num(x):
+            try:
+                return float(x)
+            except ValueError:
+                return None
+        reasons = int(v[8], 16) if v[8].startswith("0x") else 0
+        return {"name": v[0], "load": num(v[1]), "temperature": num(v[2]), "memory_used_mb": num(v[3]),
+                "memory_total_mb": num(v[4]), "power_w": num(v[5]), "power_limit_w": num(v[6]), "default_power_limit_w": num(v[7]),
+                # 0x20 sw thermal, 0x40 hw slowdown, 0x80 hw thermal, 0x04 sw power cap
+                "thermal_throttle": bool(reasons & (0x20 | 0x40 | 0x80)), "power_throttle": bool(reasons & 0x04)}
+
+    def set_gpu_power_limit(self, watts):
+        code, out = _run(["nvidia-smi", "-pl", str(int(watts))], timeout=20)
+        if code != 0:
+            raise AppError(tr("Limit výkonu grafiky nejde nastavit (potřebuje správce): ", "Cannot set the GPU power limit (needs administrator): ") + out.strip()[:200])
+
+    def cpu_temperature(self):
+        """°C from LibreHardwareMonitor/OpenHardwareMonitor if it runs, else from ACPI (often missing)."""
+        for ns in ("root/LibreHardwareMonitor", "root/OpenHardwareMonitor"):
+            code, out = self.run_command(
+                f"Get-CimInstance -Namespace {ns} -ClassName Sensor -ErrorAction Stop | Where-Object {{$_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU Package|Core \\(Tctl|Tdie|Core Max'}} | "
+                "Measure-Object -Property Value -Maximum | Select-Object -ExpandProperty Maximum", timeout=20)
+            if code == 0 and out.strip():
+                try:
+                    return float(out.strip().splitlines()[-1].replace(",", "."))
+                except ValueError:
+                    pass
+        return None
+
+
+def fold_text(text):
+    from .policy import fold
+    return fold(text)

@@ -1,4 +1,5 @@
 import base64
+import sys
 import copy
 from io import BytesIO
 import io
@@ -184,9 +185,22 @@ if APPS is not None:
     _demos = json.loads(parse_task_demos_or_presteps)
     parse_task_demos_or_presteps = json.dumps(_demos + APPS.planner_demos(), ensure_ascii=False)
 # Control of the PC itself (files, programs, settings, screen, commands), with safety rules: see pc_control/.
-PC = pc_control.PCControl({"language": config.get("language", "cs"), **config["pc_control"]}, logger,
+PC = pc_control.PCControl({"language": config.get("language", "cs"),
+                           "ollama_url": (config.get("local") or {}).get("endpoint"), **config["pc_control"]}, logger,
                           os.path.dirname(os.path.abspath(__file__))) if (config.get("pc_control") or {}).get("enabled") else None
+
+def _pc_notify(title, text, priority="default"):
+    """Performance alerts: through the modes' notifications (PC toast or iPhone, by the current mode)
+    when they are on, else a Windows notification and the log."""
+    modes = globals().get("MODES")
+    if modes is not None and hasattr(modes, "notify"):
+        return modes.notify("system", title, text, priority)
+    logger.warning(f"{title}: {text}")
+    return pc_control.toast(title, text)
+
 if PC is not None:
+    # Game mode is read from the shared signal data/modes/game_mode.json (written by the modes).
+    PC.monitor.notify = _pc_notify
     parse_task_tprompt += PC.planner_note()
     parse_task_demos_or_presteps = json.dumps(json.loads(parse_task_demos_or_presteps) + PC.planner_demos(), ensure_ascii=False)
 choose_model_tprompt = config["tprompt"]["choose_model"]
@@ -1839,6 +1853,8 @@ def server():
     waitress.serve(app, host=host, port=port)
 
 if __name__ == "__main__":
+    if PC is not None and args.mode in ["server", "cli"] and sys.platform == "win32":
+        PC.monitor.start()  # performance monitor (pc_control.monitor)
     if APPS is not None and args.mode in ["server", "cli"]:
         # e.g. the e-mail watcher that makes calendar events from new spreadsheets (if enabled)
         APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT))

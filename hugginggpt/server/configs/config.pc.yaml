@@ -73,7 +73,7 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
     target_accuracy: 0.95 # a stage counts as reliable once Claude approves this share of local answers
     min_reviews: 50 # ... over at least this many checks
     review_rate: 1.0 # Claude checks every local answer while learning
-    spot_check_rate: 1.0 # ... and keeps checking every answer once a stage is reliable (lower it to save Claude usage)
+    spot_check_rate: 0.3 # ... and checks 30 % of answers once a stage is reliable, to save Claude usage (1.0 = always)
     mark_unverified: true # if Claude cannot check an answer (budget used up, offline), say so in the answer
     dataset_dir: data/distill # Claude's answers and corrections, saved as fine-tuning data
 # azure:

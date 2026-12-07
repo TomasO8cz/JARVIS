@@ -535,7 +535,7 @@ ADVICE_INSTRUCTION = (
     "A smaller local model will do the request above, not you. Do not do it yourself. "
     "Give it brief guidance that makes its answer accurate and thorough: the key facts it may not "
     "know, the approach or steps, the exact output format required, and the likely mistakes to avoid. "
-    "At most 150 words, as plain bullet points."
+    "At most 80 words, as terse bullet points."
 )
 
 def routing_style():
@@ -547,7 +547,8 @@ def get_advice(stage, data, api_key):
         return None
     request = dict(data)
     request["messages"] = list(data["messages"]) + [{"role": "user", "content": ADVICE_INSTRUCTION}]
-    for adviser in ["claude", "chatgpt"] if PRIMARY_PROVIDER == "both" else [LEAD]:
+    # In "both", ChatGPT advises first, to save Claude's limit for reviewing.
+    for adviser in ["chatgpt", "claude"] if PRIMARY_PROVIDER == "both" else [LEAD]:
         if not backend_enabled(adviser) or not is_backend_available(adviser):
             continue
         if adviser == "claude" and BUDGET is not None and not BUDGET.allow("primary"):

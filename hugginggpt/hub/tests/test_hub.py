@@ -524,3 +524,34 @@ def test_profile_http(served):
     code, body = call(url, "/api/profile", token, {"facts": ["Bydlí v Brně"]})
     assert code == 200 and json.loads(body)["facts"][0]["text"] == "Bydlí v Brně"
     assert call(url, "/api/lora", token, {})[0] == 400  # no train_lora.py in the test tree
+
+
+def test_lessons_edit(tree):
+    h = make_hub(tree)
+    import learning
+    p = learning.write_profile(str(tree / "server"), h.main.plain(), lessons=["Ptej se na čas schůzky", "ptej se na čas schůzky"])
+    assert [x["text"] for x in p["lessons"]] == ["Ptej se na čas schůzky"] and p["facts"] == []
+
+
+def test_memory_search_and_delete(tree):
+    h = make_hub(tree)
+    d = tree / "server" / "data"
+    d.mkdir(parents=True, exist_ok=True)
+    rows = [{"time": f"2026-12-0{i} 10:00", "question": q, "answer": a} for i, (q, a) in enumerate(
+        [("pusť hudbu", "Pouštím Spotify"), ("co mám zítra", "Zítra máš školu"), ("pusť rock hudbu", "Pouštím rock")], 1)]
+    (d / "memory.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\nbroken\n", encoding="utf-8")
+    import learning
+    cfg = h.main.plain()
+    r = learning.read_memory(str(tree / "server"), cfg)
+    assert r["matches"] == 3 and r["items"][0]["question"] == "pusť rock hudbu"  # newest first
+    r = learning.read_memory(str(tree / "server"), cfg, "HUDBU pusť")
+    assert [x["question"] for x in r["items"]] == ["pusť rock hudbu", "pusť hudbu"]
+    stale = {"i": 0, "time": "wrong"}
+    assert learning.delete_memory(str(tree / "server"), cfg, [stale])["removed"] == 0  # time must match
+    first = r["items"][1]
+    assert learning.delete_memory(str(tree / "server"), cfg, [first])["removed"] == 1
+    left = learning.read_memory(str(tree / "server"), cfg)
+    assert [x["question"] for x in left["items"]] == ["pusť rock hudbu", "co mám zítra"]
+    assert (d / "memory.jsonl.bak").exists()
+    assert learning.delete_memory(str(tree / "server"), cfg, everything=True)["removed"] == 3  # incl. the broken line
+    assert learning.read_memory(str(tree / "server"), cfg)["total"] == 0

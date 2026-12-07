@@ -361,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
             main = h.main.plain()
             return {"profile": learning.read_profile(SERVER, main), "learning": learning.learning_status(SERVER, main),
                     "jarvis_running": status.port_open("127.0.0.1", get_path(main, "http_listen.port", 8004))}
+        if path == "/api/memory":
+            return learning.read_memory(SERVER, h.main.plain(), q.get("q", ""), q.get("offset", 0), q.get("limit", 50))
         if path == "/api/version":
             return h.actions.version()
         if path == "/api/backups":
@@ -417,7 +419,9 @@ class Handler(BaseHTTPRequestHandler):
             rs.sign_out_all()
             return {"ok": True}
         if path == "/api/profile":
-            return learning.write_profile(SERVER, h.main.plain(), b.get("facts"), bool(b.get("clear_habits")))
+            return learning.write_profile(SERVER, h.main.plain(), b.get("facts"), bool(b.get("clear_habits")), b.get("lessons"))
+        if path == "/api/memory/delete":
+            return learning.delete_memory(SERVER, h.main.plain(), b.get("items"), bool(b.get("all")))
         if path == "/api/lora":
             h.actions.train_lora()
             return {"ok": True}

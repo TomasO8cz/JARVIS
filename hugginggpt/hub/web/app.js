@@ -42,7 +42,6 @@ const T = {
     unsavedLeave: "Máš neuložené změny. Zahodit je?", copy: "Kopírovat", copied: "Zkopírováno.",
     facts: "Co si o tobě Jarvis pamatuje", noFacts: "Zatím nic. Jarvis se učí z rozhovorů (nebo řekni „zapamatuj si, že …“).",
     addFact: "Přidat", forget: "Zapomenout", saveFacts: "Uložit profil", factsSaved: "Profil uložen.",
-    restartForProfile: "Jarvis právě běží: aby změny nepřepsal, po uložení ho restartuj.",
     habits: "Zvyky (co obvykle chceš a kdy)", noHabits: "Zatím žádné.", clearHabits: "Smazat zvyky", clearHabitsConfirm: "Smazat všechny zaznamenané zvyky?",
     forgetAll: "Zapomenout vše", forgetAllConfirm: "Opravdu zapomenout všechno, co si o tobě Jarvis pamatuje?",
     learn: "Jak se učí lokální model", stage: "Krok", checks: "Kontrol", accuracy: "Schváleno", trusted: "spolehlivý", learning: "učí se",
@@ -52,6 +51,10 @@ const T = {
     loraStart: "Spustit trénink", loraConfirm: "Trénink běží 30–60 minut na grafice. Spusť ho, když PC nepotřebuješ (nehraj při tom). Spustit?",
     loraEarly: (n, m) => `Je jen ${n} z doporučených ${m} nových příkladů. Přesto spustit?`, loraStarted: "Trénink se spustil v novém okně.",
     loraMissing: "Skript finetune/train_lora.py zatím není nainstalovaný.",
+    lessons: "Ponaučení z chyb", noLessons: "Zatím žádná. Jarvis si je zapisuje, když se spletl nebo ho opravíš.",
+    memory: "Paměť rozhovorů", memorySearch: "Hledat v rozhovorech…", memoryCount: (m, t) => `${m} z ${t} rozhovorů`,
+    more: "Načíst další", del: "Smazat", delAllMemory: "Smazat celou paměť", delAllMemoryConfirm: "Smazat všechny zapamatované rozhovory? Nejde to vrátit (zůstane jen poslední záloha).",
+    filter: "Filtrovat…", you: "Ty", saveList: "Uložit",
   },
   en: {
     language: "Language", save: "Save", discard: "Discard", unsaved: n => `Unsaved changes: ${n}`, saved: "Saved. A backup is in configs/backups.",
@@ -90,7 +93,6 @@ const T = {
     unsavedLeave: "You have unsaved changes. Discard them?", copy: "Copy", copied: "Copied.",
     facts: "What Jarvis remembers about you", noFacts: "Nothing yet. Jarvis learns from conversations (or say “remember that …”).",
     addFact: "Add", forget: "Forget", saveFacts: "Save profile", factsSaved: "Profile saved.",
-    restartForProfile: "Jarvis is running: restart it after saving so it does not overwrite the changes.",
     habits: "Habits (what you usually want and when)", noHabits: "None yet.", clearHabits: "Clear habits", clearHabitsConfirm: "Clear all recorded habits?",
     forgetAll: "Forget everything", forgetAllConfirm: "Really forget everything Jarvis remembers about you?",
     learn: "How the local model learns", stage: "Stage", checks: "Checks", accuracy: "Approved", trusted: "reliable", learning: "learning",
@@ -100,6 +102,10 @@ const T = {
     loraStart: "Start training", loraConfirm: "Training runs 30–60 minutes on the GPU. Start it when you do not need the PC (no gaming). Start?",
     loraEarly: (n, m) => `Only ${n} of the recommended ${m} new examples. Start anyway?`, loraStarted: "Training started in a new window.",
     loraMissing: "finetune/train_lora.py is not installed yet.",
+    lessons: "Lessons from mistakes", noLessons: "None yet. Jarvis writes one when it gets something wrong or you correct it.",
+    memory: "Conversation memory", memorySearch: "Search conversations…", memoryCount: (m, t) => `${m} of ${t} conversations`,
+    more: "Load more", del: "Delete", delAllMemory: "Delete all memory", delAllMemoryConfirm: "Delete every remembered conversation? This cannot be undone (only the last backup stays).",
+    filter: "Filter…", you: "You", saveList: "Save",
   },
 };
 
@@ -638,37 +644,69 @@ SPECIAL.iphone = () => {
   return { top: [card] };
 };
 
+// An editable list of profile texts (facts or lessons) with a filter.
+function textListCard(card, title, entries, empty, kind, reload, extra) {
+  const items = entries.map(f => f.text);
+  let filter = "";
+  const list = h("div", { class: "list-ed" });
+  const draw = () => fill(list, ...items.map((txt, i) => (filter && !txt.toLowerCase().includes(filter)) ? null : h("div", { class: "item" },
+    h("input", { type: "text", value: txt, maxlength: 300, oninput: e => { items[i] = e.target.value; } }),
+    h("button", { type: "button", class: "small ghost danger", onclick: () => { items.splice(i, 1); draw(); } }, t("forget")))),
+    h("button", { type: "button", class: "small", onclick: () => { filter = ""; search.value = ""; items.push(""); draw(); list.querySelector(".item:last-of-type input")?.focus(); } }, "+ " + t("addFact")));
+  const search = h("input", { type: "text", placeholder: t("filter"), style: "max-width:260px", oninput: e => { filter = e.target.value.trim().toLowerCase(); draw(); } });
+  draw();
+  const save = async body => { try { await api("/api/profile", body); toast(t("factsSaved")); reload(); } catch (e) { toast(e.message, true); } };
+  fill(card, h("h2", {}, `${title} (${entries.length})`), ...(extra || []),
+    entries.length > 8 ? h("div", { style: "margin-bottom:8px" }, search) : null,
+    entries.length ? null : h("p", { class: "muted" }, empty), list,
+    h("div", { class: "row", style: "margin-top:10px" },
+      h("button", { class: "primary", onclick: () => save({ [kind]: items.filter(x => x.trim()) }) }, t("saveList")),
+      entries.length ? h("button", { class: "ghost danger", onclick: async () => { if (await confirmBox(t("forgetAllConfirm"))) save({ [kind]: [] }); } }, t("forgetAll")) : null));
+}
+
+function memoryCard(card) {
+  let q = "", offset = 0, items = [];
+  const search = h("input", { type: "text", placeholder: t("memorySearch"), style: "max-width:360px" });
+  const body = h("div");
+  const load = async (append) => {
+    let r; try { r = await api(`/api/memory?q=${encodeURIComponent(q)}&offset=${offset}&limit=30`); } catch (e) { toast(e.message, true); return; }
+    items = append ? items.concat(r.items) : r.items;
+    fill(body, h("p", { class: "muted" }, t("memoryCount", r.matches, r.total)),
+      items.length ? h("table", {}, ...items.map(m => h("tr", {},
+        h("td", { class: "muted", style: "white-space:nowrap" }, m.time || ""),
+        h("td", {}, h("div", {}, h("b", {}, t("you") + ": "), m.question), h("div", { class: "muted" }, String(m.answer).slice(0, 400))),
+        h("td", {}, h("button", { class: "small ghost danger", onclick: async () => {
+          try { await api("/api/memory/delete", { items: [{ i: m.i, time: m.time }] }); offset = 0; load(false); } catch (e) { toast(e.message, true); } } }, t("del"))))))
+        : h("p", { class: "muted" }, t("nothing")),
+      items.length < r.matches ? h("button", { class: "small", onclick: () => { offset = items.length; load(true); } }, t("more")) : null,
+      r.total ? h("div", { style: "margin-top:10px" }, h("button", { class: "ghost danger", onclick: async () => {
+        if (!(await confirmBox(t("delAllMemoryConfirm")))) return;
+        try { await api("/api/memory/delete", { all: true }); offset = 0; load(false); } catch (e) { toast(e.message, true); } } }, t("delAllMemory"))) : null);
+  };
+  let timer;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { q = search.value; offset = 0; load(false); }, 300); });
+  fill(card, h("h2", {}, t("memory")), h("div", { style: "margin-bottom:8px" }, search), body);
+  load(false);
+}
+
 SPECIAL.profile = () => {
   const facts = h("div", { class: "card" }, h("h2", {}, t("facts")));
+  const lessons = h("div", { class: "card" }, h("h2", {}, t("lessons")));
   const habits = h("div", { class: "card" }, h("h2", {}, t("habits")));
+  const memory = h("div", { class: "card" }, h("h2", {}, t("memory")));
   const learn = h("div", { class: "card" }, h("h2", {}, t("learn")));
   const lora = h("div", { class: "card" }, h("h2", {}, t("lora")));
   const load = async () => {
     let r; try { r = await api("/api/profile"); } catch (e) { toast(e.message, true); return; }
     const p = r.profile, l = r.learning;
-    // facts: editable list
-    const items = p.facts.map(f => f.text);
-    const list = h("div", { class: "list-ed" });
-    const drawFacts = () => fill(list, ...items.map((txt, i) => h("div", { class: "item" },
-      h("input", { type: "text", value: txt, maxlength: 300, oninput: e => { items[i] = e.target.value; } }),
-      h("button", { type: "button", class: "small ghost danger", onclick: () => { items.splice(i, 1); drawFacts(); } }, t("forget")))),
-      h("button", { type: "button", class: "small", onclick: () => { items.push(""); drawFacts(); list.querySelector(".item:last-of-type input")?.focus(); } }, "+ " + t("addFact")));
-    drawFacts();
-    const saveFacts = async body => {
-      try { await api("/api/profile", body); toast(t("factsSaved")); load(); } catch (e) { toast(e.message, true); }
-    };
-    fill(facts, h("h2", {}, t("facts")),
-      r.jarvis_running ? h("ul", { class: "warns" }, h("li", {}, t("restartForProfile"))) : null,
-      p.facts.length ? null : h("p", { class: "muted" }, t("noFacts")), list,
-      h("div", { class: "row", style: "margin-top:10px" },
-        h("button", { class: "primary", onclick: () => saveFacts({ facts: items.filter(x => x.trim()) }) }, t("saveFacts")),
-        p.facts.length ? h("button", { class: "ghost danger", onclick: async () => { if (await confirmBox(t("forgetAllConfirm"))) saveFacts({ facts: [] }); } }, t("forgetAll")) : null),
-      h("p", { class: "muted" }, p.path));
+    textListCard(facts, t("facts"), p.facts, t("noFacts"), "facts", load);
+    textListCard(lessons, t("lessons"), p.lessons, t("noLessons"), "lessons", load);
+    const saveHabits = async () => { try { await api("/api/profile", { clear_habits: true }); toast(t("factsSaved")); load(); } catch (e) { toast(e.message, true); } };
     fill(habits, h("h2", {}, t("habits")),
       p.habits.length ? h("table", {}, ...p.habits.map(x => h("tr", {}, h("td", {}, slotName(x.slot)), h("td", {}, x.topic), h("td", { class: "muted" }, `${x.count}×`),
         h("td", {}, x.habit ? h("span", { class: "badge ok" }, "✓") : null))))
         : h("p", { class: "muted" }, t("noHabits")),
-      p.habits.length ? h("button", { class: "ghost danger", style: "margin-top:10px", onclick: async () => { if (await confirmBox(t("clearHabitsConfirm"))) saveFacts({ clear_habits: true }); } }, t("clearHabits")) : null);
+      p.habits.length ? h("button", { class: "ghost danger", style: "margin-top:10px", onclick: async () => { if (await confirmBox(t("clearHabitsConfirm"))) saveHabits(); } }, t("clearHabits")) : null);
     fill(learn, h("h2", {}, t("learn")),
       l.stages.length ? h("table", {}, h("tr", {}, h("th", {}, t("stage")), h("th", {}, t("checks")), h("th", {}, t("accuracy")), h("th")),
         ...l.stages.map(s => h("tr", {}, h("td", {}, stageName(s.stage)), h("td", {}, s.reviewed), h("td", {}, `${Math.round(s.accuracy * 100)} %`, meter(s.accuracy * 100, true)),
@@ -686,7 +724,8 @@ SPECIAL.profile = () => {
         : h("p", { class: "muted" }, t("loraMissing")));
   };
   load();
-  return { top: [facts, habits], bottom: [learn, lora] };
+  memoryCard(memory);
+  return { top: [facts, lessons, memory, habits], bottom: [learn, lora] };
 };
 
 SPECIAL.updates = () => {

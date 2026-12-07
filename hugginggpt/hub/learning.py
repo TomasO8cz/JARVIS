@@ -28,14 +28,20 @@ def profile_path(server_dir, cfg):
     return _abs(server_dir, get_path(cfg, "profile.file") or "data/profile.json")
 
 
-def read_profile(server_dir, cfg):
-    path = profile_path(server_dir, cfg)
+def _load_profile(path):
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
-        data = {}
+        return {}
+
+
+def read_profile(server_dir, cfg):
+    path = profile_path(server_dir, cfg)
+    data = _load_profile(path)
     facts = [f for f in data.get("facts") or [] if isinstance(f, dict) and f.get("text")]
+    lessons = [f for f in data.get("lessons") or [] if isinstance(f, dict) and f.get("text")]
     habits = data.get("habits") or {}
     min_count = int(get_path(cfg, "profile.min_habit_count") or 3)
     habit_rows = []
@@ -43,37 +49,45 @@ def read_profile(server_dir, cfg):
         if isinstance(counts, dict):
             for topic, n in sorted(counts.items(), key=lambda x: -x[1]):
                 habit_rows.append({"slot": slot, "topic": topic, "count": n, "habit": n >= min_count})
-    return {"path": path, "exists": os.path.isfile(path), "facts": facts, "habits": habit_rows,
-            "enabled": bool(get_path(cfg, "profile.enabled", True))}
+    return {"path": path, "exists": os.path.isfile(path), "facts": facts, "lessons": lessons, "habits": habit_rows,
+            "enabled": bool(get_path(cfg, "profile.enabled", True)),
+            "max_facts": int(get_path(cfg, "profile.max_facts") or 300), "max_lessons": int(get_path(cfg, "profile.max_lessons") or 40)}
 
 
-def write_profile(server_dir, cfg, facts=None, clear_habits=False):
-    """facts: the full new list of fact texts (edited, added, forgotten). Keeps each kept fact's time."""
+def _clean_list(items, old_entries):
+    if not isinstance(items, list):
+        raise ValueError("list expected")
+    old = {(f.get("text") or "").strip().lower(): f for f in old_entries or [] if isinstance(f, dict)}
+    new, seen = [], set()
+    for text in items:
+        text = " ".join(str(text or "").split())
+        if not text:
+            continue
+        if len(text) > MAX_FACT:
+            raise ValueError(f"longer than {MAX_FACT} characters")
+        key = text.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        new.append({"text": text, "time": (old.get(key) or {}).get("time") or time.strftime("%Y-%m-%dT%H:%M:%S")})
+    return new
+
+
+def write_profile(server_dir, cfg, facts=None, clear_habits=False, lessons=None):
+    """facts / lessons: the full new list of texts (edited, added, forgotten); kept entries keep their time."""
     path = profile_path(server_dir, cfg)
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        data = {"facts": [], "habits": {}}
+    data = _load_profile(path) or {"facts": [], "habits": {}}
     if facts is not None:
-        if not isinstance(facts, list):
-            raise ValueError("facts")
-        old = {(f.get("text") or "").strip().lower(): f for f in data.get("facts") or [] if isinstance(f, dict)}
-        new, seen = [], set()
-        for text in facts:
-            text = " ".join(str(text or "").split())
-            if not text:
-                continue
-            if len(text) > MAX_FACT:
-                raise ValueError(f"fact longer than {MAX_FACT}")
-            key = text.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            new.append({"text": text, "time": (old.get(key) or {}).get("time") or time.strftime("%Y-%m-%dT%H:%M:%S")})
-        data["facts"] = new
+        data["facts"] = _clean_list(facts, data.get("facts"))
+    if lessons is not None:
+        data["lessons"] = _clean_list(lessons, data.get("lessons"))
     if clear_habits:
         data["habits"] = {}
+    _write_json(path, data)
+    return read_profile(server_dir, cfg)
+
+
+def _write_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.isfile(path):
         shutil.copy2(path, path + ".bak")
@@ -81,7 +95,67 @@ def write_profile(server_dir, cfg, facts=None, clear_habits=False):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
-    return read_profile(server_dir, cfg)
+
+
+# --- long-term memory of conversations (data/memory.jsonl, one JSON line per conversation) ---------
+def memory_path(server_dir, cfg):
+    return _abs(server_dir, get_path(cfg, "profile.memory_file") or "data/memory.jsonl")
+
+
+def _memory_lines(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def read_memory(server_dir, cfg, query="", offset=0, limit=50):
+    """Newest first; `query` matches question or answer (case-insensitive, every word)."""
+    path = memory_path(server_dir, cfg)
+    words = [w for w in str(query or "").lower().split() if w]
+    out = []
+    lines = _memory_lines(path)
+    for i in range(len(lines) - 1, -1, -1):
+        try:
+            m = json.loads(lines[i])
+        except ValueError:
+            continue
+        if not isinstance(m, dict):
+            continue
+        hay = (str(m.get("question", "")) + " " + str(m.get("answer", ""))).lower()
+        if all(w in hay for w in words):
+            out.append({"i": i, "time": m.get("time"), "question": m.get("question", ""), "answer": m.get("answer", "")})
+    offset, limit = max(0, int(offset)), max(1, min(200, int(limit)))
+    return {"path": path, "total": len(lines), "matches": len(out), "items": out[offset:offset + limit]}
+
+
+def delete_memory(server_dir, cfg, items=None, everything=False):
+    """items: [{"i": line, "time": ...}] from read_memory; a line is removed only if its time still matches."""
+    path = memory_path(server_dir, cfg)
+    lines = _memory_lines(path)
+    if everything:
+        keep = []
+    else:
+        drop = set()
+        for it in items or []:
+            i = int(it.get("i", -1))
+            if 0 <= i < len(lines):
+                try:
+                    if json.loads(lines[i]).get("time") == it.get("time"):
+                        drop.add(i)
+                except ValueError:
+                    drop.add(i)
+        keep = [line for n, line in enumerate(lines) if n not in drop]
+    removed = len(lines) - len(keep)
+    if removed:
+        if os.path.isfile(path):
+            shutil.copy2(path, path + ".bak")
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(line + "\n" for line in keep))
+        os.replace(tmp, path)
+    return {"removed": removed}
 
 
 def learning_status(server_dir, cfg):

@@ -19,7 +19,7 @@ Co v Hubu najdeš:
 | **Režimy a upozornění** | kam jdou upozornění v každém režimu (PC / iPhone / souhrn / vypnuto), ntfy, herní režim a seznam her, dvoutýdenní školní rozvrh, směny z kalendáře, noc |
 | **Ovládání PC** | úroveň oprávnění, povolené/chráněné/soukromé složky, příkazy, obrazovka; **záznam všeho, co Jarvis na PC udělal, a tlačítko Vrátit** |
 | **iPhone a vzdálený přístup** | stav Tailscale, adresa konektoru, heslo pro iPhone, klíč pro PocketPal AI, odhlášení všech zařízení, nastavení konektoru |
-| **Osobní profil a učení** | co si o tobě Jarvis pamatuje (upravit, přidat, zapomenout, zapomenout vše), zvyky podle denní doby, jak spolehlivý je lokální model v každém kroku, počet příkladů od hlavní AI, **spuštění doladění LoRA** (po ~300 nových příkladech) |
+| **Osobní profil a učení** | co si o tobě Jarvis pamatuje a ponaučení z chyb (hledat, upravit, přidat, zapomenout), paměť rozhovorů (hledat, mazat), zvyky podle denní doby, jak spolehlivý je lokální model v každém kroku, počet příkladů od hlavní AI, **spuštění doladění LoRA** (po ~300 nových příkladech) |
 | **Aktualizace a zálohy** | verze, kontrola a instalace aktualizací, **nastavení podle tohoto PC** (náhled změn), zálohy nastavení a jejich obnovení |
 
 Bezpečnost nastavení: každá hodnota se před uložením zkontroluje (rozsahy, formáty, rozvrh bez překryvů…), stará verze se uloží do `server/configs/backups/` (posledních 30), zápis je atomický a komentáře v YAML zůstanou. Hub běží jen na `127.0.0.1` s náhodným tokenem, takže ho jiné weby v prohlížeči neovládnou. Hesla se neukládají (jen hash, stejně jako v `remote/`), nový klíč pro PocketPal se ukáže jen jednou.

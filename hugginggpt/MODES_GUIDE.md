@@ -31,7 +31,9 @@ While a game runs (each step can be switched off in `modes.game`, and all of it 
 - High performance power plan; the previous plan comes back unless you changed it meanwhile.
 - The game gets `high` priority (never realtime); JARVIS, Ollama and models_server get below normal.
 - Heavy background work is paused (suspended, then resumed): LoRA training (`train_lora.py`) by default, plus anything in `suspend_while_gaming`; a training that would start waits. models_server.py unloads its expert models. Windows services in `stop_services_while_gaming` are stopped (administrator only) and started again.
-- Apps in `close_apps` are closed politely (like clicking X) and reopened afterwards; system processes are never closed.
+- Other windows are minimized to the taskbar (`minimize_other_windows`); nothing closes.
+- Apps in `close_apps` (default Word, Excel, PowerPoint) are saved and closed: Office saves every document through COM (new ones to Documents\Jarvis\Uloženo před hrou) and quits only when all saved; other apps close like clicking X and stay open if they have unsaved work. After the game JARVIS offers to reopen them ("restore" / "don't restore"), per app `restore: ask|auto|never`; browsers come back with their tabs.
+- The PC changes start `apply_delay_seconds` (5) after the signal, so PC control's performance monitor first reverts its own changes; during the game the monitor only watches temperatures.
 
 No registry edits, no overclocking, no services stopped. For other apps' notifications turn on Windows' own *Settings → System → Notifications → Turn on do not disturb automatically → When playing a game*; JARVIS does not change that setting (Windows has no supported API for it).
 

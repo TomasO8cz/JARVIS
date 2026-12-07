@@ -7,6 +7,8 @@ Which mode is on, strongest first:
   4. the default mode (normal).
 """
 import copy
+import ntpath
+import os
 import datetime as dt
 import threading
 import time
@@ -120,6 +122,7 @@ class ModeManager:
         self.thread = None
         self.signal_path = self.s.get("signal_file") or SIGNAL_PATH
         self.last_signal = None
+        self.apply_at = None  # when the game mode PC changes are due
         self.since = None
 
     # --- which mode ---
@@ -167,8 +170,11 @@ class ModeManager:
             first = self.current is None
             if mode != self.current:
                 self._switch(self.current, mode, reason, game)
-            elif mode == "game" and self._optimizes("game"):
-                if game and (self.optimizer.journal or {}).get("game", {}) != game:
+            elif self._optimizes(mode):
+                if self.apply_at is not None:
+                    if self.monotonic() >= self.apply_at:
+                        self._apply_game(game)
+                elif game and (self.optimizer.journal or {}).get("game", {}) != game:
                     self.optimizer.apply(game)  # a new game process (e.g. launcher -> game)
                 self._keep_vram_free()
             self.reason = reason
@@ -204,13 +210,21 @@ class ModeManager:
     def _switch(self, old, new, reason, game):
         self.logger.info(f"modes: {old} -> {new} ({reason})")
         notes = []
+        offer_after = False
         if self._optimizes(new) and not (old and self._optimizes(old)):
-            notes = self.optimizer.apply(game)
-            self.last_unload = self.monotonic()
+            # The signal goes out first; the PC changes follow after apply_delay_seconds, so the
+            # performance monitor (PC control) can first undo its own changes (power plan, priorities).
+            delay = float(self.game_cfg.get("apply_delay_seconds", 5))
+            self.apply_at = self.monotonic() + delay
         elif old and self._optimizes(old) and not self._optimizes(new):
+            self.apply_at = None
             problems = self.optimizer.restore()
             if problems:
                 self.logger.warning(f"game mode: could not undo: {problems}")
+            if self.optimizer.offer:
+                self.state.put("modes", "offer", {"apps": self.optimizer.offer, "at": self.now().isoformat()})
+                self.optimizer.offer = []
+                offer_after = True
         self.current = new
         self.reason = reason
         self.since = self.now().isoformat(timespec="seconds")
@@ -218,7 +232,19 @@ class ModeManager:
         self._write_signal()
         if old:
             self._flush_held(old)
-        if new == "game" and self.game_cfg.get("announce", True) and self.phone.configured:
+        if offer_after:
+            self._deliver(self.route("system"), "system", tr("Hra skončila", "The game ended"),
+                          tr(f"Obnovit, co bylo otevřené? ({self._offer_text()}) Řekni „obnov“, nebo „neobnovuj“.",
+                             f"Open again what was open? ({self._offer_text()}) Say \"restore\" or \"don't restore\"."))
+        if self.apply_at is not None and self.apply_at <= self.monotonic():
+            notes = self._apply_game(game)
+        return notes
+
+    def _apply_game(self, game):
+        self.apply_at = None
+        notes = self.optimizer.apply(game)
+        self.last_unload = self.monotonic()
+        if self.current == "game" and self.game_cfg.get("announce", True) and self.phone.configured:
             what = game["name"] if game else tr("ručně", "manually")
             self._send_phone(tr(f"{self.name}: herní režim zapnut", f"{self.name}: game mode on"),
                              tr(f"{what}. Oznámení teď chodí sem.", f"{what}. Notifications now come here.")
@@ -393,6 +419,13 @@ class ModeManager:
                     return {"generated text": tr("Zatím nemám žádné hry. Spusť hru a řekni „tohle je hra“, nebo „přidej hru název.exe“.",
                                                  "No games yet. Start a game and say \"this is a game\", or \"add game name.exe\".")}
                 return {"generated text": tr("Hry: ", "Games: ") + ", ".join(games)}
+            if action == "restore_session":
+                return self._restore_session()
+            if action == "discard_session":
+                if not self.state.get("modes", "offer"):
+                    raise AppError(tr("Nic čekajícího na obnovení není.", "Nothing is waiting to be restored."))
+                self.state.put("modes", "offer", None)
+                return {"generated text": tr("Dobře, nechávám to zavřené.", "OK, leaving it closed.")}
             if action == "test_phone":
                 if not self.phone.configured:
                     raise AppError(tr("Oznámení na iPhone nejsou nastavená. Na PC spusť: python modes_setup.py phone",
@@ -417,13 +450,48 @@ class ModeManager:
         with self.lock:
             before = self.current
             self.tick()
-            if self.current == "game" and before != "game":
-                notes = (self.optimizer.journal or {}).get("notes", [])
+        if self.current == "game" and before != "game":
+            if self.apply_at is not None:  # wait for the monitor to step back, then apply
+                time.sleep(max(self.apply_at - self.monotonic(), 0))
+                with self.lock:
+                    if self.apply_at is not None:
+                        self._apply_game(self.watcher.game)
+            notes = (self.optimizer.journal or {}).get("notes", [])
         text = tr(f"Zapnut {label(mode)} režim do {until:%H:%M}. ", f"{label(mode).capitalize()} mode on until {until:%H:%M}. ")
         if mode == self.default_mode:
             text = tr(f"Zapnut {label(mode)} režim (do {until:%H:%M} bez automatického přepínání). ",
                       f"{label(mode).capitalize()} mode on (no automatic switching until {until:%H:%M}). ")
         return {"generated text": text + self.rules_text(mode) + self._notes_text(notes)}
+
+    def _offer_text(self):
+        parts = []
+        for app in (self.state.get("modes", "offer") or {}).get("apps", []):
+            files = app.get("files") or []
+            label_ = os.path.splitext(app["name"])[0]
+            parts.append(f"{label_}: " + ", ".join(ntpath.basename(f) for f in files[:3]) + ("…" if len(files) > 3 else "")
+                         if files else label_)
+        return "; ".join(parts)
+
+    def _restore_session(self):
+        offer = self.state.get("modes", "offer")
+        if not offer or not offer.get("apps"):
+            raise AppError(tr("Nic čekajícího na obnovení není.", "Nothing is waiting to be restored."))
+        if self.current == "game":
+            raise AppError(tr("Hra ještě běží; obnovím to, až skončí.", "The game is still running; I'll restore it after."))
+        text = self._offer_text()
+        opened, failed = [], []
+        for app in offer["apps"]:
+            try:
+                self.system.reopen(app)
+                opened.append(os.path.splitext(app["name"])[0])
+            except Exception as e:
+                self.logger.warning(f"modes: could not reopen {app['name']}: {e}")
+                failed.append(f"{app['name']} ({e})")
+        self.state.put("modes", "offer", None)
+        result = tr(f"Otevírám znovu: {text}.", f"Opening again: {text}.")
+        if failed:
+            result += tr(" Nepodařilo se: ", " Failed: ") + ", ".join(failed)
+        return {"generated text": result}
 
     def _add_game(self, command):
         if command.get("foreground"):
@@ -510,7 +578,11 @@ class ModeManager:
             elif kind == "services":
                 parts.append(tr(f"zastavené služby: {value}", f"stopped services: {value}"))
             elif kind == "closed":
-                parts.append(tr(f"zavřeno: {value} (po hře se znovu otevře)", f"closed: {value} (reopened after the game)"))
+                parts.append(tr(f"uloženo a zavřeno: {value} (po hře nabídnu obnovení)", f"saved and closed: {value} (I'll offer to reopen after the game)"))
+            elif kind == "minimized":
+                parts.append(tr(f"ostatní okna ({value}) shozena na lištu", f"other windows ({value}) minimized to the taskbar"))
+            elif kind == "kept":
+                parts.append(tr(f"nechávám otevřené, má neuložené změny: {value}", f"left open, it has unsaved changes: {value}"))
             else:
                 parts.append(note)
         return (" " + tr("PC: ", "PC: ") + "; ".join(parts) + ".") if parts else ""

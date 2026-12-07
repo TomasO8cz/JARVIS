@@ -47,7 +47,10 @@ Každý krok jde vypnout v `modes.game`. Všechno se po hře vrátí, i když me
 - **Pozastaví těžkou práci na pozadí** (`suspend_while_gaming`): výchozí je trénování lokálního modelu (`train_lora.py`), přidat jde libovolný program. Proces se jen uspí a po hře pokračuje, nic se neztratí. Trénování, které by se mělo spustit během hry, počká.
 - **Expertní modely** v `models_server.py` se během hry uvolní z paměti a žádný se nenačte.
 - **Zastaví vybrané služby Windows** (`stop_services_while_gaming`, např. `[WSearch]`), jen když Jarvis běží jako správce, a po hře je zase spustí. Výchozí seznam je prázdný.
-- **Zavře vybrané aplikace** (`close_apps`, např. `[OneDrive.exe]`), slušně jako křížkem, aby si uložily práci; po hře je znovu otevře. Systémové procesy nezavře nikdy.
+- **Ostatní okna shodí na lištu** (prohlížeč, Discord…), ať máš volnou plochu. Nic se nezavírá (`minimize_other_windows`).
+- **Uloží a zavře vybrané aplikace** (`close_apps`, výchozí Word, Excel a PowerPoint). Office uloží každý otevřený dokument (nový, nikdy neuložený, do *Dokumenty\Jarvis\Uloženo před hrou*) a zavře se, jen když se uložilo všechno. Jiné aplikace zavře jako křížkem; když mají neuložené změny, zeptají se a Jarvis je nechá otevřené. Nic se neztratí. Systémové procesy nezavře nikdy.
+- **Po hře nabídne obnovení**: „Obnovit, co bylo otevřené? (WINWORD: Referát.docx…)“. Řekni **„obnov“** nebo **„neobnovuj“**. U každé aplikace jde nastavit `restore: ask` (zeptat se), `auto` (otevřít hned) nebo `never`. Prohlížeče se otevřou i s posledními kartami.
+- Změny na PC přijdou až 5 s po spuštění hry (`apply_delay_seconds`), aby monitor výkonu stihl vrátit své úpravy. Monitor pak během hry jen hlídá teploty a při problému pošle urgentní oznámení.
 - Pošle na iPhone jedno oznámení „Herní režim zapnut“ (`announce`).
 
 Jarvis nedělá nic riskantního: žádné zásahy do registrů, žádné přetaktování, žádné vypínání služeb.

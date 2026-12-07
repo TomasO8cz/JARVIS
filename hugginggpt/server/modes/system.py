@@ -133,11 +133,63 @@ class WindowsSystem:
         result = self._run(["taskkill", "/IM", name])
         return result.returncode == 0
 
+    def save_and_close(self, proc, save_folder=None, wait_seconds=10):
+        """Save what the app has open and close it, never losing work (modes/sessions.py).
+        Returns {"closed": bool, "files": [...], "problem": str or None}."""
+        from .sessions import OFFICE, save_office, wait_closed
+        name = proc["name"]
+        still_running = lambda: any(p["name"].lower() == name.lower() for p in self.processes())  # noqa: E731
+        if name.lower() in OFFICE:
+            result = save_office(name, save_folder)
+            if result["closed"] and not wait_closed(still_running, wait_seconds):
+                result.update(closed=False, problem="still running")
+            return result
+        if not self.close_app(name):
+            return {"closed": False, "files": [], "problem": "taskkill failed"}
+        if wait_closed(still_running, wait_seconds):
+            return {"closed": True, "files": [], "problem": None}
+        return {"closed": False, "files": [], "problem": "unsaved"}  # it asks "Save?"; the user decides
+
+    def reopen(self, entry):
+        from .sessions import reopen
+        reopen(entry)
+
     def start(self, path):
         if IS_WINDOWS:
             os.startfile(path)  # noqa: S606 - a program the user listed in the config
         else:
             subprocess.Popen([path])
+
+    def minimize_windows(self, except_pids=()):
+        """Minimize every visible app window to the taskbar except the game's (clears the
+        desktop; nothing closes). Returns how many windows were minimized."""
+        if not IS_WINDOWS:
+            return 0
+        user32 = ctypes.windll.user32
+        keep = set(except_pids)
+        found = []
+        proc_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def visit(hwnd, _):
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or user32.GetWindowTextLengthW(hwnd) == 0:
+                return True
+            if user32.GetWindow(hwnd, 4):  # GW_OWNER: dialogs and tool windows belong to another window
+                return True
+            pid = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value not in keep:
+                found.append(hwnd)
+            return True
+
+        user32.EnumWindows(proc_type(visit), 0)
+        shell = {user32.FindWindowW("Shell_TrayWnd", None), user32.FindWindowW("Progman", None)}
+        count = 0
+        for hwnd in found:
+            if hwnd in shell:
+                continue
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+            count += 1
+        return count
 
     def foreground_process(self):
         """The process of the window in front (the game the user is playing right now)."""

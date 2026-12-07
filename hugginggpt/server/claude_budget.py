@@ -1,4 +1,4 @@
-"""Weekly budget for Claude usage, so JARVIS stays inside a Claude Pro weekly limit.
+"""Weekly budget for Claude usage, so ORION stays inside a Claude Pro weekly limit.
 
 Usage is counted in the API-equivalent cost that Claude Code reports for each request
 (`total_cost_usd`), or that the API usage implies. The weekly budget is split into pools:

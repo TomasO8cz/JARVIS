@@ -21,12 +21,12 @@
 #   from an HDD; after that it stays in RAM until it is unloaded.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
-assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
-language: cs # language of JARVIS: cs (default) or en
+assistant_name: ORION # the assistant's name in answers, voice and the web client; change it as you like
+language: cs # language of ORION: cs (default) or en
 subscriptions: # what you pay for; nothing is required. Sets the presets marked `auto` below (tiers.py)
   claude: pro # none, free, pro, max5, max20 or api (Claude Free has no Claude Code, so it counts as none)
   chatgpt: go # none, free, go, plus, pro or api (Free and Go are tried; set aside if the plan cannot use the Codex CLI)
-profile: # Jarvis learns your preferences and habits from conversations (the local model does it, no subscription usage)
+profile: # ORION learns your preferences and habits from conversations (the local model does it, no subscription usage)
   enabled: true
   file: data/profile.json # everything it learned; you can read, edit or delete it. Say "zapomeň, že ..." to remove a fact
   max_facts: 60
@@ -55,7 +55,7 @@ local: # local OpenAI-compatible server (Ollama by default)
   context_length: 8192 # keep equal to OLLAMA_CONTEXT_LENGTH
   free_vram_for_experts: true # unload the LLM from the 8 GB GPU before an expert model runs
 chatgpt: # ChatGPT through the OpenAI Codex CLI with your ChatGPT plan (`codex login`)
-  enabled: true # used when primary_provider is not set; if your plan cannot use Codex, JARVIS sets ChatGPT aside and goes on without it
+  enabled: true # used when primary_provider is not set; if your plan cannot use Codex, ORION sets ChatGPT aside and goes on without it
   model: # empty = Codex default for your plan
 routing: # Claude plans and answers, the local model does the repetitive and token-heavy work; remove this section to use Claude only
   mode: auto # auto, claude or local
@@ -128,7 +128,7 @@ num_candidate_models: 3 # shorter prompts for the 8k local context
 max_description_length: 100
 proxy: # optional: your proxy server "http://ip:port"
 http_listen:
-  host: 127.0.0.1 # only this PC; the iPhone connector (remote/) reaches JARVIS from here
+  host: 127.0.0.1 # only this PC; the iPhone connector (remote/) reaches ORION from here
   port: 8004
 local_inference_endpoint:
   host: localhost

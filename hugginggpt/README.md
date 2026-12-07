@@ -1,3 +1,9 @@
+# ORION
+
+**Operational Reasoning and Intelligent Orchestration Network** (česky: operační systém pro inteligentní uvažování a koordinaci úkolů). *ORION – the intelligence behind everything.*
+
+ORION is a personal assistant for your PC built on Microsoft's JARVIS/HuggingGPT. It talks with you and is the main brain that plans every request and hands the work to a local LLM, Claude, ChatGPT and the expert models, local first and online when needed. It works without any subscription and makes the most of the ones you have. See [Quick Start](#quick-start) and [How ORION works](#how-orion-works). The original HuggingGPT documentation follows below.
+
 <p align="center">
 <img src="./assets/logo.png" width="30%"> <br>
 </p>
@@ -76,11 +82,11 @@ For `configs/config.lite.yaml`:
 + Ubuntu 16.04 LTS
 + Nothing else
 
-The configuration `configs/config.lite.yaml` does not require any expert models to be downloaded and deployed locally. However, it means that Jarvis is restricted to models running stably on HuggingFace Inference Endpoints.
+The configuration `configs/config.lite.yaml` does not require any expert models to be downloaded and deployed locally. However, it means that ORION is restricted to models running stably on HuggingFace Inference Endpoints.
 
 ## Quick Start
 
-First replace `openai.key` and `huggingface.token` in `server/configs/config.default.yaml` with **your personal OpenAI Key** and **your Hugging Face Token**, or put them in the environment variables `OPENAI_API_KEY` and `HUGGINGFACE_ACCESS_TOKEN` respectively. Then run the following commands:
+The recommended setup is `server/configs/config.pc.yaml` (tuned for Windows 11, 16 GB RAM and an 8 GB GPU such as the RTX 4060). No API key or subscription is required: fill in `subscriptions` with what you have, or leave both on `none` for a fully local ORION.
 
 <span id="Server"></span>
 
@@ -89,79 +95,65 @@ First replace `openai.key` and `huggingface.token` in `server/configs/config.def
 ```bash
 # setup env
 cd server
-conda create -n jarvis python=3.10 # the Claude SDK (anthropic) needs Python 3.10+
-conda activate jarvis
+conda create -n orion python=3.10 # the Claude SDK (anthropic) needs Python 3.10+
+conda activate orion
 conda install pytorch torchvision torchaudio pytorch-cuda=11.7 -c pytorch -c nvidia
 pip install -r requirements.txt
 
-# download models: only the files that are loaded (about 30 GB for the full tier, not 100+ GB)
-cd models
-bash download.sh --tier full # Windows: .\download.ps1 --tier full; --dir D:/jarvis-models to pick a drive; --dry-run lists sizes
+# local LLM (Ollama): ORION picks it for your GPU at start and logs the `ollama pull` to run
+ollama pull qwen3:8b       # 8 GB VRAM; plus gemma3:4b for local vision
 
-# run server
+# optional subscriptions (personal use): sign in once
+claude                     # Claude Pro/Max through Claude Code
+codex login                # ChatGPT through the Codex CLI
+
+# download the expert models: only the files that are loaded (about 30 GB for the full tier)
+cd models
+bash download.sh --tier full # Windows: .\download.ps1 --tier full; --dir D:/orion-models picks a drive; --dry-run lists sizes
+
+# run
 cd ..
-python models_server.py --config configs/config.default.yaml # required when `inference_mode` is `local` or `hybrid`
-python awesome_chat.py --config configs/config.default.yaml --mode server
+python models_server.py --config configs/config.pc.yaml
+python awesome_chat.py --config configs/config.pc.yaml --mode server
 ```
 
-#### A personal assistant: `profile`
+### How ORION works
 
-After each conversation the local model (no subscription usage) picks out lasting preferences and facts about the user (apps and services they use, people, how they want things done) and the topic of the request, in the background. Topics are counted by time of day and weekday/weekend as habits. Both go into Jarvis's instructions, so it fills in what the user leaves open the way they would want and, when it fits, offers what they usually want at that time. It also learns from mistakes: failed tasks, crashes and the user saying the previous answer was wrong become short lessons that Jarvis follows from then on. Every conversation is kept in `data/memory.jsonl`, and the earlier conversations most related to a new request are given to Jarvis with it, so it remembers across restarts; "zapamatuj si, že ..." stores a fact word for word. Facts are in `data/profile.json` on the PC; "zapomeň, že ..." removes a fact.
+ORION talks with you and is the main brain: it plans each request, splits it into tasks, hands them to the right models and modules, and brings the results together into one answer, in Czech by default (`language: cs`, or `en`). Its name is `assistant_name: ORION` in the config and `VITE_ASSISTANT_NAME` in the web client; change both to rename it.
 
-#### How the local model learns
+#### Who does what: subscriptions, leading model and the local model
 
-1. Worked examples, from the first correction: before the local model answers, Jarvis shows it up to `recall_examples` (2) earlier requests most like this one, with the answer the leading model wrote or corrected. No training needed.
-2. Fine-tuning, after a few hundred corrections: `python finetune/train_lora.py --check` says when there are `--min-new` (300) new examples; `python finetune/train_lora.py` then trains a LoRA adapter with Unsloth on the PC (4-bit, 8 GB GPU, about 30 to 60 minutes), exports it to GGUF and registers it in Ollama as `jarvis-local`, which Jarvis uses from its next start.
++ **`subscriptions`** (`claude`: none, free, pro, max5, max20, api; `chatgpt`: none, free, go, plus, pro, api). The settings marked `auto` follow from it (`tiers.py`): `primary_provider`, the Claude backend, the weekly Claude budget (Pro 25, Max5 125, Max20 500, API 10 USD a week) and the stage presets. Claude Free has no Claude Code, so it counts as none. ChatGPT Free and Go do not list the Codex CLI; ORION tries them and sets ChatGPT aside for a day if the plan refuses.
++ **`primary_provider`**: `claude`, `chatgpt`, `both` or `local` (fully offline).
++ **`routing.decider`** (with `both`): `claude` (default) decides, briefs the local model, reviews and edits; ChatGPT only contributes ideas and covers a Claude outage. `chatgpt` is the mirror image.
++ **`routing.style: local_first`** (default): the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer), the other model suggests ideas, and the decider checks them and writes the local model a briefing: the facts it lacks, what ORION knows about the user and from earlier conversations, the approach, the output format and the mistakes to avoid, as long as needed and no longer. Afterwards the decider reviews the local answer and edits it if needed. Stages that act on the PC or in apps (`lead_stages`) stay with the decider. If the local model fails, the decider does the stage. `style: lead_first` makes the decider do the stages in `routing.stages` itself.
++ **`local.model: auto`** picks the local LLM for the GPU and RAM (qwen3:8b on 8 GB, qwen3:14b on 12 GB, qwen3:32b on 20 GB+, qwen3:4b without a GPU); `local.vision_model: auto` adds a local vision model. Start a message with `lokálně:` (or `local:`) to run that request only on the local model.
++ **Budget**: `routing.budget` paces Claude over the week (a share for briefings and fallbacks, a share for reviews, an even daily pace with a one-day head start), and recalibrates when Claude reports its weekly limit. If a review is not possible (budget, outage), the answer says it was not checked by the decider.
++ **Subscriptions are for personal use**: `anthropic.backend: claude_code` uses your Claude Pro/Max login through `claude -p`; a product for other people must use an API key (`anthropic.backend: api`). ChatGPT runs through `codex exec` with your ChatGPT plan.
 
-#### Local first: `routing.style`
+#### Behaviour
 
-With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT only suggests ideas: Claude gets them with the request and turns what is correct into the guidance, and Claude does all reviews and edits. ChatGPT reviews only during a Claude outage, and such answers are still marked as not checked by Claude; the local model learns only from Claude's checks. `routing.decider: chatgpt` is the mirror image: ChatGPT decides, guides, reviews and edits, and Claude only suggests ideas (and takes over during a ChatGPT outage). If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.
+ORION behaves like Claude: helpful, direct, concise and honest about what it cannot do. What the owner asks for on their own PC and accounts is done as asked, without lecturing; reversible steps are decided on its own, and only irreversible ones (deleting, sending to others, payments, system changes) are confirmed first. A refusal by Claude is final and is not passed on to another model.
 
-#### No subscription needed: `subscriptions`
+#### Memory, profile and learning
 
-Jarvis runs without any subscription. Set what you have in `subscriptions` (`claude`: none, free, pro, max5, max20, api; `chatgpt`: none, free, go, plus, pro, api), and the settings marked `auto` follow from it (`tiers.py`): who leads, the Claude backend, the weekly Claude budget (Pro 25, Max5 125, Max20 500, API 10 USD a week) and how much work the leading model takes. With none, Jarvis runs fully on the local model: `local.model: auto` picks it for the GPU and RAM (qwen3:8b on 8 GB VRAM), `local.vision_model: auto` adds a local vision model for images, task plans are checked for valid JSON and fixed by the local model, and text-to-speech uses the free Edge TTS. Claude Free has no Claude Code, so it counts as none. ChatGPT Free and Go do not list the Codex CLI; Jarvis tries them and sets ChatGPT aside if the plan refuses.
-
-#### Which AI leads: `primary_provider`
-
-`primary_provider` in the config picks the subscription that plans, writes the answers and checks the local model: `claude` (Claude Pro + local), `chatgpt` (ChatGPT through the Codex CLI + local, Claude not used), `both` (Claude leads, ChatGPT takes over and reviews when Claude is unavailable or out of its weekly budget) or `local` (offline, local model only).
++ **Profile** (`profile`, `data/profile.json`): after each conversation the local model picks out lasting preferences and facts (apps and services, people, how you want things done) and the topic, in the background. Topics are counted by time of day as habits, so ORION fills in what you leave open the way you would want and offers what you usually want at that time. "Zapamatuj si, že ..." stores a fact word for word; "zapomeň, že ..." removes it.
++ **Long-term memory** (`profile.memory`, `data/memory.jsonl`): every conversation is kept, and the most related earlier ones are given to ORION with each new request, across restarts.
++ **Lessons** (`profile.lessons`): failed tasks, crashes and you saying the previous answer was wrong become short lessons that ORION follows from then on.
++ **Learning from the decider**: every answer the decider writes or corrects, and every local answer it approves, is saved in `data/distill/`. The local model is shown the most similar earlier corrections as worked examples (`recall_examples`), and after a few hundred, `python finetune/train_lora.py` fine-tunes it on the PC (Unsloth LoRA, 4-bit, about 30 to 60 minutes on an RTX 4060) and registers it in Ollama as `orion-local`. Approval rates per stage are in `data/distill/local_stats.json`; once a stage is reliable, only `spot_check_rate` of its answers is reviewed.
++ All of it stays on the PC, and ORION Hub can edit it while ORION runs (the files are reloaded when they change).
 
 #### Expert models on demand
 
-With `lazy_loading` (in `configs/config.pc.yaml`), every expert model can be installed but none is loaded at start: a model is loaded when a task needs it, kept in RAM up to `max_ram_gb`, and unloaded when it is the least recently used one and room is needed, or after `idle_unload_minutes`. So `local_deployment: full` runs on 16 GB RAM and 8 GB VRAM. `models_dirs` can split the models over an SSD and an HDD (searched in order). `GET /loaded` on the model server shows what is in RAM. If a model is not downloaded or fails to load, the task runs online.
+All expert models can be installed (`local_deployment: full`), but none is loaded at start (`lazy_loading`): a model is loaded when a task needs it, kept in RAM up to `max_ram_gb`, and unloaded when room is needed or after `idle_unload_minutes`. Stable Diffusion is shared by text-to-image and ControlNet and runs in fp16, and the local LLM is unloaded from the GPU before an expert model runs. `models_dirs` splits the models over an SSD and an HDD (first load about 2 to 5 s from an NVMe SSD, 20 to 40 s from an HDD). `GET /loaded` on the model server shows what is in RAM.
 
-#### Controller LLM: Claude + a local model
+#### Online fallbacks
 
-The controller LLM (task planning, model selection and the final answer) runs on Claude and on a local model served by [Ollama](https://ollama.com), chosen per request:
+A task with no downloaded local model, or whose model fails, runs online (`online`): the leading model handles images, OCR, documents and text tasks (or the local vision model when there is no subscription), Edge TTS speaks for free, and Hugging Face Inference Providers handle the rest only with `online.allow_paid: true`, because they are paid.
 
-+ **Claude** (`claude-opus-5-5`) plans the tasks and writes the final answer. Sign in with `ant auth login`, or set `ANTHROPIC_API_KEY` (or `anthropic.api_key` in the config).
-+ **The local model** (`ollama pull llama3.1:8b`, then keep `ollama serve` running) does the repetitive and token-heavy work: model selection for every task, plain conversation, and any request larger than `routing.max_claude_input_tokens`. This keeps Claude usage low.
-+ If one backend is unreachable (offline, no credentials, Ollama stopped), the other one takes over and the failed one is skipped for `routing.cooldown_seconds`.
+For a fully offline setup use `configs/config.local.yaml`. The web client reads `VITE_HUGGINGGPT_BASE_URL`, `VITE_CHAT_GPT_URL`, `VITE_CHAT_GPT_LLM`, `VITE_ASSISTANT_NAME` and `VITE_LANGUAGE` from `web/.env.local`.
 
-Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.default.yaml`: `routing.mode: claude` or `routing.mode: local` forces one backend, and `routing.stages` sets the preferred backend per stage. Remove the `routing` section to use Claude only.
-
-**Claude checks the local model, and the local model learns from Claude** (`routing.learning`):
-
-+ While the local model is not yet reliable for a stage, Claude checks every local answer for it, and replaces the answer when it is wrong.
-+ The approval rate per stage is kept in `data/distill/local_stats.json`. Once a stage has at least `min_reviews` checks with at least `target_accuracy` approved, Claude only spot-checks `spot_check_rate` of its answers.
-+ Every answer Claude writes or corrects, and every local answer Claude approves, is saved to `data/distill/<stage>.jsonl` in the chat format that fine-tuning tools for local models (Unsloth, Axolotl, LLaMA-Factory) read, so the local model can be fine-tuned on Claude's work.
-+ In `config.pc.yaml` Claude checks every local answer (`review_rate` and `spot_check_rate` at 1.0). An answer Claude could not check (weekly budget used up, offline) says so.
-
-For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.yaml`: `local_deployment: standard`, fewer candidate models, and the local LLM is unloaded from the GPU before an expert model runs. The comments at its top list the Ollama settings to use.
-
-**Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers can handle the rest (ASR, segmentation, ...), but they are paid, so they run only with `online.allow_paid: true`. Text-to-video is paid per video and also needs an entry in `online.tasks`. The assistant's name is `assistant_name: Jarvis` in the config (and `VITE_ASSISTANT_NAME` for the web client); change both to rename it. By default it decides on its own for reversible steps and asks only before irreversible ones. Start a message with `lokálně:` (or `local:`) to run that one request only on the local model. A Claude refusal is final and is not passed on to another backend. The language is set by `language: cs` (default) or `en`, for answers, speech and the web client (`VITE_LANGUAGE`). On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
-
-**Subscriptions instead of API keys** (`config.pc.yaml`, personal use on your own PC):
-
-+ `anthropic.backend: claude_code` runs Claude through Claude Code (`claude -p`) signed in with a Claude Pro/Max plan. Anthropic allows this for your own use; a product for other people must use an API key.
-+ `chatgpt` runs ChatGPT through the OpenAI Codex CLI (`codex exec`) signed in with a ChatGPT plan (`codex login`). Whether a plan (e.g. ChatGPT Go) includes Codex CLI is up to OpenAI; if it does not, JARVIS skips ChatGPT.
-+ `routing.fallback_order: [claude, chatgpt, local]`: when Claude is out of budget or at its limit, ChatGPT takes the work before the local model. Claude checks every ChatGPT and local answer it can afford.
-+ `routing.budget` paces Claude over the week: a primary share for planning and answers, a review share for checks, an even daily pace with a one-day head start, and recalibration when Claude reports the weekly limit. Usage is stored in `data/claude_budget.json`.
-
-For a fully offline setup with no cloud calls at all, use `configs/config.local.yaml` (local model only, `inference_mode: local`, no HuggingFace token needed).
-
-The web client reads `VITE_HUGGINGGPT_BASE_URL`, `VITE_CHAT_GPT_URL` and `VITE_CHAT_GPT_LLM` from `web/.env.local`; its direct chat mode defaults to the local Ollama server.
-
-Now you can access Jarvis' services by the Web API. 
+Now you can access ORION's services by the Web API. 
 
 + `/hugginggpt` --method `POST`, access the full service.
 + `/tasks` --method `POST`, access intermediate results for Stage #1.
@@ -189,7 +181,7 @@ curl --location 'http://localhost:8004/tasks' \
 
 ### For Web:
 
-We provide a user-friendly web page. After starting `awesome_chat.py` in a server mode, you can run the commands to communicate with Jarvis in your browser:
+We provide a user-friendly web page. After starting `awesome_chat.py` in a server mode, you can run the commands to communicate with ORION in your browser:
  
 - you need to install `nodejs` and `npm` first.
 - [ IMPORTANT ] if you are running the web client on another machine, you need set `http://{LAN_IP_of_the_server}:{port}/` to `HUGGINGGPT_BASE_URL` of `web/src/config/index.ts`.
@@ -224,7 +216,7 @@ docker run -it -p 7860:7860 --platform=linux/amd64 registry.hf.space/microsoft-h
 
 ### For CLI:
 
-You can also run Jarvis more easily in CLI mode:
+You can also run ORION more easily in CLI mode:
 
 ```bash
 cd server
@@ -234,31 +226,27 @@ python awesome_chat.py --config configs/config.default.yaml --mode cli
 Examples of CLI mode:
 
 ```
-Welcome to Jarvis! A collaborative system that consists of an LLM as the controller and numerous expert models as collaborative executors. Jarvis can plan tasks, schedule Hugging Face models, generate friendly responses based on your requests, and help you with many things. Please enter your request (`exit` to exit).
+Welcome to ORION! A collaborative system that consists of an LLM as the controller and numerous expert models as collaborative executors. ORION can plan tasks, schedule Hugging Face models, generate friendly responses based on your requests, and help you with many things. Please enter your request (`exit` to exit).
 [ User ]: Given a collection of image A: /examples/a.jpg, B: /examples/b.jpg, C: /examples/c.jpg, please tell me how many zebras in these picture?
-[ Jarvis ]: Based on your request, I have used several models to process the images you provided. For the image A: /examples/a.jpg, I used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text "a cat sitting on a window sill looking out". Then I used the object-detection model facebook/detr-resnet-50 to generate the image with predicted box '/images/a3dc.jpg', which contains two objects with labels 'potted plant' and 'cat'. For the image B: /examples/b.jpg, I used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text "two zebras standing in a field of dry grass". Then I used the object-detection model facebook/detr-resnet-50 to generate the image with predicted box '/images/f5df.jpg', which contains three objects with labels 'zebra'. For the image C: /examples/c.jpg, I used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text "a zebra standing in a field of tall grass". Then I used the object-detection model facebook/detr-resnet-50 to generate the image with predicted box '/images/69c7.jpg', which contains one object with label 'zebra'. Finally, I used the canny-control model canny-control to generate the image '/images/7e18.png' based on the image /examples/f.jpg. Therefore, there are four zebras in these pictures. Is there anything else I can help you with?
+[ ORION ]: Based on your request, I have used several models to process the images you provided. For the image A: /examples/a.jpg, I used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text "a cat sitting on a window sill looking out". Then I used the object-detection model facebook/detr-resnet-50 to generate the image with predicted box '/images/a3dc.jpg', which contains two objects with labels 'potted plant' and 'cat'. For the image B: /examples/b.jpg, I used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text "two zebras standing in a field of dry grass". Then I used the object-detection model facebook/detr-resnet-50 to generate the image with predicted box '/images/f5df.jpg', which contains three objects with labels 'zebra'. For the image C: /examples/c.jpg, I used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text "a zebra standing in a field of tall grass". Then I used the object-detection model facebook/detr-resnet-50 to generate the image with predicted box '/images/69c7.jpg', which contains one object with label 'zebra'. Finally, I used the canny-control model canny-control to generate the image '/images/7e18.png' based on the image /examples/f.jpg. Therefore, there are four zebras in these pictures. Is there anything else I can help you with?
 [ User ]: Please answer all the named entities in the sentence: Iron Man is a superhero appearing in American comic books published by Marvel Comics. The character was co-created by writer and editor Stan Lee, developed by scripter Larry Lieber, and designed by artists Don Heck and Jack Kirby.
-[ Jarvis ]: Sure, I understand your request. Based on the inference results of the models, I will answer your request step by step. Firstly, I used the token-classification model dslim/bert-base-NER to recognize the named entities in the sentence. The inference result is that the named entities are Iron Man, Stan Lee, Larry Lieber, Don Heck and Jack Kirby. Then, I used the question-answering model deepset/roberta-base-squad2 to answer your request. The inference result is that there is no output since the context cannot be empty. Therefore, I cannot make it. I hope this answer your request. Is there anything else I can help you with?
+[ ORION ]: Sure, I understand your request. Based on the inference results of the models, I will answer your request step by step. Firstly, I used the token-classification model dslim/bert-base-NER to recognize the named entities in the sentence. The inference result is that the named entities are Iron Man, Stan Lee, Larry Lieber, Don Heck and Jack Kirby. Then, I used the question-answering model deepset/roberta-base-squad2 to answer your request. The inference result is that there is no output since the context cannot be empty. Therefore, I cannot make it. I hope this answer your request. Is there anything else I can help you with?
 [ User ]: Please generate a canny image based on /examples/f.jpg
-[ Jarvis ]: Sure. I have generated a canny image based on /examples/f.jpg. To do this, I first used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text description of the image, which is "a herd of giraffes and zebras grazing in a field". Then I used the canny-control model to generate the canny image of the original image, which is stored in the path "/images/1ea2.png". Finally, I used the canny-text-to-image model lllyasviel/sd-controlnet-canny to generate the canny image based on the text description and the canny image, which is stored in the path "/images/ba66.png". Do you need anything else?
+[ ORION ]: Sure. I have generated a canny image based on /examples/f.jpg. To do this, I first used the image-to-text model nlpconnect/vit-gpt2-image-captioning to generate the text description of the image, which is "a herd of giraffes and zebras grazing in a field". Then I used the canny-control model to generate the canny image of the original image, which is stored in the path "/images/1ea2.png". Finally, I used the canny-text-to-image model lllyasviel/sd-controlnet-canny to generate the canny image based on the text description and the canny image, which is stored in the path "/images/ba66.png". Do you need anything else?
 ```
 
 
 ## Configuration
 
-The server-side configuration file is `server/configs/config.default.yaml`, and some parameters are presented as follows:
+The recommended configuration file is `server/configs/config.pc.yaml` (every key is commented there); `config.local.yaml` is fully offline, and `config.default.yaml` and `config.lite.yaml` are the upstream layouts with ORION's sections added. The main keys:
 
-+ `model`: LLM, currently supports `text-davinci-003`. We are working on integrating more open-source LLMs.
-+ `inference_mode`: mode of inference endpoints
-  + `local`: only use the local inference endpoints
-  + `huggingface`: only use the Hugging Face Inference Endpoints **(free of local inference endpoints)**
-  + `hybrid`: both of `local` and `huggingface`
-+ `local_deployment`: scale of locally deployed models, works under `local` or `hybrid` inference mode:
-  +  `minimal` (RAM>12GB, ControlNet only)
-  +  `standard` (RAM>16GB, ControlNet + Standard Pipelines)
-  +  `full` (RAM>42GB, All registered models)
-
-On a personal laptop, we recommend the configuration of `inference_mode: hybrid `and `local_deployment: minimal`. But the available models under this setting may be limited due to the instability of remote Hugging Face Inference Endpoints.
++ `assistant_name`, `language`: the assistant's name (ORION) and language (`cs` or `en`).
++ `subscriptions`, `primary_provider`, `routing` (`style`, `decider`, `advise_stages`, `lead_stages`, `budget`, `learning`): who does what, see [How ORION works](#how-orion-works).
++ `anthropic`, `chatgpt`, `local`: the Claude backend (`claude_code` or `api`), ChatGPT through the Codex CLI, and the local LLM server (Ollama, `model: auto`).
++ `profile`: preferences, habits, long-term memory and lessons.
++ `online`: online fallbacks for tasks without a local model (`allow_paid` for paid services).
++ `inference_mode` (`local`, `huggingface` or `hybrid`) and `local_deployment` (`minimal`, `standard` or `full`): where the expert models run and which are registered. With `lazy_loading`, `full` runs on 16 GB RAM, because models are loaded only on demand.
++ `models_dirs`, `lazy_loading`: model folders (SSD first) and on-demand loading limits.
 
 ## NVIDIA Jetson Embedded Device Support
 A [Dockerfile](./Dockerfile.jetson) is included that provides experimental support for [NVIDIA Jetson embedded devices](https://developer.nvidia.com/embedded-computing).  This image provides accelerated ffmpeg, pytorch, torchaudio, and torchvision dependencies.  To build the docker image, [ensure that the default docker runtime is set to 'nvidia'](https://github.com/NVIDIA/nvidia-docker/wiki/Advanced-topics#default-runtime).  A pre-built image is provided at https://hub.docker.com/r/toolboc/nv-jarvis.

@@ -3,7 +3,7 @@
 //   VITE_CHAT_GPT_URL=http://localhost:11434
 //   VITE_CHAT_GPT_LLM=llama3.1:8b
 //   VITE_LANGUAGE=cs   (cs = čeština, default; en = English)
-//   VITE_ASSISTANT_NAME=Jarvis   (keep equal to assistant_name in the server config)
+//   VITE_ASSISTANT_NAME=ORION   (keep equal to assistant_name in the server config)
 const HUGGINGGPT_BASE_URL = import.meta.env.VITE_HUGGINGGPT_BASE_URL || "http://localhost:8004"
 
 // Direct chat mode (double click on the setting icon) talks to an OpenAI-compatible
@@ -13,7 +13,7 @@ const CHAT_GPT_LLM = import.meta.env.VITE_CHAT_GPT_LLM || "llama3.1:8b"
 // A local server needs no API key; only api.openai.com does.
 const CHAT_GPT_NEEDS_KEY = CHAT_GPT_URL.includes("api.openai.com")
 
-const ASSISTANT_NAME: string = import.meta.env.VITE_ASSISTANT_NAME || "Jarvis"
+const ASSISTANT_NAME: string = import.meta.env.VITE_ASSISTANT_NAME || "ORION"
 const LANGUAGE: "cs" | "en" = import.meta.env.VITE_LANGUAGE === "en" ? "en" : "cs"
 
 // Texts of the web client in each language.

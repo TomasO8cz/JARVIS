@@ -1,11 +1,11 @@
-"""Download the local expert models: only the files Jarvis loads, not whole repositories.
+"""Download the local expert models: only the files ORION loads, not whole repositories.
 
     python download.py                      # into ./ (the models folder), tier from --tier
     python download.py --tier full --dir D:/jarvis-models
     python download.py --only runwayml/stable-diffusion-v1-5 openai/whisper-base --dir E:/jarvis-hdd
 
 A whole `git clone` of these repositories is well over 100 GB (every checkpoint format);
-this script takes only the safetensors (or bin) weights in the precision Jarvis uses,
+this script takes only the safetensors (or bin) weights in the precision ORION uses,
 about 30 GB for the full tier. Already downloaded files are skipped, so it can be re-run.
 """
 import argparse

@@ -5,7 +5,7 @@ against the subscription's usage limits instead of being billed to an API key.
 
 This is for personal use on your own computer: Anthropic does not allow offering
 claude.ai login or subscription limits in a product for other people. Anyone else who runs
-JARVIS should use an API key (`anthropic.backend: api`).
+ORION should use an API key (`anthropic.backend: api`).
 
 Setup: install Claude Code and run `claude` once to sign in with the Pro account.
 """

@@ -1,10 +1,10 @@
-"""What Jarvis learns about its user: preferences and habits, kept on this PC only.
+"""What ORION learns about its user: preferences and habits, kept on this PC only.
 
 After each conversation the local model (no subscription usage) reads the request and the
 answer and picks out durable preferences ("I listen to music on Spotify", "call me Tomáš")
 and things to forget ("zapomeň, že ..."), plus a one-word topic of the request. Topics are
 counted per part of the day and weekday/weekend, which gives the user's habits. Both go
-into Jarvis's instructions, so it acts the way the user wants without asking.
+into ORION's instructions, so it acts the way the user wants without asking.
 
 Everything is in data/profile.json: readable, editable, and deletable by the user.
 """
@@ -80,7 +80,7 @@ class ProfileStore:
             return None
 
     def _refresh(self):
-        """Reload when another program (e.g. Jarvis Hub) changed the file; call with the lock held."""
+        """Reload when another program (e.g. ORION Hub) changed the file; call with the lock held."""
         if self._stat(self.path) != self._mtime:
             self.data = self._load()
         if self._stat(self.memory_file) != self._memory_mtime:
@@ -223,7 +223,7 @@ class ProfileStore:
 
     # --- prompt --------------------------------------------------------------------
     def prompt(self, query=""):
-        """The part of the system instructions that says what Jarvis knows about the user,
+        """The part of the system instructions that says what ORION knows about the user,
         with the facts and earlier conversations most related to the current request."""
         if not self.enabled:
             return ""

@@ -1,4 +1,4 @@
-"""JARVIS app connectors: music, calendar, e-mail, Microsoft 365 (OneDrive, To Do, Excel),
+"""JARVIS app connectors: music, calendar, e-mail, Microsoft 365 (OneDrive, To Do, Excel, Word, PowerPoint),
 Google Workspace (Drive, Docs, Sheets, Slides) and opening apps on Windows.
 
 They plug into HuggingGPT as extra tasks. The planner (Claude, stage `parse_task`) puts the
@@ -19,6 +19,8 @@ TASKS = {
     "onedrive": "search, open, download or upload files on OneDrive",
     "todo": "list, add or complete tasks in Microsoft To Do",
     "excel": "read an Excel sheet, write a cell or add a row (file on the PC or on OneDrive)",
+    "word": "create (with content), read, open or add text to a Microsoft Word document (PC or OneDrive)",
+    "powerpoint": "create (with content), read or open a Microsoft PowerPoint presentation (PC or OneDrive)",
     "google-drive": "search, open, download or upload files on Google Drive",
     "google-sheets": "read, write, add rows to or create a Google Sheets spreadsheet",
     "google-docs": "create, read, open or add text to a Google Docs document",
@@ -77,6 +79,9 @@ class AppHub:
                 cls = {"google-drive": gw.GoogleDrive, "google-sheets": gw.GoogleSheets,
                        "google-docs": gw.GoogleDocs, "google-slides": gw.GoogleSlides}[name]
                 self._parts[name] = cls(self.settings)
+            elif name in ("word", "powerpoint"):
+                from .office_docs import PowerPoint, Word
+                self._parts[name] = (Word if name == "word" else PowerPoint)(self.settings)
             elif name == "open-app":
                 from .windows_apps import Launcher
                 self._parts[name] = Launcher(self.settings)
@@ -91,7 +96,8 @@ class AppHub:
                 'For an app task, put the user\'s whole instruction for that app, in the user\'s own words and language, '
                 'into args "text" (one task per app action; never split one app action into several tasks). '
                 "Prefer an app task over a model task whenever the request is about music, the calendar, e-mail, files, "
-                "tasks, Excel, Google Drive/Docs/Sheets/Slides or opening something on the PC.")
+                "tasks, Excel, Word, PowerPoint, Google Drive/Docs/Sheets/Slides or opening something on the PC. "
+                "When the user names Word, PowerPoint, Excel or OneDrive use the Microsoft tasks; when they name Google, use the Google tasks.")
 
     def planner_demos(self):
         demos = []

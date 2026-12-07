@@ -571,6 +571,58 @@ class LauncherTests(unittest.TestCase):
             launcher.resolve("neexistující appka xyz")
 
 
+class OfficeTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.settings = {"office": {"save_folder": self.folder, "folders": [self.folder]}}
+
+    def test_word_create_read_append_on_pc(self):
+        from apps import office_docs
+        import docx
+        word = office_docs.Word(self.settings)
+        result = word.run("", FakeLLM({"action": "create", "file": "Pozvánka", "location": None,
+                                       "content": "# Oslava\nPřijď v sobotu.\n- jídlo\n- pití"}))
+        path = os.path.join(self.folder, "Pozvánka.docx")
+        self.assertIn(path, result["generated text"])
+        styles = [(p.style.name, p.text) for p in docx.Document(path).paragraphs]
+        self.assertEqual(styles, [("Heading 1", "Oslava"), ("Normal", "Přijď v sobotu."), ("List Bullet", "jídlo"), ("List Bullet", "pití")])
+        word.run("", FakeLLM({"action": "create", "file": "Pozvánka", "content": "x"}))
+        self.assertTrue(os.path.exists(os.path.join(self.folder, "Pozvánka (1).docx")))  # never overwrites
+        word.run("", FakeLLM({"action": "append", "file": "pozvánka", "content": "S pozdravem"}))
+        read = word.run("", FakeLLM({"action": "read", "file": "Pozvánka"}))
+        self.assertIn("S pozdravem", read["generated text"])
+        self.assertEqual(len(os.listdir(os.path.join(self.folder, ".jarvis-backup"))), 1)
+
+    def test_powerpoint_create_and_read(self):
+        from apps import office_docs
+        import pptx
+        ppt = office_docs.PowerPoint(self.settings)
+        result = ppt.run("", FakeLLM({"action": "create", "file": "Výlet", "subtitle": "", "slides": [
+            {"title": "Program", "bullets": ["Sobota", "Neděle"]}, {"title": "Cena", "bullets": []},
+            {"title": "Seznam", "bullets": [str(i) for i in range(8)]}]}))
+        self.assertIn("5", result["generated text"])  # title + 4 slides (8 bullets -> 6 + 2)
+        deck = pptx.Presentation(os.path.join(self.folder, "Výlet.pptx"))
+        self.assertEqual(len(deck.slides[0].placeholders), 1)  # no empty subtitle box
+        self.assertEqual(deck.slides[2].slide_layout.name, "Title Only")
+        self.assertEqual(deck.slides[4].shapes.title.text, "Seznam (pokračování)")
+        read = ppt.run("", FakeLLM({"action": "read", "file": "výlet"}))
+        self.assertIn("2. Program | Sobota / Neděle", read["generated text"])
+
+    def test_onedrive_new_file_and_guarded_replace(self):
+        from apps import office_docs
+        files = office_docs.OfficeFiles({"microsoft": {"client_id": "x"}})
+        with mock.patch("apps.ms_auth.graph", return_value={"name": "A.docx", "webUrl": "https://x/A"}) as graph:
+            where, link = files.save_new(files.where(None), "A.docx", b"data")
+        self.assertEqual(graph.call_args.args[2], "/me/drive/root:/Jarvis/A.docx:/content")
+        self.assertEqual(graph.call_args.kwargs["params"], {"@microsoft.graph.conflictBehavior": "rename"})
+        self.assertEqual(link, "https://x/A")
+        conflict = mock.Mock(status_code=412)
+        with mock.patch("apps.ms_auth.access_token", return_value="t"), mock.patch("apps.office_docs.requests.put", return_value=conflict) as put:
+            with self.assertRaises(AppError):
+                files.replace("onedrive", {"id": "I1"}, b"new", '"etag-1"')
+        self.assertEqual(put.call_args.kwargs["headers"]["If-Match"], '"etag-1"')
+
+
 class EnglishTests(unittest.TestCase):
     """language: en -> everything the apps say is English; commands work in both languages."""
     def setUp(self):

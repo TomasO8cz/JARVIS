@@ -2,7 +2,7 @@
 
 *Česká verze: [APPS_NAVOD.md](APPS_NAVOD.md)*
 
-Jarvis can control music, your calendar (Google and Outlook), read your mail, turn spreadsheets attached to e-mails into calendar events, work with Microsoft 365 (OneDrive, To Do, Excel) and Google Workspace (Drive, Docs, Sheets, Slides), and open apps on Windows.
+Jarvis can control music, your calendar (Google and Outlook), read your mail, turn spreadsheets attached to e-mails into calendar events, work with Microsoft 365 (OneDrive, To Do, Excel, Word, PowerPoint) and Google Workspace (Drive, Docs, Sheets, Slides), and open apps on Windows.
 
 Everything is set in `server/configs/config.pc.yaml`, section `apps`. You sign in once, on your own PC, and the tokens stay in `server/data/apps` (never uploaded to GitHub).
 
@@ -27,7 +27,7 @@ pip install -r requirements.txt
 
 Jarvis only reads mail (never sends or deletes) and never deletes or shares Drive files.
 
-## 2. Microsoft 365 (Outlook mail and calendar, OneDrive, To Do, Excel online)
+## 2. Microsoft 365 (Outlook mail and calendar, OneDrive, To Do, Excel, Word, PowerPoint)
 
 1. Open https://portal.azure.com → **Microsoft Entra ID → App registrations → New registration**.
 2. Name "Jarvis", account type **Accounts in any organizational directory and personal Microsoft accounts**.
@@ -35,6 +35,8 @@ Jarvis only reads mail (never sends or deletes) and never deletes or shares Driv
 4. In **Authentication** turn on **Allow public client flows**. No client secret is needed.
 5. Copy the **Application (client) ID** into `apps.microsoft.client_id` in the config.
 6. Run `python apps_setup.py login microsoft` and allow access (Mail.Read, Calendars.ReadWrite, Files.ReadWrite, Tasks.ReadWrite).
+
+Word and PowerPoint work without signing in too: on the PC Jarvis looks for files in Documents, Desktop, Downloads and the OneDrive folder, and saves new ones to `Documents\Jarvis`. With Microsoft connected, new files go to OneDrive in the `Jarvis` folder (unless you say "on the PC").
 
 If you don't use Outlook, leave `client_id` empty and remove `microsoft` from `apps.calendar.providers` and `apps.mail.providers`. If you don't use Google, remove `google` there and set `apps.google.enabled: false`.
 
@@ -67,6 +69,7 @@ python apps_setup.py try "what's on my calendar tomorrow"
 - "any unread e-mails from the bank?"
 - "find the contract on OneDrive", "add a task buy presents by Friday", "tick off the milk task"
 - "add a row to the Excel file Expenses: today, petrol, 1200", "what's in the Budget spreadsheet?"
+- "write a party invitation in Word", "make a PowerPoint about our holiday", "what's in the document Contract?"
 - "create a Google Doc with a party invitation", "make a presentation about a trip to the mountains"
 - "open Spotify and Word"
 
@@ -76,6 +79,7 @@ python apps_setup.py try "what's on my calendar tomorrow"
 - When several events or tasks match, Jarvis asks which one you mean and changes nothing.
 - A table with more than 100 events is not imported (`apps.email_to_calendar.max_events`).
 - Automatic mail watching (`apps.email_to_calendar.watch`) is off. When on, it only handles e-mails from senders in `allowed_senders`.
+- A new Word or PowerPoint file never overwrites an existing one. Before text is added to a file on the PC, a backup is saved; a file on OneDrive is replaced only if nobody changed it in the meantime (the previous version stays in the OneDrive version history).
 - Before writing to an Excel file on the PC, a backup goes to a `.jarvis-backup` folder next to it. A workbook with charts or pictures is not edited on the PC (the library would lose them), but it is on OneDrive.
 - Text that looks like a number or date (e.g. `00123`, `1/2`) is written to Sheets and Excel online as text, exactly as given.
 - A deleted event is in the Google Calendar trash or the Outlook Deleted Items folder. Changes to Google files can be undone through Version history.

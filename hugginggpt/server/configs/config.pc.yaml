@@ -94,7 +94,7 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
   data_dir: data/apps # sign-in tokens and what JARVIS remembers (never commit this folder)
   direct_answers: true # when only apps were used, answer with what they did (no extra Claude call)
   # Remove a task to switch it off. onedrive and todo need `microsoft.client_id`; the google-* tasks need `google.enabled`.
-  tasks: [music-control, calendar, email-to-calendar, email, onedrive, todo, excel,
+  tasks: [music-control, calendar, email-to-calendar, email, onedrive, todo, excel, word, powerpoint,
           google-drive, google-sheets, google-docs, google-slides, open-app]
   google: # Gmail, Google Calendar, Drive, Docs, Sheets, Slides
     enabled: true
@@ -123,6 +123,10 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
     device_name: # empty = the active device, else this PC
   excel:
     folders: [] # where to look for Excel files on the PC; empty = Documents, Desktop, Downloads, OneDrive
+  office: # Word and PowerPoint
+    save_folder: # new files on the PC; empty = Documents\Jarvis
+    onedrive_folder: Jarvis # new files go here on OneDrive when Microsoft is connected, unless you say "na PC"
+    folders: [] # where to look for .docx/.pptx on the PC; empty = the Excel folders
   launcher:
     aliases: {} # your own names, e.g. {"hra": "C:\\Games\\Hra\\hra.exe", "bankovnictví": "https://..."}
 dev: false

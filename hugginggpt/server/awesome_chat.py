@@ -480,11 +480,12 @@ def local_self_check(stage, data, answer):
 
 # What Jarvis learns about the user's preferences and habits (user_profile.py, data/profile.json).
 from user_profile import ProfileStore
+from local_learning import last_user_text
 PROFILE = ProfileStore(config.get("profile"), logger)
 
-def profile_prompt():
+def profile_prompt(query=""):
     try:
-        return PROFILE.prompt()
+        return PROFILE.prompt(query)
     except Exception as e:
         logger.warning(f"profile: {e}")
         return ""
@@ -814,7 +815,7 @@ def unfold(tasks):
 def chitchat(messages, api_key, api_type, api_endpoint):
     data = {
         "model": LLM,
-        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION + profile_prompt()}] + [m for m in messages if m["role"] != "system"],
+        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION + profile_prompt(last_user_text(messages))}] + [m for m in messages if m["role"] != "system"],
         "api_key": api_key,
         "api_type": api_type,
         "api_endpoint": api_endpoint,
@@ -825,7 +826,7 @@ def chitchat(messages, api_key, api_type, api_endpoint):
 def parse_task(context, input, api_key, api_type, api_endpoint):
     demos_or_presteps = parse_task_demos_or_presteps
     messages = json.loads(demos_or_presteps)
-    preferences = profile_prompt()
+    preferences = profile_prompt(input)
     messages.insert(0, {"role": "system", "content": parse_task_tprompt + (
         "\nUse the following only to fill in task arguments the user leaves open:" + preferences if preferences else "")})
 
@@ -896,7 +897,7 @@ def response_results(input, results, api_key, api_type, api_endpoint):
         "processes": results
     })
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": response_results_tprompt + profile_prompt()})
+    messages.insert(0, {"role": "system", "content": response_results_tprompt + profile_prompt(input)})
     messages.append({"role": "user", "content": prompt})
     logger.debug(messages)
     data = {
@@ -1569,10 +1570,11 @@ def force_local(messages, api_type, api_endpoint):
 def learn_from_conversation(question, answer, previous="", problems=()):
     """The local model picks out preferences and habits in the background (no subscription usage)."""
     def ask_local(prompt):
+        if not config.get("local") or not is_backend_available("local"):
+            return None  # the conversation is still remembered; only the extraction is skipped
         reply = send_local_request({"messages": [{"role": "user", "content": prompt}], "temperature": 0})
         return reply if isinstance(reply, str) else None
-    if config.get("local") and is_backend_available("local"):
-        PROFILE.learn(question, answer, ask_local, previous=previous, problems=problems)
+    PROFILE.learn(question, answer, ask_local, previous=previous, problems=problems)
 
 def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
     try:

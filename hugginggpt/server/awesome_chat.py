@@ -741,8 +741,22 @@ def huggingface_model_inference(model_id, data, task):
             result = {"generated audio": f"/audios/{name}.{type}"}
     return result
 
+def free_vram_for_expert_models():
+    """On a GPU with little VRAM (e.g. 8 GB), the local LLM and an expert model such as
+    Stable Diffusion do not fit at the same time. Ask Ollama to unload the LLM before an
+    expert model runs; Ollama loads it again on the next LLM request."""
+    local_config = config.get("local") or {}
+    if not local_config.get("free_vram_for_experts") or API_TYPE not in ["auto", "local"]:
+        return
+    try:
+        requests.post(f"{local_config['endpoint'].rstrip('/')}/api/generate",
+                      json={"model": local_config.get("model") or LLM, "keep_alive": 0}, timeout=10)
+    except requests.RequestException as e:
+        logger.debug(f"could not unload the local LLM: {e}")
+
 def local_model_inference(model_id, data, task):
     task_url = f"{Model_Server}/models/{model_id}"
+    free_vram_for_expert_models()
     
     # contronlet
     if model_id.startswith("lllyasviel/sd-controlnet-"):

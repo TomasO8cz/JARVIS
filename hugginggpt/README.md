@@ -121,6 +121,8 @@ Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.de
 + Every answer Claude writes or corrects, and every local answer Claude approves, is saved to `data/distill/<stage>.jsonl` in the chat format that fine-tuning tools for local models (Unsloth, Axolotl, LLaMA-Factory) read, so the local model can be fine-tuned on Claude's work.
 + Requests larger than `max_claude_input_tokens` are not sent to Claude for checking.
 
+For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.yaml`: `local_deployment: standard`, fewer candidate models, and the local LLM is unloaded from the GPU before an expert model runs. The comments at its top list the Ollama settings to use.
+
 For a fully offline setup with no cloud calls at all, use `configs/config.local.yaml` (local model only, `inference_mode: local`, no HuggingFace token needed).
 
 The web client reads `VITE_HUGGINGGPT_BASE_URL`, `VITE_CHAT_GPT_URL` and `VITE_CHAT_GPT_LLM` from `web/.env.local`; its direct chat mode defaults to the local Ollama server.

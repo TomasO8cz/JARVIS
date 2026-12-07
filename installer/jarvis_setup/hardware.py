@@ -80,11 +80,18 @@ def vendor_of(name):
     return "other"
 
 
+def as_list(value):
+    """ConvertTo-Json in Windows PowerShell 5.1 writes a one-item array as a plain object."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def parse(raw_json, smi_csv=""):
     """Turns the PowerShell JSON and the nvidia-smi output into the hardware dict the plan uses."""
     data = json.loads(raw_json) if raw_json and raw_json.strip() else {}
     gpus = []
-    for g in data.get("gpus") or []:
+    for g in as_list(data.get("gpus")):
         name = (g.get("name") or "").strip()
         if not name or "basic display" in name.lower() or "remote" in name.lower() or "virtual" in name.lower():
             continue
@@ -95,7 +102,7 @@ def parse(raw_json, smi_csv=""):
     for row in smi:
         name, mem = row[0].strip(), row[1].strip()
         driver = row[2].strip() if len(row) > 2 else ""
-        vram = round(float(mem) / 1024, 1) if mem.replace(".", "").isdigit() else 0
+        vram = float(round(float(mem) / 1024)) if mem.replace(".", "").isdigit() else 0  # whole GB, like tiers.py
         match = next((g for g in gpus if g["vendor"] == "nvidia"), None)
         if match:
             match.update(name=name, vram_gb=vram or match["vram_gb"], driver=driver)
@@ -104,7 +111,7 @@ def parse(raw_json, smi_csv=""):
     # The best card first: NVIDIA (CUDA), then by memory.
     gpus.sort(key=lambda g: (g["vendor"] != "nvidia", -g["vram_gb"]))
     disks = []
-    for d in data.get("disks") or []:
+    for d in as_list(data.get("disks")):
         media = (d.get("media") or "Unknown").upper()
         bus = (d.get("bus") or "").upper()
         kind = "SSD" if media == "SSD" or bus == "NVME" else "HDD" if media == "HDD" else "UNKNOWN"

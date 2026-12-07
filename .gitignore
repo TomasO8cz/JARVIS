@@ -176,3 +176,12 @@ hugginggpt/server/data/apps/
 hugginggpt/server/data/modes/
 hugginggpt/server/data/pc/
 hugginggpt/server/logs/
+
+# Jarvis installer: this PC's settings, install state, web builds
+hugginggpt/server/configs/config.user.yaml
+hugginggpt/server/configs/backups/
+hugginggpt/server/data/installer/
+hugginggpt/web/dist-local/
+hugginggpt/web/.env.local
+hugginggpt/remote/config.yaml
+installer/dist/

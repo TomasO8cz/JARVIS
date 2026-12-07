@@ -54,7 +54,32 @@ CATALOG = {
     # commands and history
     "run_command": '{"command", "shell": "powershell" | "cmd"}: only when no other action fits',
     "show_log": '{"count"?: 10}: what JARVIS did on the PC',
+    # performance
+    "performance_status": "{}: current load, temperatures, disks and what the performance monitor did",
+    "set_priority": '{"name" or "pid", "priority": "below_normal" | "normal" | "above_normal" | "high"}',
+    "power_plan": '{"plan": "balanced" | "high" | "ultimate" | "power_saver"}',
+    "gpu_power_limit": '{"watts"}: NVIDIA power limit (lower = cooler and quieter)',
+    "unload_local_model": "{}: free RAM/VRAM used by the local model (it loads again when needed)",
+    "clean_temp": '{"older_than_days"?: 2}: delete temporary files',
+    # full system access (system_access: full)
+    "registry_get": '{"key": e.g. HKCU\\Software\\..., "value"?}',
+    "registry_set": '{"key", "value", "data", "type": "string" | "dword" | "qword" | "expand_string" | "multi_string"}',
+    "registry_delete": '{"key", "value"?: without value the whole key}',
+    "service_list": '{"name"?}: Windows services',
+    "service_control": '{"name", "action": "start" | "stop" | "restart"}',
+    "service_startup": '{"name", "startup": "automatic" | "manual" | "disabled"}',
+    "create_restore_point": '{"description"}',
+    "drivers_list": "{}: installed drivers and versions",
 }
+POWER_PLANS = {"balanced": "381b4222-f694-41f0-9685-ff5bb260df2e", "high": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+               "ultimate": "e9a42b02-d5df-448d-aa00-03f14749eb61", "power_saver": "a1841308-3541-4fab-bc81-f71556f20b4a"}
+# Services Windows needs to run or stay secure: never stopped or disabled.
+CRITICAL_SERVICES = {"rpcss", "dcomlaunch", "rpceptmapper", "lsm", "samss", "eventlog", "plugplay", "power", "profsvc",
+                     "schedule", "winmgmt", "cryptsvc", "bfe", "mpssvc", "windefend", "wscsvc", "securityhealthservice",
+                     "brokerinfrastructure", "systemeventsbroker", "coremessagingregistrar", "audiosrv", "audioendpointbuilder",
+                     "dhcp", "dnscache", "nsi", "lanmanworkstation", "usermanager", "staterepository", "trustedinstaller",
+                     "gpsvc", "wuauserv", "sense", "wdnissvc", "vaultsvc", "keyiso", "netlogon", "termservice"}
+SYSTEM_ACTIONS = {"registry_set", "registry_delete", "service_control", "service_startup", "install_app", "uninstall_app"}
 
 TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".ts", ".html", ".css", ".xml", ".yaml", ".yml",
             ".ini", ".cfg", ".bat", ".ps1", ".sh", ".tex", ".srt", ".toml", ".sql", ".java", ".c", ".cpp", ".h", ".cs"}
@@ -173,7 +198,8 @@ class Actions:
                   "take_screenshot": READ, "read_screen": READ, "show_log": READ, "search_apps": READ,
                   "set_volume": LOW, "mute": LOW, "set_brightness": LOW, "wifi_connect": LOW, "open_settings": LOW,
                   "set_dark_mode": LOW, "display_mode": LOW, "set_clipboard": LOW, "type_text": LOW, "start_app": LOW,
-                  "ui_task": LOW, "install_app": HIGH, "uninstall_app": HIGH}
+                  "ui_task": LOW, "install_app": HIGH, "uninstall_app": HIGH, "performance_status": READ,
+                  "unload_local_model": LOW, "create_restore_point": LOW, "drivers_list": READ}
         if action == "wifi_disconnect":
             return HIGH, tr("odpojí PC od internetu – pak nepůjde ovládat z iPhonu", "disconnects the PC – the iPhone can no longer reach it")
         return static.get(action, HIGH), ""
@@ -304,7 +330,93 @@ class Actions:
     def assess_run_command(self, step):
         if not self.commands_enabled:
             return FORBIDDEN, tr("příkazy jsou vypnuté (pc_control.commands.enabled)", "commands are switched off")
-        return classify_command(self.arg(step, "command"), self.policy.private_markers)
+        return classify_command(self.arg(step, "command"), self.policy.private_markers, self.policy.full_access)
+
+    # performance and full system access ------------------------------------------------------------
+    def assess_set_priority(self, step):
+        if self.arg(step, "priority") not in ("below_normal", "normal", "above_normal", "high", "idle"):
+            raise AppError("priority: below_normal | normal | above_normal | high")
+        for p in self.find_processes(step):
+            if (p.info.get("name") or "").lower() in PROTECTED_PROCESSES:
+                return FORBIDDEN, tr("systémový proces", "a system process")
+        return LOW, ""
+
+    def assess_power_plan(self, step):
+        if self.arg(step, "plan") not in POWER_PLANS:
+            raise AppError("plan: " + " | ".join(POWER_PLANS))
+        return LOW, ""
+
+    def assess_gpu_power_limit(self, step):
+        int(self.arg(step, "watts"))
+        return LOW, ""
+
+    def assess_clean_temp(self, step):
+        return HIGH, tr("trvale smaže dočasné soubory", "permanently deletes temporary files")
+
+    def reg_scope(self, key):
+        k = fold(key).replace("/", "\\").replace("hkey_current_user", "hkcu").replace("hkey_local_machine", "hklm")
+        k = k.replace("hkcu:", "hkcu").replace("hklm:", "hklm")
+        if k.startswith("hklm\\sam") or k.startswith("hklm\\security"):
+            return "secret"
+        return "user" if k.startswith("hkcu") else "system"
+
+    def assess_registry_get(self, step):
+        return (FORBIDDEN, tr("hesla a klíče Windows", "Windows passwords and keys")) if self.reg_scope(self.arg(step, "key")) == "secret" else (READ, "")
+
+    def assess_registry_set(self, step):
+        key = self.arg(step, "key")
+        self.arg(step, "value")
+        scope = self.reg_scope(key)
+        if scope == "user":
+            return LOW, ""
+        if scope == "secret" or not self.policy.full_access:
+            return FORBIDDEN, tr("systémový registr – povolí ho plný přístup (system_access: full)", "system registry – needs full access (system_access: full)")
+        if fold(key).replace("hkey_local_machine", "hklm").replace("hklm:", "hklm").startswith("hklm\\system"):
+            return HIGH, tr("nastavení spouštění Windows (předtím udělám bod obnovení)", "Windows startup settings (a restore point is made first)")
+        return LOW, ""
+
+    def assess_registry_delete(self, step):
+        risk = self.assess_registry_set(dict(step, args=dict(step["args"], value=step["args"].get("value") or "-")))
+        if risk[0] == LOW and not step["args"].get("value") and self.reg_scope(step["args"]["key"]) != "user":
+            return HIGH, tr("maže celý klíč systémového registru", "deletes a whole system registry key")
+        return risk
+
+    def assess_service_list(self, step):
+        return READ, ""
+
+    def _service_risk(self, step, stopping):
+        name = fold(self.arg(step, "name"))
+        if not self.policy.full_access:
+            return FORBIDDEN, tr("služby Windows – povolí je plný přístup (system_access: full)", "Windows services – need full access")
+        if stopping and name in CRITICAL_SERVICES:
+            return FORBIDDEN, tr(f"služba {name} je pro Windows nezbytná", f"the service {name} is essential for Windows")
+        return LOW, ""
+
+    def assess_service_control(self, step):
+        if self.arg(step, "action") not in ("start", "stop", "restart"):
+            raise AppError("action: start | stop | restart")
+        return self._service_risk(step, step["args"]["action"] != "start")
+
+    def assess_service_startup(self, step):
+        if self.arg(step, "startup") not in ("automatic", "manual", "disabled"):
+            raise AppError("startup: automatic | manual | disabled")
+        return self._service_risk(step, step["args"]["startup"] == "disabled")
+
+    def is_system_change(self, step):
+        """A change of Windows itself: a restore point is made before it (system_access: full)."""
+        a, args = step.get("action"), step.get("args") or {}
+        if a in SYSTEM_ACTIONS:
+            return a not in ("registry_set", "registry_delete") or self.reg_scope(args.get("key", "")) != "user"
+        if a == "run_command":
+            from .policy import _ADMIN_RE
+            return any(p.search(str(args.get("command", "")).lower()) for p in _ADMIN_RE)
+        for k in ("path", "source", "destination", "folder"):
+            if args.get(k) and self.policy.is_system(self.path(args[k])):
+                return True
+        paths = args.get("paths")
+        if paths:
+            return any(self.policy.is_system(self.path(p)) for p in ([paths] if isinstance(paths, str) else paths))
+        return False
 
     def assess_set_volume(self, step):
         int(self.arg(step, "level"))
@@ -784,6 +896,9 @@ class Actions:
         return {"text": tr(f"Stisknuto {args['keys']}.", f"Pressed {args['keys']}.")}
 
     def do_ui_task(self, args, batch, ctx):
+        if (ctx.get("monitor") is not None and (ctx["monitor"].mode_signal() or {}).get("game")):
+            raise AppError(tr("Teď hraješ – myší a klávesnicí do hry nesahám. Řekni mi to po hře, nebo vypni herní režim.",
+                              "You are gaming – I won't take over mouse and keyboard now. Ask me after the game or turn game mode off."))
         if self.screen_agent is None:
             raise AppError(tr("Ovládání aplikací přes obrazovku je vypnuté.", "Operating apps through the screen is off."))
         return self.screen_agent.run(str(args["goal"]), batch, ctx)
@@ -804,6 +919,146 @@ class Actions:
             return {"text": tr("Zatím jsem na PC nic nedělal.", "I haven't done anything on the PC yet.")}
         lines = [f"{e['time'][5:16].replace('T', ' ')} {e.get('status', '')}: {e.get('summary') or e.get('action')}" for e in entries]
         return {"text": "\n".join(lines)}
+
+    # performance --------------------------------------------------------------------------------------
+    def do_performance_status(self, args, batch, ctx):
+        monitor = ctx.get("monitor")
+        if monitor is not None and monitor.last:
+            return {"text": monitor.status_text()}
+        return self.do_system_info(args, batch, ctx)
+
+    def do_set_priority(self, args, batch, ctx):
+        undo, names = [], []
+        for p in self.find_processes({"args": args}):
+            if (p.info.get("name") or "").lower() in PROTECTED_PROCESSES:
+                continue
+            old = self.system.get_priority(p.pid)
+            self.system.set_priority(p.pid, args["priority"])
+            undo.append({"type": "priority", "pid": p.pid, "priority": old})
+            names.append(p.info.get("name"))
+        return {"text": tr(f"Priorita {args['priority']}: {', '.join(sorted(set(names)))}.", f"Priority {args['priority']}: {', '.join(sorted(set(names)))}."), "undo": undo}
+
+    def do_power_plan(self, args, batch, ctx):
+        old = self.system.active_power_plan()
+        guid = POWER_PLANS[args["plan"]]
+        if old == guid:
+            return {"text": tr(f"Režim napájení už je {args['plan']}.", f"The power plan already is {args['plan']}.")}
+        if guid not in self.system.power_plans():
+            raise AppError(tr(f"Režim napájení {args['plan']} v tomto PC není.", f"This PC has no {args['plan']} power plan."))
+        self.system.set_power_plan(guid)
+        return {"text": tr(f"Režim napájení: {args['plan']}.", f"Power plan: {args['plan']}."), "undo": [{"type": "power_plan", "guid": old}] if old else []}
+
+    def do_gpu_power_limit(self, args, batch, ctx):
+        stats = self.system.gpu_stats() or {}
+        old = stats.get("power_limit_w")
+        self.system.set_gpu_power_limit(int(args["watts"]))
+        return {"text": tr(f"Limit výkonu grafiky {int(args['watts'])} W.", f"GPU power limit {int(args['watts'])} W."),
+                "undo": [{"type": "gpu_power_limit", "watts": old}] if old else []}
+
+    def do_unload_local_model(self, args, batch, ctx):
+        import requests
+        url = (self.settings.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
+        try:
+            loaded = requests.get(f"{url}/api/ps", timeout=5).json().get("models") or []
+        except Exception:
+            return {"text": tr("Lokální model neběží.", "The local model is not running.")}
+        for m in loaded:
+            requests.post(f"{url}/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=15)
+        names = ", ".join(m["name"] for m in loaded)
+        return {"text": tr(f"Uvolněno: {names}." if loaded else "Žádný model nebyl načtený.", f"Unloaded: {names}." if loaded else "No model was loaded.")}
+
+    def do_clean_temp(self, args, batch, ctx):
+        import tempfile
+        limit = time.time() - float(args.get("older_than_days") or 2) * 86400
+        roots = {tempfile.gettempdir(), os.path.expandvars(r"%LOCALAPPDATA%\Temp")}
+        freed = count = 0
+        for root in roots:
+            if not os.path.isdir(root):
+                continue
+            for dirpath, dirs, files in os.walk(root, topdown=False):
+                for f in files:
+                    path = os.path.join(dirpath, f)
+                    try:
+                        st = os.stat(path)
+                        if st.st_mtime < limit:
+                            os.remove(path)
+                            freed += st.st_size
+                            count += 1
+                    except OSError:
+                        continue  # in use
+                for d in dirs:
+                    try:
+                        os.rmdir(os.path.join(dirpath, d))
+                    except OSError:
+                        pass
+        return {"text": tr(f"Smazáno {count} dočasných souborů, uvolněno {human_size(freed)}.", f"Deleted {count} temp files, freed {human_size(freed)}.")}
+
+    # full system access ------------------------------------------------------------------------------
+    def do_registry_get(self, args, batch, ctx):
+        result = self.system.registry_get(args["key"], args.get("value"))
+        if result is None:
+            return {"text": tr("V registru to není.", "Not in the registry.")}
+        if isinstance(result, dict):
+            return {"text": "\n".join(f"{k or '(výchozí)'} = {v}" for k, v in list(result.items())[:100]) or tr("(prázdný klíč)", "(empty key)")}
+        return {"text": f"{args['value']} = {result[0]} ({result[1]})"}
+
+    def do_registry_set(self, args, batch, ctx):
+        key, value = args["key"], args["value"]
+        old = self.system.registry_get(key, value)
+        self.system.registry_set(key, value, args["data"], args.get("type") or "string")
+        return {"text": tr(f"Registr: {key}\\{value} = {args['data']}", f"Registry: {key}\\{value} = {args['data']}"),
+                "undo": [{"type": "registry_value", "key": key, "value": value, "old": list(old) if old else None}]}
+
+    def do_registry_delete(self, args, batch, ctx):
+        key, value = args["key"], args.get("value")
+        backup = self.journal.trash_path(batch, "registry.reg")
+        self.system.registry_export(key, backup)
+        if value:
+            old = self.system.registry_get(key, value)
+            self.system.registry_delete_value(key, value)
+            undo = [{"type": "registry_value", "key": key, "value": value, "old": list(old) if old else None}]
+        else:
+            self.system.registry_delete_key(key)
+            undo = [{"type": "registry_import", "path": backup}]
+        return {"text": tr(f"Smazáno z registru (záloha {backup}).", f"Deleted from the registry (backup {backup})."), "undo": undo}
+
+    def do_service_list(self, args, batch, ctx):
+        services = self.system.services(args.get("name"))
+        lines = [f"{s['display_name']} ({s['name']}): {s['status']}, {s['start_type']}" for s in services[:60]]
+        return {"text": "\n".join(lines) or tr("Žádná taková služba.", "No such service.")}
+
+    def _service(self, name):
+        found = [s for s in self.system.services(name) if fold(s["name"]) == fold(name) or fold(s["display_name"]) == fold(name)]
+        if not found:
+            found = self.system.services(name)
+        if len(found) != 1:
+            raise AppError(tr(f"Služba „{name}“: nalezeno {len(found)}, upřesni název.", f"Service \"{name}\": {len(found)} found, be more specific."))
+        return found[0]
+
+    def do_service_control(self, args, batch, ctx):
+        s = self._service(args["name"])
+        if fold(s["name"]) in CRITICAL_SERVICES and args["action"] != "start":
+            raise AppError(tr("Tuhle službu Windows potřebují.", "Windows needs this service."))
+        was_running = s["status"] == "running"
+        self.system.service_control(s["name"], args["action"])
+        undo = [{"type": "service_state", "name": s["name"], "running": was_running}] if args["action"] != "restart" else []
+        return {"text": tr(f"Služba {s['display_name']}: {args['action']}.", f"Service {s['display_name']}: {args['action']}."), "undo": undo}
+
+    def do_service_startup(self, args, batch, ctx):
+        s = self._service(args["name"])
+        if fold(s["name"]) in CRITICAL_SERVICES and args["startup"] == "disabled":
+            raise AppError(tr("Tuhle službu Windows potřebují.", "Windows needs this service."))
+        old = s["start_type"]
+        self.system.service_startup(s["name"], args["startup"])
+        return {"text": tr(f"Služba {s['display_name']} se spouští: {args['startup']}.", f"Service {s['display_name']} starts: {args['startup']}."),
+                "undo": [{"type": "service_startup", "name": s["name"], "startup": old}]}
+
+    def do_create_restore_point(self, args, batch, ctx):
+        self.system.create_restore_point(str(args.get("description") or "Jarvis"))
+        return {"text": tr("Bod obnovení vytvořen.", "Restore point created.")}
+
+    def do_drivers_list(self, args, batch, ctx):
+        return {"text": self.system.drivers().strip()[:4000]}
 
     # --- undo ---------------------------------------------------------------------------------------
     def undo(self, item):
@@ -854,6 +1109,36 @@ class Actions:
         if t == "start":
             self.system.open(item["exe"])
             return tr(f"znovu spuštěno {os.path.basename(item['exe'])}", f"started {os.path.basename(item['exe'])} again")
+        if t == "priority":
+            try:
+                self.system.set_priority(item["pid"], item["priority"])
+            except Exception:
+                return tr("program už neběží", "the program is no longer running")
+            return tr(f"priorita zpět na {item['priority']}", f"priority back to {item['priority']}")
+        if t == "power_plan":
+            self.system.set_power_plan(item["guid"])
+            return tr("režim napájení vrácen", "power plan restored")
+        if t == "gpu_power_limit":
+            self.system.set_gpu_power_limit(int(item["watts"]))
+            return tr(f"limit grafiky zpět na {int(item['watts'])} W", f"GPU limit back to {int(item['watts'])} W")
+        if t == "registry_value":
+            if item["old"] is None:
+                try:
+                    self.system.registry_delete_value(item["key"], item["value"])
+                except FileNotFoundError:
+                    pass
+            else:
+                self.system.registry_set(item["key"], item["value"], item["old"][0], item["old"][1])
+            return tr(f"registr {item['value']} vrácen", f"registry {item['value']} restored")
+        if t == "registry_import":
+            self.system.registry_import(item["path"])
+            return tr("klíč registru obnoven ze zálohy", "registry key restored from the backup")
+        if t == "service_state":
+            self.system.service_control(item["name"], "start" if item["running"] else "stop")
+            return tr(f"služba {item['name']} vrácena", f"service {item['name']} restored")
+        if t == "service_startup":
+            self.system.service_startup(item["name"], {"auto": "automatic"}.get(item["startup"], item["startup"]))
+            return tr(f"spouštění služby {item['name']} vráceno", f"startup of {item['name']} restored")
         if t == "uninstall":
             return tr(f"{item['name']} odinstaluj příkazem „odinstaluj {item['name']}“ (potvrzuje se)",
                       f"uninstall {item['name']} with \"uninstall {item['name']}\" (needs a confirmation)")

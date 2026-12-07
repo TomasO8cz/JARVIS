@@ -72,6 +72,14 @@ def main():
     check("PowerShell", lambda: s.run_command("Get-Date -Format 'dd.MM.yyyy HH:mm'", timeout=30)[1].strip())
     check("winget", lambda: s.winget(["--version"], timeout=30)[1].strip())
 
+    check("Režimy napájení (powercfg)", lambda: ", ".join(p["name"] + (" *" if p["active"] else "") for p in s.power_plans().values()))
+    check("Grafika – teplota, VRAM, škrcení", lambda: s.gpu_stats())
+    check("Teplota procesoru (LibreHardwareMonitor)", lambda: s.cpu_temperature() or "není k dispozici – spusť LibreHardwareMonitor")
+    check("Neodpovídající okna", lambda: s.hung_windows() or "žádná")
+    check("Registr (čtení)", lambda: s.registry_get(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme"))
+    check("Služby (psutil)", lambda: f"{len(s.services())} služeb")
+    check("Priorita procesu", lambda: s.get_priority(os.getpid()))
+
     def processes():
         import psutil
         return f"{len(psutil.pids())} procesů"

@@ -49,6 +49,10 @@ The Claude app itself cannot be extended or enlarged: the connector is just your
 
 Not possible: PocketPal does not show images JARVIS creates (use the web app or Claude); JARVIS using the phone's model needs PocketPal Plus' Local API server, which iOS suspends in the background, so it is not a reliable fallback.
 
+## Renaming the assistant
+
+Set `assistant_name: Friday` in `remote/config.yaml` and restart `jarvis_mcp.py`. The name then shows in the Claude connector, the sign-in page, the web app (title, greeting, home-screen icon; no rebuild needed) and in PocketPal as model `friday`; `jarvis` keeps working.
+
 ## Security
 
 - Only port 8010 (this connector) is public. JARVIS (8004), the models (8005) and Ollama stay on the PC. Never publish 8004: the JARVIS server has no sign-in.

@@ -29,6 +29,7 @@ def _error(message: str, status: int, kind: str = "invalid_request_error") -> JS
 
 def register(mcp, provider: OwnerOAuthProvider, *, jarvis_url: str, ollama_url: str, ollama_model: str,
              timeout: float, jarvis_model: str = "jarvis") -> None:
+    jarvis_models = {jarvis_model, "jarvis"}  # "jarvis" keeps working after a rename
 
     def authorized(request: Request) -> bool:
         auth = request.headers.get("authorization", "")
@@ -73,7 +74,7 @@ def register(mcp, provider: OwnerOAuthProvider, *, jarvis_url: str, ollama_url: 
         created = int(time.time())
         cid = f"chatcmpl-{uuid.uuid4().hex}"
 
-        if model == jarvis_model:
+        if model in jarvis_models:
             try:
                 async with httpx.AsyncClient(timeout=timeout) as client:
                     r = await client.post(f"{jarvis_url}/hugginggpt",

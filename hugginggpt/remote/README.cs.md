@@ -60,6 +60,10 @@ PocketPal umí kromě modelů v telefonu připojit i vzdálený OpenAI-kompatibi
 
 Co nejde: PocketPal nevidí obrázky, které JARVIS vytvoří (uvidíš jen cestu k souboru; obrázky ukáže web nebo aplikace Claude). Opačný směr, kdy by JARVIS na PC používal model z telefonu, PocketPal umí jen s placeným „Local API serverem“ (Plus) a iOS ho na pozadí uspává, takže to jako spolehlivou zálohu nedoporučuju. Do aplikace Claude PocketPal propojit nejde.
 
+## Změna jména asistenta
+
+V `remote/config.yaml` nastav `assistant_name: Pepa` (nebo jiné jméno) a restartuj `jarvis_mcp.py`. Nové jméno se ukáže v konektoru pro Claude, na přihlašovací stránce, ve webu (titulek, pozdrav, ikona na ploše; web není potřeba znovu sestavovat) a v PocketPalu jako model `pepa`. Starý název modelu `jarvis` funguje dál. Konektor v aplikaci Claude si nový název převezme po odpojení a novém připojení. Ikonu na ploše přidej znovu, aby měla nový název.
+
 ## Bezpečnost
 
 - Ven je vidět **jen port 8010** s tímto serverem. JARVIS (8004), modely (8005) a Ollama zůstávají jen na PC. Nikdy nedávej do Funnelu port 8004: JARVIS server nemá přihlášení.

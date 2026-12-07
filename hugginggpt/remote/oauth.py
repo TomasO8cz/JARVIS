@@ -86,9 +86,11 @@ class OwnerOAuthProvider:
 
     def __init__(self, state_file: Path, public_url: str, *, allow_loopback: bool = True,
                  max_failed_logins: int = 5, lockout_minutes: int = 15, refresh_token_days: int = 30,
-                 language: str = "cs"):
+                 language: str = "cs", assistant_name: str = "JARVIS"):
         self.lang = language if language in TEXTS else "cs"
-        self.t = TEXTS[self.lang]
+        self.name = assistant_name
+        # the assistant's name is configurable (`assistant_name`); texts use it in nominative only
+        self.t = {k: v.replace("JARVIS", assistant_name) for k, v in TEXTS[self.lang].items()}
         self.state_file = state_file
         self.public_url = public_url.rstrip("/")
         self.allow_loopback = allow_loopback
@@ -238,7 +240,7 @@ class OwnerOAuthProvider:
             pending = self._pending.get(request_id)
             if not pending:
                 return HTMLResponse(self._msg("expired_title", "expired"), 400)
-            return HTMLResponse(_login_form(self.lang, request_id, pending), headers=_NO_FRAME)
+            return HTMLResponse(_login_form(self.lang, self.t, self.name, request_id, pending), headers=_NO_FRAME)
 
         form = await request.form()
         request_id = str(form.get("request", ""))
@@ -251,7 +253,7 @@ class OwnerOAuthProvider:
                 return HTMLResponse(self._msg("locked_title", "locked"), 429)
             if not check_password(password, self.state["password"]):
                 self._failed.append(time.time())
-                return HTMLResponse(_login_form(self.lang, request_id, pending, error=True), 401, headers=_NO_FRAME)
+                return HTMLResponse(_login_form(self.lang, self.t, self.name, request_id, pending, error=True), 401, headers=_NO_FRAME)
             self._failed.clear()
             del self._pending[request_id]
             params: AuthorizationParams = pending["params"]
@@ -326,12 +328,12 @@ TEXTS = {
         "expired": "Přihlášení vypršelo. Zkuste konektor v Claude připojit znovu.",
         "locked_title": "Zamčeno",
         "locked": "Příliš mnoho špatných hesel. Zkuste to znovu za několik minut.",
-        "wants": "chce ovládat JARVIS na tomto PC.",
+        "wants": "chce ovládat asistenta JARVIS na tomto PC.",
         "return_to": "Po přihlášení se vrátíte na:",
         "wrong": "Špatné heslo.",
-        "placeholder": "Heslo k JARVISovi",
+        "placeholder": "Heslo (JARVIS)",
         "allow": "Povolit",
-        "only_claude": "K tomuto serveru JARVIS se mohou připojit jen aplikace Claude.",
+        "only_claude": "K tomuto serveru (JARVIS) se mohou připojit jen aplikace Claude.",
         "no_password": "Není nastavené heslo. Spusťte: python jarvis_mcp.py --set-password",
     },
     "en": {
@@ -363,14 +365,13 @@ button{{width:100%;font-size:18px;padding:12px;border:0;border-radius:10px;backg
 .err{{color:#b00020}} .muted{{color:#666;font-size:14px}}</style></head><body><h1>{html.escape(title)}</h1>{body}</body></html>"""
 
 
-def _login_form(lang: str, request_id: str, pending: dict, error: bool = False) -> str:
-    t = TEXTS[lang]
+def _login_form(lang: str, t: dict, title: str, request_id: str, pending: dict, error: bool = False) -> str:
     params: AuthorizationParams = pending["params"]
     host = urlparse(str(params.redirect_uri)).hostname or "?"
     name = pending.get("client_name") or "Claude"
     err = f'<p class="err">{t["wrong"]}</p>' if error else ""
-    return _page(lang, "JARVIS", f"""<p><b>{html.escape(name)}</b> {t["wants"]}</p>
+    return _page(lang, title, f"""<p><b>{html.escape(name)}</b> {html.escape(t["wants"])}</p>
 <p class="muted">{t["return_to"]} <b>{html.escape(host)}</b></p>{err}
 <form method="post" action="/login"><input type="hidden" name="request" value="{html.escape(request_id)}">
-<input type="password" name="password" placeholder="{t["placeholder"]}" autocomplete="current-password" autofocus required>
+<input type="password" name="password" placeholder="{html.escape(t["placeholder"])}" autocomplete="current-password" autofocus required>
 <button type="submit">{t["allow"]}</button></form>""")

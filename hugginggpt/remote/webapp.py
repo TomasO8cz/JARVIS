@@ -31,9 +31,9 @@ HEADERS = {"Content-Security-Policy": CSP, "X-Frame-Options": "DENY", "Referrer-
 MEDIA_DIRS = ("images", "audios", "videos")
 
 TEXTS = {
-    "cs": {"title": "JARVIS", "intro": "Přihlášení do webu JARVISe na tomto PC.", "password": "Heslo k JARVISovi",
+    "cs": {"title": "JARVIS", "intro": "Přihlášení do webu asistenta JARVIS na tomto PC.", "password": "Heslo (JARVIS)",
            "login": "Přihlásit", "wrong": "Špatné heslo.", "locked": "Příliš mnoho špatných hesel. Zkuste to za pár minut.",
-           "not_built": "Web JARVISe není sestavený. Na PC spusť v hugginggpt/web: npm install a npm run build:phone",
+           "not_built": "Web asistenta JARVIS není sestavený. Na PC spusť v hugginggpt/web: npm install a npm run build:phone",
            "signed_out": "Odhlášeno."},
     "en": {"title": "JARVIS", "intro": "Sign in to the JARVIS web app on this PC.", "password": "JARVIS password",
            "login": "Sign in", "wrong": "Wrong password.", "locked": "Too many wrong passwords. Try again in a few minutes.",
@@ -43,8 +43,10 @@ TEXTS = {
 
 
 def register(mcp, provider: OwnerOAuthProvider, *, public_url: str, dist_dir: Path, public_dir: Path,
-             jarvis_url: str, ollama_url: str, ollama_model: str, timeout: float, lang: str) -> None:
-    t = TEXTS.get(lang, TEXTS["cs"])
+             jarvis_url: str, ollama_url: str, ollama_model: str, timeout: float, lang: str,
+             assistant_name: str = "JARVIS") -> None:
+    t = {k: v.replace("JARVIS", assistant_name) for k, v in TEXTS.get(lang, TEXTS["cs"]).items()}
+    safe_name = html.escape(assistant_name, quote=True)
     secure = public_url.startswith("https://")
     origin = f"{urlparse(public_url).scheme}://{urlparse(public_url).netloc}"
 
@@ -59,7 +61,7 @@ def register(mcp, provider: OwnerOAuthProvider, *, public_url: str, dist_dir: Pa
     def login_form(error: str = "", status: int = 200) -> HTMLResponse:
         err = f'<p class="err">{html.escape(error)}</p>' if error else ""
         body = f"""<p>{t["intro"]}</p>{err}<form method="post" action="/app/login">
-<input type="password" name="password" placeholder="{t["password"]}" autocomplete="current-password" autofocus required>
+<input type="password" name="password" placeholder="{html.escape(t["password"])}" autocomplete="current-password" autofocus required>
 <button type="submit">{t["login"]}</button></form>"""
         return HTMLResponse(_page(lang, t["title"], body), status, headers={**HEADERS, "Cache-Control": "no-store"})
 
@@ -169,5 +171,16 @@ def register(mcp, provider: OwnerOAuthProvider, *, public_url: str, dist_dir: Pa
         headers["Cache-Control"] = "no-cache" if is_shell or target.name == "index.html" else "private, max-age=86400"
         media_type = mimetypes.guess_type(target.name)[0]
         if target.suffix == ".webmanifest":
-            media_type = "application/manifest+json"
+            # the home-screen name follows `assistant_name`
+            manifest = json.loads(target.read_text(encoding="utf-8"))
+            manifest["name"] = manifest["short_name"] = assistant_name
+            return Response(json.dumps(manifest, ensure_ascii=False), headers=headers,
+                            media_type="application/manifest+json")
+        if target.name == "index.html":
+            # the app reads its name from <meta name="assistant-name">, so renaming needs no rebuild
+            page = target.read_text(encoding="utf-8")
+            page = page.replace("<title>JARVIS</title>", f"<title>{safe_name}</title>")
+            page = page.replace('content="JARVIS"', f'content="{safe_name}"')
+            page = page.replace("<head>", f'<head>\n    <meta name="assistant-name" content="{safe_name}" />', 1)
+            return HTMLResponse(page, headers=headers)
         return FileResponse(target, headers=headers, media_type=media_type)

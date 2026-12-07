@@ -42,7 +42,7 @@ MESSAGES = {
             "Tento konektor ovládá JARVIS na Tomášově PC (Windows, RTX 4060). JARVIS plánuje úlohy přes Claude, "
             "ChatGPT a lokální model a spouští expertní modely (obrázky, řeč, OCR, ...). "
             "Pro úlohy s obrázky, zvukem a modely použij ask_jarvis, pro rychlé otázky bez Clauda ask_local_model, "
-            "pro stav PC jarvis_status a pro akce na PC run_pc_action. Odpovědi lokálního modelu a JARVISe zkontroluj "
+            "pro stav PC jarvis_status a pro akce na PC run_pc_action. Odpovědi lokálního modelu a asistenta JARVIS zkontroluj "
             "a oprav, než je předáš. Odpovídej česky, pokud uživatel nepíše jinak."
         ),
         "jarvis_down": "JARVIS na PC neběží nebo neodpovídá ({error}). Spusť na PC: "
@@ -55,7 +55,7 @@ MESSAGES = {
         "no_actions": "Na PC nejsou povolené žádné akce (sekce actions v remote/config.yaml).",
         "action_done": "Akce „{name}“ spuštěna.",
         "action_failed": "Akci „{name}“ se nepodařilo spustit: {error}",
-        "bad_path": "Soubor musí být ve složce JARVISe public/ (např. /images/abc.jpg).",
+        "bad_path": "Soubor musí být ve složce public/ asistenta JARVIS (např. /images/abc.jpg).",
         "not_found": "Soubor {path} neexistuje.",
         "too_big": "Soubor má {size} MB, víc než limit {limit} MB.",
         "audio_saved": "Zvuk je uložený na PC: {path}",
@@ -102,7 +102,9 @@ def load_config(path: Path) -> dict:
 def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
     lang = config.get("language", "cs")
     lang = lang if lang in MESSAGES else "cs"
-    m = MESSAGES[lang]
+    name = str(config.get("assistant_name") or "JARVIS").strip()[:40]
+    # the assistant's name is configurable; messages use it in nominative only
+    m = {k: v.replace("JARVIS", name) for k, v in MESSAGES[lang].items()}
     public_url = str(config.get("public_url") or "").rstrip("/")
     if not public_url.startswith("https://") and not public_url.startswith("http://127.0.0.1"):
         sys.exit("public_url in config.yaml must be the https:// address of the tunnel (see README.cs.md)")
@@ -123,10 +125,10 @@ def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
         max_failed_logins=int(sec.get("max_failed_logins", 5)),
         lockout_minutes=int(sec.get("lockout_minutes", 15)),
         refresh_token_days=int(sec.get("refresh_token_days", 30)),
-        language=lang)
+        language=lang, assistant_name=name)
 
     mcp = MCPServer(
-        name="JARVIS", title="JARVIS", version="1.0.0", instructions=m["instructions"],
+        name=name, title=name, version="1.0.0", instructions=m["instructions"],
         auth_server_provider=provider,
         auth=AuthSettings(
             issuer_url=public_url,
@@ -152,11 +154,12 @@ def build(config: dict) -> tuple[MCPServer, OwnerOAuthProvider, dict]:
         webapp.register(mcp, provider, public_url=public_url,
                         dist_dir=(HERE / web.get("dist_dir", "../web/dist")).resolve(), public_dir=public_dir,
                         jarvis_url=jarvis_url, ollama_url=ollama_url, ollama_model=ollama_model,
-                        timeout=timeout, lang=lang)
+                        timeout=timeout, lang=lang, assistant_name=name)
 
     if (config.get("openai_api") or {}).get("enabled", True):
         openai_api.register(mcp, provider, jarvis_url=jarvis_url, ollama_url=ollama_url,
-                            ollama_model=ollama_model, timeout=timeout)
+                            ollama_model=ollama_model, timeout=timeout,
+                            jarvis_model=re.sub(r"[^a-z0-9._-]+", "-", name.lower()).strip("-") or "jarvis")
 
     def public_file(path: str) -> Path | None:
         rel = path.strip().lstrip("/")

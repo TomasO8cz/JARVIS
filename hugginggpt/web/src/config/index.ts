@@ -12,6 +12,12 @@ const CHAT_GPT_LLM = import.meta.env.VITE_CHAT_GPT_LLM || "llama3.1:8b"
 // A local server needs no API key; only api.openai.com does.
 const CHAT_GPT_NEEDS_KEY = CHAT_GPT_URL.includes("api.openai.com")
 
+// The assistant's name: set by the server (hugginggpt/remote, `assistant_name`) in
+// <meta name="assistant-name">, else VITE_ASSISTANT_NAME, else JARVIS.
+const ASSISTANT_NAME: string =
+  document.querySelector<HTMLMetaElement>('meta[name="assistant-name"]')?.content ||
+  import.meta.env.VITE_ASSISTANT_NAME || "JARVIS"
+
 const LANGUAGE: "cs" | "en" = import.meta.env.VITE_LANGUAGE === "en" ? "en" : "cs"
 
 // Texts of the web client in each language.
@@ -19,7 +25,7 @@ const TEXTS = {
   cs: {
     inputPlaceholder: "Napiš zprávu",
     illegalKey: "Neplatný API klíč",
-    greeting: "Ahoj, jsem Jarvis. Plánuje mě Claude, pomáhá mi lokální model a k dispozici mám desítky modelů na text, obrázky a zvuk. Co pro tebe můžu udělat?",
+    greeting: `Ahoj, jsem ${ASSISTANT_NAME}. Plánuje mě Claude, pomáhá mi lokální model a k dispozici mám desítky modelů na text, obrázky a zvuk. Co pro tebe můžu udělat?`,
     chatGreeting: "Ahoj, jsem tvůj lokální asistent. S čím ti můžu pomoct?",
     submit: "Odeslat",
     save: "Uložit",
@@ -27,11 +33,11 @@ const TEXTS = {
   en: {
     inputPlaceholder: "Input your message",
     illegalKey: "Illegal API Key",
-    greeting: "Hi, I am Jarvis. Claude plans my work, a local model helps me, and I have dozens of models for text, images and audio. What can I do for you?",
+    greeting: `Hi, I am ${ASSISTANT_NAME}. Claude plans my work, a local model helps me, and I have dozens of models for text, images and audio. What can I do for you?`,
     chatGreeting: "Hi, I am your local assistant. How can I help you?",
     submit: "Submit",
     save: "Save",
   },
 }[LANGUAGE]
 
-export {HUGGINGGPT_BASE_URL, CHAT_GPT_URL, CHAT_GPT_LLM, CHAT_GPT_NEEDS_KEY, LANGUAGE, TEXTS}
+export {ASSISTANT_NAME, HUGGINGGPT_BASE_URL, CHAT_GPT_URL, CHAT_GPT_LLM, CHAT_GPT_NEEDS_KEY, LANGUAGE, TEXTS}

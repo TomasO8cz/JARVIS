@@ -1,6 +1,7 @@
 # JARVIS remote connector (MCP server) for the Claude apps: iPhone, web, desktop.
 # Copy to config.yaml and fill in public_url. Every value has a sensible default.
 
+assistant_name: JARVIS # the assistant's name everywhere on the phone (Claude connector, web app, PocketPal model)
 language: cs # cs (default) or en: language of the sign-in page and of the connector's messages
 
 # The public HTTPS address of this PC, as Tailscale Funnel or Cloudflare Tunnel gives it,

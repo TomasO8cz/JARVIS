@@ -23,10 +23,15 @@ Full system access (`system_access: full`, on by default for Tomáš): HKLM regi
 Windows and program folders, drivers and admin commands. A restore point is made before the first system change of a task;
 registry values are backed up and services remembered so "undo" works; deep changes still ask; disk formatting, deleting
 restore points, Windows passwords (SAM), essential services and the assistant's own config and log stay forbidden.
-Run `start_jarvis_admin.ps1` once as administrator so it starts elevated at sign-in without UAC prompts.
+Run `start_as_admin.ps1` once as administrator so it starts elevated at sign-in without UAC prompts.
 
 Performance monitor (`pc_control.monitor`): every 15 s CPU, RAM, disks, GPU load/temperature/VRAM/throttling, CPU temperature
 (with LibreHardwareMonitor) and frozen windows. Reversible fixes run on their own and are put back once the PC is fine
 (lower priority of a greedy background program, unload the local model, Balanced plan, lower GPU power limit); closing
 apps and cleaning temp files are proposed with a code. While game mode is on (shared signal `data/modes/game_mode.json`)
 the monitor changes nothing, never touches the game and only sends urgent alerts; "stav PC" shows the status.
+
+Overloaded PC (CPU over 90 % or RAM over 92 % for 2 min, not during game mode): ORION says it aloud on the PC (never the
+code) and sends the same proposal with a code to the phone and the chat: save and close the heaviest apps one by one.
+You can also do it yourself if the PC is not frozen. After "ano <code>" it focuses each window, saves (Ctrl+S, not in
+browsers or players) and closes it; a "Save as" or "Do you want to save" question is left open for you.

@@ -580,7 +580,7 @@ class FullAccessTests(Base):
             raise PermissionError("access denied")
         self.system.registry_set = denied
         text = self.run_plan(steps(("registry_set", {"key": r"HKLM\SOFTWARE\X", "value": "a", "data": 1})))
-        self.assertIn("start_jarvis_admin.ps1", text)
+        self.assertIn("start_as_admin.ps1", text)
 
 
 class MonitorTests(Base):
@@ -611,8 +611,8 @@ class MonitorTests(Base):
         self.unload_mock = self.unload.start()
         self.addCleanup(self.unload.stop)
 
-    def sample(self, t, cpu=0, ram=50, gpu_temp=60, vram=1000, disks=None, hung=None, fg=None):
-        return {"time": t, "cpu": 10, "ram": ram, "foreground": fg,
+    def sample(self, t, cpu=0, ram=50, gpu_temp=60, vram=1000, disks=None, hung=None, fg=None, total=10):
+        return {"time": t, "cpu": total, "ram": ram, "foreground": fg,
                 "processes": [{"pid": self.proc.pid, "name": "miner.exe", "cpu": cpu, "ram_mb": 500}],
                 "disks": disks or [{"mount": "C:\\", "free_percent": 40, "free_gb": 200}],
                 "gpu": {"temperature": gpu_temp, "memory_used_mb": vram, "memory_total_mb": 8188, "default_power_limit_w": 115,
@@ -737,3 +737,44 @@ class MonitorTests(Base):
         text = self.pc.quick("stav PC")["generated text"]
         self.assertIn("CPU", text)
         self.assertIn("GPU", text)
+
+
+class OverloadTests(MonitorTests):
+    def test_overload_offers_save_and_close_by_voice_and_phone(self):
+        said = []
+        self.mon.speak = said.append
+        self.system.list_windows = lambda: [{"pid": self.proc.pid, "title": "Zpráva.docx – Word"}]
+        self.system.title = "Zpráva.docx – Word"
+        for t in range(0, 150, 15):
+            self.mon.evaluate(self.sample(t, cpu=30, ram=60, total=96))
+        title, text, prio = self.notes[-1]
+        self.assertEqual(title, "PC je přetížené")
+        self.assertIn("uložit a zavřít", text)
+        self.assertIn("udělat i sám na PC", text)
+        self.assertEqual(prio, "high")
+        time.sleep(0.2)
+        self.assertIn("Počítač je přetížený", said[0])
+        self.assertNotIn("ano ", said[0])  # the code is never said aloud
+        done = self.pc.quick(f"ano {code_of(text)}")["generated text"]
+        self.assertIn("uloženo a zavřeno", done)
+        names = [c[0] for c in self.system.calls]
+        self.assertIn(("press_keys", ("ctrl+s",), {}), self.system.calls)
+        self.assertIn(("window_action", ("Zpráva.docx – Word", "close"), {}), self.system.calls)
+        self.assertLess(names.index("press_keys"), max(i for i, c in enumerate(self.system.calls) if c[1][-1:] == ("close",)))
+
+    def test_save_as_dialog_is_left_for_the_user(self):
+        self.system.list_windows = lambda: [{"pid": self.proc.pid, "title": "Bez názvu – Poznámkový blok"}]
+        titles = iter(["Uložit jako"])
+        self.system.foreground_title = lambda: next(titles, "Bez názvu – Poznámkový blok")
+        text = self.run_plan(steps(("save_and_close_app", {"pid": self.proc.pid})))
+        done = self.pc.quick(f"ano {code_of(text)}")["generated text"]
+        self.assertIn("nechávám ho otevřené", done)
+        self.assertIn(("press_keys", ("esc",), {}), self.system.calls)
+        self.assertNotIn(("window_action", ("Bez názvu – Poznámkový blok", "close"), {}), self.system.calls)
+
+    def test_no_overload_offer_in_game(self):
+        self.mode = {"game": True, "pids": []}
+        self.system.list_windows = lambda: [{"pid": self.proc.pid, "title": "Word"}]
+        for t in range(0, 300, 15):
+            self.mon.evaluate(self.sample(t, cpu=30, total=96))
+        self.assertFalse([n for n in self.notes if n[0] == "PC je přetížené"])

@@ -576,3 +576,41 @@ class WindowsSystem:
 def fold_text(text):
     from .policy import fold
     return fold(text)
+
+
+def _speak_windows(self, text, voice=None):
+    """Say a short text aloud: Edge's Czech voice (edge-tts, online) played by Windows, else the
+    built-in Windows voice (System.Speech)."""
+    import tempfile
+    path = None
+    try:
+        import asyncio
+        import edge_tts
+        path = os.path.join(tempfile.gettempdir(), f"orion-say-{os.getpid()}.mp3")
+        asyncio.run(edge_tts.Communicate(str(text), voice or "cs-CZ-AntoninNeural").save(path))
+        script = ("Add-Type -AssemblyName PresentationCore; $p = New-Object System.Windows.Media.MediaPlayer; "
+                  "$p.Open([Uri]$env:OS_SAY_FILE); Start-Sleep -Milliseconds 400; $p.Play(); "
+                  "while (-not $p.NaturalDuration.HasTimeSpan) { Start-Sleep -Milliseconds 100 }; "
+                  "Start-Sleep -Milliseconds ([int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 300); $p.Close()")
+        subprocess.run(["powershell", "-NoProfile", "-Command", script], env=dict(os.environ, OS_SAY_FILE=path),
+                       timeout=120, capture_output=True, creationflags=0x08000000)
+        return True
+    except Exception:
+        script = ("Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                  "$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -eq 'cs-CZ' } | Select-Object -First 1; "
+                  "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; $s.Speak($env:OS_SAY_TEXT)")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-Command", script], env=dict(os.environ, OS_SAY_TEXT=str(text)),
+                           timeout=120, capture_output=True, creationflags=0x08000000)
+            return True
+        except Exception:
+            return False
+    finally:
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+WindowsSystem.speak = _speak_windows

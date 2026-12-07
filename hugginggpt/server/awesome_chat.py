@@ -31,6 +31,7 @@ except ImportError:
     InferenceApi = None
 import online_inference
 import apps as app_connectors
+import modes as jarvis_modes
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", type=str, default="configs/config.default.yaml")
@@ -179,6 +180,31 @@ if APPS is not None:
     parse_task_tprompt += APPS.planner_note()
     _demos = json.loads(parse_task_demos_or_presteps)
     parse_task_demos_or_presteps = json.dumps(_demos + APPS.planner_demos(), ensure_ascii=False)
+
+def _mode_calendar_source():
+    """Events for the calendar-driven modes (e.g. work shifts), from the connected calendars."""
+    if APPS is None or "calendar" not in APPS.tasks:
+        return None
+    def events(start, end):
+        found = []
+        for calendar in APPS.part("calendars").values():
+            try:
+                found += calendar.list(start, end)
+            except Exception as e:  # one calendar not signed in must not hide the other
+                logger.debug(f"modes: calendar {calendar.name}: {e}")
+        return found
+    return events
+
+# Modes (normal, game, school, work, night): where notifications go, and game mode: see modes/.
+MODES = None
+if (config.get("modes") or {}).get("enabled"):
+    _local_endpoint = (config.get("local") or {}).get("endpoint") or ""
+    MODES = jarvis_modes.ModeManager({
+        "language": config.get("language", "cs"),
+        "timezone": (config.get("apps") or {}).get("timezone") or "Europe/Prague",
+        "ollama_url": _local_endpoint.rstrip("/").removesuffix("/v1"),  # Ollama's own API, to unload models for games
+        **config["modes"]}, logger, calendar_source=_mode_calendar_source())
+    parse_task_tprompt += jarvis_modes.TASK_NOTE
 choose_model_tprompt = config["tprompt"]["choose_model"]
 # Language of everything JARVIS says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
@@ -356,6 +382,11 @@ def choose_backends(stage, data):
     fallback = routing.get("fallback_order") or ["claude", "chatgpt", "local"]
     order = [preferred] + [b for b in fallback if b != preferred]
     order = [b for b in order if b != "chatgpt" or chatgpt_enabled()]
+    # Game mode: the local model would take the GPU from the game, so it answers only
+    # when nothing else can (last_resort) or not at all (never).
+    policy = MODES.local_llm_policy() if MODES is not None else "normal"
+    if policy != "normal" and "local" in order:
+        order = [b for b in order if b != "local"] + (["local"] if policy == "last_resort" else [])
     # Skip a backend that failed recently (offline, no credentials, usage limit, local
     # server stopped), unless all did.
     available = [b for b in order if is_backend_available(b)]
@@ -922,6 +953,9 @@ def free_vram_for_expert_models():
         logger.debug(f"could not unload the local LLM: {e}")
 
 def local_model_inference(model_id, data, task):
+    if MODES is not None and MODES.blocks_gpu():
+        # Game mode: the GPU belongs to the game; run_task then tries the task online.
+        return {"error": "Game mode is on, so the local expert models do not use the GPU now."}
     task_url = f"{Model_Server}/models/{model_id}"
     free_vram_for_expert_models()
     
@@ -1229,6 +1263,10 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
 
     if APPS is not None and task in APPS.tasks:
         return run_app_task(command, results, api_key, api_type, api_endpoint)
+    if MODES is not None and task == jarvis_modes.TASK:
+        result = MODES.run(args.get("text", ""), app_llm(api_key, api_type, api_endpoint))
+        results[id] = collect_result(command, {"id": "jarvis-mode", "reason": "JARVIS modes."}, result)
+        return "error" not in result
 
     if task.endswith("-text-to-image") or task.endswith("-control"):
         if inference_mode != "huggingface":
@@ -1339,6 +1377,13 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     logger.info("*"*80)
     logger.info(f"input: {input}")
 
+    if MODES is not None and isinstance(input, str):
+        quick = MODES.quick(input)  # "herní režim", "jsem ve škole do 14:30", "tohle je hra" without any LLM call
+        if quick is not None:
+            message = quick.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(quick.get("error"))
+            record_case(success="error" not in quick, **{"input": input, "task": "jarvis-mode (quick)", "response": message, "op": "mode"})
+            return {"message": message}
+
     if APPS is not None and isinstance(input, str):
         quick = APPS.quick(input)  # "další", "pauza", ... without any LLM call
         if quick is not None:
@@ -1420,8 +1465,9 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     if return_results:
         return results
 
-    if APPS is not None and results and (config["apps"].get("direct_answers", True)) and all(
-            r["task"]["task"] in APPS.tasks for r in results.values()):
+    direct_tasks = set(APPS.tasks if APPS is not None and config["apps"].get("direct_answers", True) else []) | (
+        {jarvis_modes.TASK} if MODES is not None else set())
+    if results and all(r["task"]["task"] in direct_tasks for r in results.values()):
         response = app_answer(results)
         record_case(success=True, **{"input": input, "task": task_str, "results": results, "response": response, "during": time.time() - start, "op": "app"})
         return {"message": response}
@@ -1519,13 +1565,38 @@ def server():
             return jsonify({"error": "Please provide api_key, api_type and api_endpoint"}) 
         response = chat_huggingface(messages, api_key, api_type, api_endpoint)
         return jsonify(response)
+
+    @app.route('/notify', methods=['POST'])
+    def notify():
+        """For other parts of JARVIS on this PC (e.g. the iPhone connector or a script):
+        {"category": "calendar", "title": "...", "text": "...", "priority": "default"}"""
+        data = request.get_json(silent=True) or {}
+        if MODES is None:
+            return jsonify({"error": "modes are off (modes.enabled in the config)"}), 400
+        if not str(data.get("title") or data.get("text") or "").strip():
+            return jsonify({"error": "title or text is required"}), 400
+        sent = MODES.notify(str(data.get("category") or "jarvis"), str(data.get("title") or "JARVIS"),
+                            str(data.get("text") or ""), str(data.get("priority") or "default"))
+        return jsonify({"sent": sent, "mode": MODES.current})
+
+    @app.route('/mode', methods=['GET'])
+    def mode():
+        if MODES is None:
+            return jsonify({"error": "modes are off (modes.enabled in the config)"}), 400
+        if MODES.current is None:
+            MODES.tick()
+        return jsonify({"mode": MODES.current, "reason": MODES.reason, "status": MODES.status_text()})
     print("server running...")
     waitress.serve(app, host=host, port=port)
 
 if __name__ == "__main__":
+    if MODES is not None and args.mode in ["server", "cli"]:
+        MODES.start()  # watches for games, the schedule and work shifts
     if APPS is not None and args.mode in ["server", "cli"]:
         # e.g. the e-mail watcher that makes calendar events from new spreadsheets (if enabled)
-        APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT))
+        APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT),
+                              notify=MODES.notify if MODES is not None else None,
+                              paused=MODES.background_paused if MODES is not None else None)
     if args.mode == "test":
         test()
     elif args.mode == "server":

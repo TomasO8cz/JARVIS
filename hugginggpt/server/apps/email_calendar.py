@@ -153,7 +153,7 @@ class EmailToCalendar:
                                           "already_there": len(existing), "skipped_rows": len(skipped), "notes": notes}}
 
     # --- automatic watcher -------------------------------------------------------------
-    def start_watcher(self, llm_factory):
+    def start_watcher(self, llm_factory, notify=None, paused=None):
         watch = self.settings.get("watch") or {}
         if not watch.get("enabled"):
             return None
@@ -167,8 +167,14 @@ class EmailToCalendar:
 
         def loop():
             while True:
+                if paused is not None and paused():  # game mode: wait, the game needs the PC
+                    time.sleep(30)
+                    continue
                 try:
-                    self.watch_once(senders, calendar, llm_factory(), int(watch.get("days", 3)))
+                    reports = self.watch_once(senders, calendar, llm_factory(), int(watch.get("days", 3)))
+                    if notify is not None:
+                        for report in reports:
+                            notify("calendar", tr("Nové události z e-mailu", "New events from an e-mail"), report["text"])
                 except Exception as e:
                     self.logger.warning(f"e-mail watcher: {e}")
                 time.sleep(interval)

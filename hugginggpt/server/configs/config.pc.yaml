@@ -130,6 +130,61 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
     folders: [] # where to look for .docx/.pptx on the PC; empty = the Excel folders
   launcher:
     aliases: {} # your own names, e.g. {"hra": "C:\\Games\\Hra\\hra.exe", "bankovnictví": "https://..."}
+modes: # where notifications go (PC / iPhone / later as a summary) and game mode; see MODES_NAVOD.md
+  enabled: true
+  data_dir: data/modes # games added by command, held notifications, the restore file
+  default_mode: normal
+  manual_max_hours: 12 # "jsem ve škole" without an end time lasts at most this long
+  phone: # iPhone push through ntfy (free app "ntfy" from the App Store); set up with: python modes_setup.py phone
+    server: https://ntfy.sh
+    topic: # empty = the random topic modes_setup.py made (kept in data/modes); keep it secret like a password
+    token: # only for your own ntfy server with access control
+  # Each mode: notifications per category -> pc, phone, both, later (summary when the mode ends) or off.
+  # Categories: urgent, calendar, reminder, email, jarvis (finished tasks), system; default = everything else.
+  modes:
+    normal:
+      notifications: {default: pc}
+    game: # on while a game runs (see game.games) or by command ("herní režim")
+      notifications: {default: phone}
+    school: # by command ("jsem ve škole do 14:30") or by the timetable below
+      notifications: {urgent: phone, calendar: phone, reminder: phone, default: later}
+      digest_to: phone # where the summary goes after school
+      # Two-week timetable: week 1 / week 2 counted from cycle_start (any day of a week 1).
+      # cycle_start: 2026-09-01
+      # schedule:
+      #   - {week: 1, days: [po, st], from: "08:00", to: "14:30"}
+      #   - {week: 1, days: [út, čt, pá], from: "08:00", to: "13:40"}
+      #   - {week: 2, days: [po, út, st, čt], from: "08:00", to: "15:20"}
+      #   - {week: 2, days: [pá], from: "08:00", to: "12:45"}
+      # except_dates: [2026-12-21, 2026-12-22] # holidays, days off
+    work: # on during shifts from the calendar (an event whose title has one of the keywords)
+      notifications: {urgent: phone, calendar: phone, reminder: phone, email: phone, default: later}
+      digest_to: phone
+      calendar:
+        keywords: [Směna, Práce, Shift] # event titles in Google/Outlook calendar (apps.calendar)
+        start_early_minutes: 30 # also the commute
+        end_late_minutes: 0
+        refresh_minutes: 10
+    night:
+      notifications: {urgent: phone, default: later}
+      digest_to: both
+      schedule:
+        - {days: daily, from: "23:00", to: "07:00"}
+  game:
+    games: [] # exe names or full paths, e.g. ["cs2.exe", "C:\\Games\\Hra\\hra.exe"]; or say "tohle je hra" while it runs
+    detect: true
+    check_seconds: 5
+    exit_grace_seconds: 15 # a game that restarts itself does not end game mode
+    announce: true # one push to the iPhone when game mode turns on
+    unload_local_llm: true # Ollama's model out of VRAM (8 GB is tight for a game and an 8B model)
+    local_llm_while_gaming: last_resort # last_resort (only if Claude and ChatGPT cannot answer), never, or normal
+    expert_models_while_gaming: online # online (tasks run online, the GPU stays free) or allow
+    pause_background: true # e.g. the e-mail watcher waits until the game ends
+    power_plan: high # high, ultimate (if you enabled it), keep, or a powercfg GUID; the old plan comes back after
+    game_priority: high # normal, above_normal or high (never realtime)
+    lower_priority: [ollama.exe, "ollama app.exe"] # JARVIS itself and models_server.py always get below normal
+    close_apps: [] # closed politely like clicking X, e.g. [OneDrive.exe]; system processes are never closed
+    reopen_closed_apps: true
 dev: false
 debug: false
 log_file: logs/debug.log

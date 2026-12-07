@@ -18,7 +18,7 @@ import sys
 import time
 from urllib.parse import quote
 
-from .common import AppError, ask_json, tr
+from .common import AppError, ask_json, assistant_name, tr
 
 SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing"
 
@@ -49,7 +49,8 @@ QUICK = [
 
 def quick_action(text):
     clean = re.sub(r"[!?.,]", "", text.strip().lower())
-    clean = re.sub(r"^(jarvisi?|jarvis)\s+", "", clean)
+    name = re.escape(assistant_name().lower())
+    clean = re.sub(rf"^(hej |hey |ok )?{name}(i|e|u)?\s+", "", clean)  # "Jarvisi, další" (Czech vocative too)
     clean = re.sub(r"\s+(prosim|prosím|please)$", "", clean)
     for pattern, action in QUICK:
         if re.fullmatch(pattern, clean):
@@ -278,9 +279,9 @@ class Music:
         action = command["action"]
         if action == "play_query":
             open_uri("spotify:search:" + quote(command["query"]))
-            return tr(f"Otevřel jsem ve Spotify hledání „{command['query']}“. Přehrávání konkrétní skladby přes Jarvise "
+            return tr(f"Otevřel jsem ve Spotify hledání „{command['query']}“. Přehrávání konkrétní skladby "
                       "potřebuje Spotify Premium a připojené Spotify (python apps_setup.py login spotify).",
-                      f"I opened a Spotify search for \"{command['query']}\". Playing a specific song through Jarvis "
+                      f"I opened a Spotify search for \"{command['query']}\". Playing a specific song "
                       "needs Spotify Premium and a connected Spotify (python apps_setup.py login spotify).")
         if action in ("play", "pause", "toggle", "next", "previous", "now_playing"):
             answer = media_session(action)  # any player that shows in the Windows media overlay

@@ -138,10 +138,16 @@ class CalendarActions:
         event = found[0]
         calendar = self.calendars[event["provider"]]
         if action == "delete":
-            calendar.delete(event)
+            # Deleting is the one step the user confirms first; everything else here can be undone.
             when = describe_when(event['start'], event['end'], event['all_day'])
-            return {"generated text": tr(f"Zrušeno: {event['title']}, {when} ({calendar.label}).", f"Cancelled: {event['title']}, {when} ({calendar.label})."),
-                    "event": _public(event)}
+
+            def delete():
+                calendar.delete(event)
+                return {"generated text": tr(f"Zrušeno: {event['title']}, {when} ({calendar.label}).",
+                                             f"Cancelled: {event['title']}, {when} ({calendar.label})."), "event": _public(event)}
+            return {"generated text": tr(f"Opravdu zrušit {event['title']}, {when} ({calendar.label})? Řekni „ano“, nebo „ne“.",
+                                         f"Really cancel {event['title']}, {when} ({calendar.label})? Say \"yes\" or \"no\"."),
+                    "event": _public(event), "confirm": delete}
         changes = self._changes(event, command.get("changes") or {})
         updated = calendar.update(event, changes)
         when = describe_when(updated['start'], updated['end'], updated['all_day'])

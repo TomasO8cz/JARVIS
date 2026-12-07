@@ -174,7 +174,8 @@ response_results_prompt = config["prompt"]["response_results"]
 parse_task_tprompt = config["tprompt"]["parse_task"]
 # App connectors (music, calendar, e-mail, Microsoft 365, Google Workspace, opening apps): see apps/.
 # Language of the apps' replies: `apps.language`, else the top-level `language` (cs by default, or en).
-APPS = app_connectors.AppHub({"language": config.get("language", "cs"), **config["apps"]}, logger) if (config.get("apps") or {}).get("enabled") else None
+APPS = app_connectors.AppHub({"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "Jarvis",
+                              **config["apps"]}, logger) if (config.get("apps") or {}).get("enabled") else None
 if APPS is not None:
     parse_task_tprompt += APPS.planner_note()
     _demos = json.loads(parse_task_demos_or_presteps)
@@ -1351,6 +1352,11 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     logger.info(f"input: {input}")
 
     if APPS is not None and isinstance(input, str):
+        confirmed = APPS.answer_pending(input)  # "ano"/"ne" to a question such as deleting an event
+        if confirmed is not None:
+            message = confirmed.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(confirmed.get("error"))
+            record_case(success="error" not in confirmed, **{"input": input, "task": "confirmation", "response": message, "op": "app"})
+            return {"message": message}
         quick = APPS.quick(input)  # "další", "pauza", ... without any LLM call
         if quick is not None:
             message = quick.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(quick.get("error"))

@@ -187,7 +187,7 @@ class Hub:
     def sync_lora(self):
         settings = get_path(self.main.plain(), "routing.learning.lora") or {}
         try:
-            return lora_schedule.sync(settings, self.actions.python(), HUB, self.config_path)
+            return lora_schedule.sync(settings, self.actions.python_finetune(), HUB, self.config_path)
         except OSError as e:
             return {"ok": False, "state": "error", "error": str(e)}
 

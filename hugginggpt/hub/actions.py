@@ -41,6 +41,17 @@ class Actions:
             exe = exe[:-len("pythonw.exe")] + "python.exe"
         return exe
 
+    def python_finetune(self):
+        """Python for LoRA training: the installer's separate .venv-finetune (own PyTorch + unsloth),
+        else the normal one. unsloth does not fit next to the server's torch, so training needs it."""
+        for base in (os.path.join(self.p["root"], ".venv-finetune"),
+                     os.path.join(os.path.dirname(self.p["root"]), ".venv-finetune")):
+            for n in ("Scripts/python.exe", "bin/python"):
+                exe = os.path.join(base, n)
+                if os.path.isfile(exe):
+                    return exe
+        return self.python()
+
     def _spawn(self, cmd, cwd, console=True, title=None):
         kwargs = {"cwd": cwd}
         if os.name == "nt":
@@ -215,7 +226,7 @@ class Actions:
         script = os.path.join(self.p["server"], "finetune", "train_lora.py")
         if not os.path.isfile(script):
             raise FileNotFoundError("finetune/train_lora.py")
-        self._spawn([self.python(), script, "--config", self.p["config"]], self.p["server"])
+        self._spawn([self.python_finetune(), script, "--config", self.p["config"]], self.p["server"])
 
     # --- PC control ----------------------------------------------------------------------------
     def undo(self, jarvis_url):

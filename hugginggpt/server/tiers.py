@@ -45,7 +45,8 @@ def gpu_memory_gb():
     try:
         out = subprocess.run([smi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=10).stdout
-        return max(float(line) for line in out.split() if line.strip()) / 1024
+        # Cards report a little under their size (a 12 GB card: 12282 MiB), so round to whole GB.
+        return float(round(max(float(line) for line in out.split() if line.strip()) / 1024))
     except (OSError, ValueError, subprocess.SubprocessError):
         return 0.0
 

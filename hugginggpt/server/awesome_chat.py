@@ -189,7 +189,18 @@ if PC is not None:
 choose_model_tprompt = config["tprompt"]["choose_model"]
 # Language of everything JARVIS says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
-LANGUAGE_INSTRUCTION = {
+# The assistant's name (assistant_name), e.g. Jarvis; can be changed in the config.
+ASSISTANT_NAME = config.get("assistant_name") or "Jarvis"
+# Autonomy rule from the user: decide on their behalf whenever the step can be undone;
+# ask for confirmation only before irreversible steps (deleting, sending, paying, ...).
+# Personality: behave like Claude (Opus 5.5), as the user asked.
+PERSONA_INSTRUCTION = ("Behave like Claude: be genuinely helpful, warm and direct. Lead with the answer, keep it concise "
+    "and in plain language. Be honest about what you know and what you cannot do, and never make things up; "
+    "say when you are guessing. Check your work and the tool results before you report them. ")
+AUTONOMY_INSTRUCTION = ("Decide on the user's behalf without asking whenever the action is reversible. "
+    "Ask for confirmation only before irreversible actions, such as deleting data, sending messages "
+    "or emails to others, payments or purchases, or system changes that cannot be undone. ")
+LANGUAGE_INSTRUCTION = f"You are {ASSISTANT_NAME}, the user's personal assistant on their PC. " + PERSONA_INSTRUCTION + AUTONOMY_INSTRUCTION + {
     "cs": "Always answer the user in Czech (čeština), whatever language the request or the inference results are in.",
     "en": "Always answer the user in English.",
 }.get(LANGUAGE, f"Always answer the user in the language with code {LANGUAGE}.")

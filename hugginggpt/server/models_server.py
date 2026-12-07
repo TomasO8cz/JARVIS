@@ -23,7 +23,6 @@ import torch
 import torchaudio
 from speechbrain.pretrained import WaveformEnhancement
 import joblib
-from huggingface_hub import hf_hub_url, cached_download
 from transformers import AutoImageProcessor, TimesformerForVideoClassification
 from transformers import MaskFormerFeatureExtractor, MaskFormerForInstanceSegmentation, AutoFeatureExtractor
 from controlnet_aux import OpenposeDetector, MLSDdetector, HEDdetector, CannyDetector, MidasDetector
@@ -39,6 +38,11 @@ from asteroid.models import BaseModel
 import traceback
 import os
 import yaml
+import inspect
+import shutil
+import subprocess
+import threading
+from lazy_models import ModelDirs, ModelRegistry, ModelCache
 
 warnings.filterwarnings("ignore")
 
@@ -78,286 +82,152 @@ CORS(app)
 
 start = time.time()
 
-local_fold = "models"
-# if args.config.endswith(".dev"):
-#     local_fold = "models_dev"
+# --- Local expert models, loaded on demand (see lazy_models.py) ----------------------
+# models_dirs: folders searched in order, e.g. [D:/jarvis-models (SSD), E:/jarvis-models (HDD)].
+lazy_config = config.get("lazy_loading") or {}
+MODEL_DIRS = ModelDirs(config.get("models_dirs") or ["models"])
+M = MODEL_DIRS.find
+fp16 = torch.float16
 
 
-def load_pipes(local_deployment):
-    other_pipes = {}
-    standard_pipes = {}
-    controlnet_sd_pipes = {}
-    if local_deployment in ["full"]:
-        other_pipes = {
-            "nlpconnect/vit-gpt2-image-captioning":{
-                "model": VisionEncoderDecoderModel.from_pretrained(f"{local_fold}/nlpconnect/vit-gpt2-image-captioning"),
-                "feature_extractor": ViTImageProcessor.from_pretrained(f"{local_fold}/nlpconnect/vit-gpt2-image-captioning"),
-                "tokenizer": AutoTokenizer.from_pretrained(f"{local_fold}/nlpconnect/vit-gpt2-image-captioning"),
-                "device": device
-            },
-            # "Salesforce/blip-image-captioning-large": {
-            #     "model": BlipForConditionalGeneration.from_pretrained(f"{local_fold}/Salesforce/blip-image-captioning-large"),
-            #     "processor": BlipProcessor.from_pretrained(f"{local_fold}/Salesforce/blip-image-captioning-large"),
-            #     "device": device
-            # },
-            "damo-vilab/text-to-video-ms-1.7b": {
-                "model": DiffusionPipeline.from_pretrained(f"{local_fold}/damo-vilab/text-to-video-ms-1.7b", torch_dtype=torch.float16, variant="fp16"),
-                "device": device
-            },
-            # "facebook/maskformer-swin-large-ade": {
-            #     "model": MaskFormerForInstanceSegmentation.from_pretrained(f"{local_fold}/facebook/maskformer-swin-large-ade"),
-            #     "feature_extractor" : AutoFeatureExtractor.from_pretrained("facebook/maskformer-swin-large-ade"),
-            #     "device": device
-            # },
-            # "microsoft/trocr-base-printed": {
-            #     "processor": TrOCRProcessor.from_pretrained(f"{local_fold}/microsoft/trocr-base-printed"),
-            #     "model": VisionEncoderDecoderModel.from_pretrained(f"{local_fold}/microsoft/trocr-base-printed"),
-            #     "device": device
-            # },
-            # "microsoft/trocr-base-handwritten": {
-            #     "processor": TrOCRProcessor.from_pretrained(f"{local_fold}/microsoft/trocr-base-handwritten"),
-            #     "model": VisionEncoderDecoderModel.from_pretrained(f"{local_fold}/microsoft/trocr-base-handwritten"),
-            #     "device": device
-            # },
-            "JorisCos/DCCRNet_Libri1Mix_enhsingle_16k": {
-                "model": BaseModel.from_pretrained("JorisCos/DCCRNet_Libri1Mix_enhsingle_16k"),
-                "device": device
-            },
-            "espnet/kan-bayashi_ljspeech_vits": {
-                "model": Text2Speech.from_pretrained(f"espnet/kan-bayashi_ljspeech_vits"),
-                "device": device
-            },
-            "lambdalabs/sd-image-variations-diffusers": {
-                "model": DiffusionPipeline.from_pretrained(f"{local_fold}/lambdalabs/sd-image-variations-diffusers"), #torch_dtype=torch.float16
-                "device": device
-            },
-            # "CompVis/stable-diffusion-v1-4": {
-            #     "model": DiffusionPipeline.from_pretrained(f"{local_fold}/CompVis/stable-diffusion-v1-4"),
-            #     "device": device
-            # },
-            # "stabilityai/stable-diffusion-2-1": {
-            #     "model": DiffusionPipeline.from_pretrained(f"{local_fold}/stabilityai/stable-diffusion-2-1"),
-            #     "device": device
-            # },
-            "runwayml/stable-diffusion-v1-5": {
-                "model": DiffusionPipeline.from_pretrained(f"{local_fold}/runwayml/stable-diffusion-v1-5"),
-                "device": device
-            },
-            # "microsoft/speecht5_tts":{
-            #     "processor": SpeechT5Processor.from_pretrained(f"{local_fold}/microsoft/speecht5_tts"),
-            #     "model": SpeechT5ForTextToSpeech.from_pretrained(f"{local_fold}/microsoft/speecht5_tts"),
-            #     "vocoder":  SpeechT5HifiGan.from_pretrained(f"{local_fold}/microsoft/speecht5_hifigan"),
-            #     "embeddings_dataset": load_dataset(f"{local_fold}/Matthijs/cmu-arctic-xvectors", split="validation"),
-            #     "device": device
-            # },
-            # "speechbrain/mtl-mimic-voicebank": {
-            #     "model": WaveformEnhancement.from_hparams(source="speechbrain/mtl-mimic-voicebank", savedir="models/mtl-mimic-voicebank"),
-            #     "device": device
-            # },
-            "microsoft/speecht5_vc":{
-                "processor": SpeechT5Processor.from_pretrained(f"{local_fold}/microsoft/speecht5_vc"),
-                "model": SpeechT5ForSpeechToSpeech.from_pretrained(f"{local_fold}/microsoft/speecht5_vc"),
-                "vocoder": SpeechT5HifiGan.from_pretrained(f"{local_fold}/microsoft/speecht5_hifigan"),
-                "embeddings_dataset": load_dataset(f"{local_fold}/Matthijs/cmu-arctic-xvectors", split="validation"),
-                "device": device
-            },
-            # "julien-c/wine-quality": {
-            #     "model": joblib.load(cached_download(hf_hub_url("julien-c/wine-quality", "sklearn_model.joblib")))
-            # },
-            # "facebook/timesformer-base-finetuned-k400": {
-            #     "processor": AutoImageProcessor.from_pretrained(f"{local_fold}/facebook/timesformer-base-finetuned-k400"),
-            #     "model": TimesformerForVideoClassification.from_pretrained(f"{local_fold}/facebook/timesformer-base-finetuned-k400"),
-            #     "device": device
-            # },
-            "facebook/maskformer-swin-base-coco": {
-                "feature_extractor": MaskFormerFeatureExtractor.from_pretrained(f"{local_fold}/facebook/maskformer-swin-base-coco"),
-                "model": MaskFormerForInstanceSegmentation.from_pretrained(f"{local_fold}/facebook/maskformer-swin-base-coco"),
-                "device": device
-            },
-            "Intel/dpt-hybrid-midas": {
-                "model": DPTForDepthEstimation.from_pretrained(f"{local_fold}/Intel/dpt-hybrid-midas", low_cpu_mem_usage=True),
-                "feature_extractor": DPTFeatureExtractor.from_pretrained(f"{local_fold}/Intel/dpt-hybrid-midas"),
-                "device": device
-            }
-        }
+def diffusers_fp16(cls, path, **kwargs):
+    """Load fp16 weights; use the fp16 variant files when the folder has them."""
+    try:
+        return cls.from_pretrained(path, torch_dtype=fp16, variant="fp16", **kwargs)
+    except (ValueError, OSError, EnvironmentError):
+        return cls.from_pretrained(path, torch_dtype=fp16, **kwargs)
 
-    if local_deployment in ["full", "standard"]:
-        standard_pipes = {
-            # "superb/wav2vec2-base-superb-ks": {
-            #     "model": pipeline(task="audio-classification", model=f"{local_fold}/superb/wav2vec2-base-superb-ks"), 
-            #     "device": device
-            # },
-            "openai/whisper-base": {
-                "model": pipeline(task="automatic-speech-recognition", model=f"{local_fold}/openai/whisper-base"), 
-                "device": device
-            },
-            "microsoft/speecht5_asr": {
-                "model": pipeline(task="automatic-speech-recognition", model=f"{local_fold}/microsoft/speecht5_asr"), 
-                "device": device
-            },
-            "Intel/dpt-large": {
-                "model": pipeline(task="depth-estimation", model=f"{local_fold}/Intel/dpt-large"), 
-                "device": device
-            },
-            # "microsoft/beit-base-patch16-224-pt22k-ft22k": {
-            #     "model": pipeline(task="image-classification", model=f"{local_fold}/microsoft/beit-base-patch16-224-pt22k-ft22k"), 
-            #     "device": device
-            # },
-            "facebook/detr-resnet-50-panoptic": {
-                "model": pipeline(task="image-segmentation", model=f"{local_fold}/facebook/detr-resnet-50-panoptic"), 
-                "device": device
-            },
-            "facebook/detr-resnet-101": {
-                "model": pipeline(task="object-detection", model=f"{local_fold}/facebook/detr-resnet-101"), 
-                "device": device
-            },
-            # "openai/clip-vit-large-patch14": {
-            #     "model": pipeline(task="zero-shot-image-classification", model=f"{local_fold}/openai/clip-vit-large-patch14"), 
-            #     "device": device
-            # },
-            "google/owlvit-base-patch32": {
-                "model": pipeline(task="zero-shot-object-detection", model=f"{local_fold}/google/owlvit-base-patch32"), 
-                "device": device
-            },
-            # "microsoft/DialoGPT-medium": {
-            #     "model": pipeline(task="conversational", model=f"{local_fold}/microsoft/DialoGPT-medium"), 
-            #     "device": device
-            # },
-            # "bert-base-uncased": {
-            #     "model": pipeline(task="fill-mask", model=f"{local_fold}/bert-base-uncased"), 
-            #     "device": device
-            # },
-            # "deepset/roberta-base-squad2": {
-            #     "model": pipeline(task = "question-answering", model=f"{local_fold}/deepset/roberta-base-squad2"), 
-            #     "device": device
-            # },
-            # "facebook/bart-large-cnn": {
-            #     "model": pipeline(task="summarization", model=f"{local_fold}/facebook/bart-large-cnn"), 
-            #     "device": device
-            # },
-            # "google/tapas-base-finetuned-wtq": {
-            #     "model": pipeline(task="table-question-answering", model=f"{local_fold}/google/tapas-base-finetuned-wtq"), 
-            #     "device": device
-            # },
-            # "distilbert-base-uncased-finetuned-sst-2-english": {
-            #     "model": pipeline(task="text-classification", model=f"{local_fold}/distilbert-base-uncased-finetuned-sst-2-english"), 
-            #     "device": device
-            # },
-            # "gpt2": {
-            #     "model": pipeline(task="text-generation", model="gpt2"), 
-            #     "device": device
-            # },
-            # "mrm8488/t5-base-finetuned-question-generation-ap": {
-            #     "model": pipeline(task="text2text-generation", model=f"{local_fold}/mrm8488/t5-base-finetuned-question-generation-ap"), 
-            #     "device": device
-            # },
-            # "Jean-Baptiste/camembert-ner": {
-            #     "model": pipeline(task="token-classification", model=f"{local_fold}/Jean-Baptiste/camembert-ner", aggregation_strategy="simple"), 
-            #     "device": device
-            # },
-            # "t5-base": {
-            #     "model": pipeline(task="translation", model=f"{local_fold}/t5-base"), 
-            #     "device": device
-            # },
-            "impira/layoutlm-document-qa": {
-                "model": pipeline(task="document-question-answering", model=f"{local_fold}/impira/layoutlm-document-qa"), 
-                "device": device
-            },
-            "ydshieh/vit-gpt2-coco-en": {
-                "model": pipeline(task="image-to-text", model=f"{local_fold}/ydshieh/vit-gpt2-coco-en"), 
-                "device": device
-            },
-            "dandelin/vilt-b32-finetuned-vqa": {
-                "model": pipeline(task="visual-question-answering", model=f"{local_fold}/dandelin/vilt-b32-finetuned-vqa"), 
-                "device": device
-            }
-        }
+
+def sd_components(pipeline_class, sd):
+    """Stable Diffusion parts reused by another pipeline class, without loading them again."""
+    accepted = inspect.signature(pipeline_class.__init__).parameters
+    return {k: v for k, v in sd.components.items() if k in accepted}
+
+
+def register_models(local_deployment):
+    registry = ModelRegistry()
+    sd_path = "runwayml/stable-diffusion-v1-5"
+    controlnet_ckpts = "lllyasviel/ControlNet/annotator/ckpts"
 
     if local_deployment in ["full", "standard", "minimal"]:
-        controlnet = ControlNetModel.from_pretrained(f"{local_fold}/lllyasviel/sd-controlnet-canny", torch_dtype=torch.float16)
-        controlnetpipe = StableDiffusionControlNetPipeline.from_pretrained(
-            f"{local_fold}/runwayml/stable-diffusion-v1-5", controlnet=controlnet, torch_dtype=torch.float16
-        )
+        registry.add_shared("sd15", lambda: diffusers_fp16(StableDiffusionPipeline, M(sd_path)), size_gb=2.7)
+        registry.add_shared("hed", lambda: Network(M(f"{controlnet_ckpts}/network-bsds500.pth")), size_gb=0.1)
+
+        registry.add(sd_path, lambda: {
+            "model": StableDiffusionPipeline(**sd_components(StableDiffusionPipeline, CACHE.get_shared("sd15"))),
+            "device": device,
+        }, size_gb=0.0, files=[sd_path], shared=["sd15"])
+
+        def controlnet_loader(name):
+            def load():
+                control = ControlNetModel.from_pretrained(M(f"lllyasviel/sd-controlnet-{name}"), torch_dtype=fp16)
+                pipe = StableDiffusionControlNetPipeline(
+                    **sd_components(StableDiffusionControlNetPipeline, CACHE.get_shared("sd15")), controlnet=control)
+                return {"control": control, "model": pipe, "device": device}
+            return load
+        for name in ["canny", "depth", "hed", "mlsd", "openpose", "scribble", "seg"]:
+            registry.add(f"lllyasviel/sd-controlnet-{name}", controlnet_loader(name), size_gb=0.75,
+                         files=[sd_path, f"lllyasviel/sd-controlnet-{name}"], shared=["sd15"])
 
         def mlsd_control_network():
             model = MobileV2_MLSD_Large()
-            model.load_state_dict(torch.load(f"{local_fold}/lllyasviel/ControlNet/annotator/ckpts/mlsd_large_512_fp32.pth"), strict=True)
+            model.load_state_dict(torch.load(M(f"{controlnet_ckpts}/mlsd_large_512_fp32.pth"), map_location="cpu"), strict=True)
             return MLSDdetector(model)
+        registry.add("openpose-control", lambda: {"model": OpenposeDetector(Body(M(f"{controlnet_ckpts}/body_pose_model.pth")))},
+                     size_gb=0.2, files=[f"{controlnet_ckpts}/body_pose_model.pth"])
+        registry.add("mlsd-control", lambda: {"model": mlsd_control_network()}, size_gb=0.05,
+                     files=[f"{controlnet_ckpts}/mlsd_large_512_fp32.pth"])
+        for name in ["hed-control", "scribble-control"]:
+            registry.add(name, lambda: {"model": HEDdetector(CACHE.get_shared("hed"))}, size_gb=0.0,
+                         files=[f"{controlnet_ckpts}/network-bsds500.pth"], shared=["hed"])
+        registry.add("midas-control", lambda: {"model": MidasDetector(model_path=M(f"{controlnet_ckpts}/dpt_hybrid-midas-501f0c75.pt"))},
+                     size_gb=0.5, files=[f"{controlnet_ckpts}/dpt_hybrid-midas-501f0c75.pt"])
+        registry.add("canny-control", lambda: {"model": CannyDetector()}, size_gb=0.0)
+
+    if local_deployment in ["full", "standard"]:
+        def hf_pipeline(task, model_id):
+            return lambda: {"model": pipeline(task=task, model=M(model_id)), "device": device}
+        for model_id, task, size in [
+            ("openai/whisper-base", "automatic-speech-recognition", 0.3),
+            ("microsoft/speecht5_asr", "automatic-speech-recognition", 0.6),
+            ("Intel/dpt-large", "depth-estimation", 1.4),
+            ("facebook/detr-resnet-50-panoptic", "image-segmentation", 0.2),
+            ("facebook/detr-resnet-101", "object-detection", 0.25),
+            ("google/owlvit-base-patch32", "zero-shot-object-detection", 0.6),
+            ("impira/layoutlm-document-qa", "document-question-answering", 0.5),
+            ("ydshieh/vit-gpt2-coco-en", "image-to-text", 1.0),
+            ("dandelin/vilt-b32-finetuned-vqa", "visual-question-answering", 0.5),
+        ]:
+            registry.add(model_id, hf_pipeline(task, model_id), size_gb=size, files=[model_id])
+
+    if local_deployment in ["full"]:
+        captioning = "nlpconnect/vit-gpt2-image-captioning"
+        registry.add(captioning, lambda: {
+            "model": VisionEncoderDecoderModel.from_pretrained(M(captioning)),
+            "feature_extractor": ViTImageProcessor.from_pretrained(M(captioning)),
+            "tokenizer": AutoTokenizer.from_pretrained(M(captioning)),
+            "device": device,
+        }, size_gb=1.0, files=[captioning])
+        registry.add("damo-vilab/text-to-video-ms-1.7b", lambda: {
+            "model": diffusers_fp16(DiffusionPipeline, M("damo-vilab/text-to-video-ms-1.7b")),
+            "device": device,
+        }, size_gb=3.6, files=["damo-vilab/text-to-video-ms-1.7b"])
+        registry.add("JorisCos/DCCRNet_Libri1Mix_enhsingle_16k", lambda: {
+            "model": BaseModel.from_pretrained("JorisCos/DCCRNet_Libri1Mix_enhsingle_16k"), "device": device,
+        }, size_gb=0.05)
+        registry.add("espnet/kan-bayashi_ljspeech_vits", lambda: {
+            "model": Text2Speech.from_pretrained("espnet/kan-bayashi_ljspeech_vits"), "device": device,
+        }, size_gb=0.4)
+        registry.add("lambdalabs/sd-image-variations-diffusers", lambda: {
+            "model": diffusers_fp16(DiffusionPipeline, M("lambdalabs/sd-image-variations-diffusers")),
+            "device": device,
+        }, size_gb=2.4, files=["lambdalabs/sd-image-variations-diffusers"])
+        registry.add("microsoft/speecht5_vc", lambda: {
+            "processor": SpeechT5Processor.from_pretrained(M("microsoft/speecht5_vc")),
+            "model": SpeechT5ForSpeechToSpeech.from_pretrained(M("microsoft/speecht5_vc")),
+            "vocoder": SpeechT5HifiGan.from_pretrained(M("microsoft/speecht5_hifigan")),
+            "embeddings_dataset": load_dataset(M("Matthijs/cmu-arctic-xvectors"), split="validation"),
+            "device": device,
+        }, size_gb=0.8, files=["microsoft/speecht5_vc", "microsoft/speecht5_hifigan", "Matthijs/cmu-arctic-xvectors"])
+        registry.add("facebook/maskformer-swin-base-coco", lambda: {
+            "feature_extractor": MaskFormerFeatureExtractor.from_pretrained(M("facebook/maskformer-swin-base-coco")),
+            "model": MaskFormerForInstanceSegmentation.from_pretrained(M("facebook/maskformer-swin-base-coco")),
+            "device": device,
+        }, size_gb=0.4, files=["facebook/maskformer-swin-base-coco"])
+        registry.add("Intel/dpt-hybrid-midas", lambda: {
+            "model": DPTForDepthEstimation.from_pretrained(M("Intel/dpt-hybrid-midas"), low_cpu_mem_usage=True),
+            "feature_extractor": DPTFeatureExtractor.from_pretrained(M("Intel/dpt-hybrid-midas")),
+            "device": device,
+        }, size_gb=0.5, files=["Intel/dpt-hybrid-midas"])
+    return registry
 
 
-        hed_network = Network(f"{local_fold}/lllyasviel/ControlNet/annotator/ckpts/network-bsds500.pth")
-
-        controlnet_sd_pipes = {
-            "openpose-control": {
-                "model": OpenposeDetector(Body(f"{local_fold}/lllyasviel/ControlNet/annotator/ckpts/body_pose_model.pth"))
-            },
-            "mlsd-control": {
-                "model": mlsd_control_network()
-            },
-            "hed-control": {
-                "model": HEDdetector(hed_network)
-            },
-            "scribble-control": {
-                "model": HEDdetector(hed_network)
-            },
-            "midas-control": {
-                "model": MidasDetector(model_path=f"{local_fold}/lllyasviel/ControlNet/annotator/ckpts/dpt_hybrid-midas-501f0c75.pt")
-            },
-            "canny-control": {
-                "model": CannyDetector()
-            },
-            "lllyasviel/sd-controlnet-canny":{
-                "control": controlnet, 
-                "model": controlnetpipe,
-                "device": device
-            },
-            "lllyasviel/sd-controlnet-depth":{
-                "control": ControlNetModel.from_pretrained(f"{local_fold}/lllyasviel/sd-controlnet-depth", torch_dtype=torch.float16),
-                "model": controlnetpipe,
-                "device": device
-            },
-            "lllyasviel/sd-controlnet-hed":{
-                "control": ControlNetModel.from_pretrained(f"{local_fold}/lllyasviel/sd-controlnet-hed", torch_dtype=torch.float16), 
-                "model": controlnetpipe,
-                "device": device
-            },
-            "lllyasviel/sd-controlnet-mlsd":{
-                "control": ControlNetModel.from_pretrained(f"{local_fold}/lllyasviel/sd-controlnet-mlsd", torch_dtype=torch.float16), 
-                "model": controlnetpipe,
-                "device": device
-            },
-            "lllyasviel/sd-controlnet-openpose":{
-                "control": ControlNetModel.from_pretrained(f"{local_fold}/lllyasviel/sd-controlnet-openpose", torch_dtype=torch.float16), 
-                "model": controlnetpipe,
-                "device": device
-            },
-            "lllyasviel/sd-controlnet-scribble":{
-                "control": ControlNetModel.from_pretrained(f"{local_fold}/lllyasviel/sd-controlnet-scribble", torch_dtype=torch.float16), 
-                "model": controlnetpipe,
-                "device": device
-            },
-            "lllyasviel/sd-controlnet-seg":{
-                "control": ControlNetModel.from_pretrained(f"{local_fold}/lllyasviel/sd-controlnet-seg", torch_dtype=torch.float16), 
-                "model": controlnetpipe,
-                "device": device
-            }    
-        }
-    if local_deployment in ["standard", "minimal"] and "runwayml/stable-diffusion-v1-5" not in other_pipes:
-        # Text-to-image without loading Stable Diffusion a second time: reuse the fp16
-        # weights the ControlNet pipeline has already loaded.
-        other_pipes["runwayml/stable-diffusion-v1-5"] = {
-            "model": StableDiffusionPipeline(**{k: v for k, v in controlnetpipe.components.items() if k != "controlnet"}),
-            "device": device
-        }
-    pipes = {**standard_pipes, **other_pipes, **controlnet_sd_pipes}
-    return pipes
-
-pipes = load_pipes(local_deployment)
+REGISTRY = register_models(local_deployment)
+CACHE = ModelCache(REGISTRY, MODEL_DIRS,
+                   max_ram_gb=lazy_config.get("max_ram_gb", 6),
+                   idle_unload_minutes=lazy_config.get("idle_unload_minutes", 10),
+                   min_free_ram_gb=lazy_config.get("min_free_ram_gb", 1.5),
+                   logger=logger)
+if lazy_config.get("enabled", True):
+    CACHE.start_idle_watcher()
+    for model_id in lazy_config.get("preload") or []:  # optional: models to load at start
+        if CACHE.available(model_id):
+            CACHE.get(model_id)
+else:  # the original behaviour: load every downloaded model at start
+    CACHE.max_ram_gb = float("inf")
+    CACHE.idle_seconds = 0
+    for model_id in REGISTRY.loaders:
+        if CACHE.available(model_id):
+            CACHE.get(model_id)
+USE_LOCKS = {model_id: threading.Lock() for model_id in REGISTRY.loaders}
+GPU_LOCK = threading.Lock()
 
 end = time.time()
 during = end - start
 
-print(f"[ ready ] {during}s")
+available = [m for m in REGISTRY.loaders if CACHE.available(m)]
+print(f"[ ready ] {during:.1f}s, {len(available)} of {len(REGISTRY.loaders)} models downloaded, loaded on demand")
+
 
 @app.route('/running', methods=['GET'])
 def running():
@@ -365,8 +235,8 @@ def running():
 
 @app.route('/status/<path:model_id>', methods=['GET'])
 def status(model_id):
-    disabled_models = ["microsoft/trocr-base-printed", "microsoft/trocr-base-handwritten"]
-    if model_id in pipes.keys() and model_id not in disabled_models:
+    # "loaded" means available: downloaded and loadable on demand.
+    if CACHE.available(model_id):
         print(f"[ check {model_id} ] success")
         return jsonify({"loaded": True})
     else:
@@ -375,10 +245,26 @@ def status(model_id):
 
 @app.route('/models/<path:model_id>', methods=['POST'])
 def models(model_id):
-    while "using" in pipes[model_id] and pipes[model_id]["using"]:
-        print(f"[ inference {model_id} ] waiting")
-        time.sleep(0.1)
-    pipes[model_id]["using"] = True
+    if model_id not in USE_LOCKS:
+        return jsonify({"error": {"message": "model not found"}})
+    with USE_LOCKS[model_id]:  # one request per model at a time
+        try:
+            entry = CACHE.get(model_id, mark_using=True)
+        except Exception as e:
+            traceback.print_exc()
+            return jsonify({"error": {"message": f"Could not load {model_id}: {e}"}})
+        try:
+            with GPU_LOCK:  # one model on the GPU at a time (8 GB VRAM; SD parts are shared)
+                return run_model(model_id, entry)
+        finally:
+            CACHE.done(model_id)
+
+@app.route('/loaded', methods=['GET'])
+def loaded():
+    return jsonify(CACHE.status())
+
+def run_model(model_id, entry):
+    pipes = {model_id: entry}
     print(f"[ inference {model_id} ] start")
 
     start = time.time()
@@ -402,7 +288,11 @@ def models(model_id):
             video_frames = pipe(prompt, num_inference_steps=50, num_frames=40).frames
             video_path = export_to_video(video_frames)
             file_name = str(uuid.uuid4())[:4]
-            os.system(f"LD_LIBRARY_PATH=/usr/local/lib /usr/local/bin/ffmpeg -i {video_path} -vcodec libx264 public/videos/{file_name}.mp4")
+            ffmpeg = shutil.which("ffmpeg") or "/usr/local/bin/ffmpeg"
+            if os.path.exists(ffmpeg):
+                subprocess.run([ffmpeg, "-y", "-i", video_path, "-vcodec", "libx264", f"public/videos/{file_name}.mp4"], check=True)
+            else:  # no ffmpeg: keep the video as exported
+                shutil.copy(video_path, f"public/videos/{file_name}.mp4")
             result = {"path": f"/videos/{file_name}.mp4"}
 
         # controlnet
@@ -622,8 +512,6 @@ def models(model_id):
             pipe.model.to("cpu")
             empty_cache()
 
-    pipes[model_id]["using"] = False
-
     if result is None:
         result = {"error": {"message": "model not found"}}
     
@@ -644,4 +532,4 @@ if __name__ == '__main__':
     if not os.path.exists("public/videos"):
         os.makedirs("public/videos")
         
-    waitress.serve(app, host="0.0.0.0", port=port)
+    waitress.serve(app, host=config["local_inference_endpoint"].get("host", "127.0.0.1"), port=port)

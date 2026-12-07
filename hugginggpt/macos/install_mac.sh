@@ -70,7 +70,8 @@ say "Hardware"
 (cd "$SERVER" && "$VPY" -m jarvis_platform.hardware) || true
 MODEL="$(cd "$SERVER" && "$VPY" -c 'from jarvis_platform.hardware import recommend; print(recommend()["model"])')"
 CONTEXT="$(cd "$SERVER" && "$VPY" -c 'from jarvis_platform.hardware import recommend; print(recommend()["context_length"])')"
-echo "Lokální model / local model: $MODEL (kontext $CONTEXT)"
+VISION="$(cd "$SERVER" && "$VPY" -c 'from jarvis_platform.hardware import recommend; print(recommend()["vision_model"] or "")')"
+echo "Lokální model / local model: $MODEL (kontext $CONTEXT), obrázky / vision: ${VISION:-žádný}"
 
 say "Claude Code a Codex CLI"
 command -v claude >/dev/null 2>&1 || npm install -g @anthropic-ai/claude-code
@@ -84,6 +85,7 @@ if [ "$MODELS" = 1 ]; then
   say "Stahuji model do Ollamy / pulling the model: $MODEL"
   for i in 1 2 3 4 5 6 7 8 9 10; do curl -s http://127.0.0.1:11434/api/version >/dev/null && break; sleep 2; done
   ollama pull "$MODEL" || echo "Stažení se nepovedlo, zkus později: ollama pull $MODEL"
+  [ -z "$VISION" ] || ollama pull "$VISION" || echo "Zkus později: ollama pull $VISION"
 fi
 
 if [ -f "$WEB/package.json" ] && [ ! -f "$WEB/dist/index.html" ]; then

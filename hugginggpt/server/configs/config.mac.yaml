@@ -5,14 +5,14 @@
 # for the Mac only, copy its key here; a key here replaces the one in config.pc.yaml.
 #
 # Unified memory: on Apple Silicon the GPU uses the same RAM as macOS and your apps, and Metal
-# gives it about two thirds of it (three quarters from 64 GB). So `auto` below picks the local
-# model by the Mac's memory (see jarvis_platform/hardware.py, or run
-# `python -m jarvis_platform.hardware`):
-#   8 GB -> qwen3:4b · 16 GB -> llama3.1:8b · 24-36 GB -> qwen3:14b · 48-64 GB -> qwen3:32b · 96 GB+ -> llama3.3:70b
+# gives it about two thirds of it (three quarters from 64 GB). So `auto` picks the local model by
+# the Mac's memory, from the same qwen3 table as the PC (tiers.py, unified-memory branch; run
+# `python -m jarvis_platform.hardware` to see it):
+#   8 GB -> qwen3:4b · 16 GB -> qwen3:8b (like the 8 GB RTX 4060) · 24-36 GB -> qwen3:14b · 48 GB+ -> qwen3:32b
 # Ollama runs on Metal (MLX) by itself; install_mac.sh sets OLLAMA_CONTEXT_LENGTH etc. for it.
 base: config.pc.yaml
 local:
-  model: auto # or a name from `ollama list`, e.g. llama3.1:8b
+  model: auto # tiers.py picks it; or a name from `ollama list`, e.g. qwen3:8b
   context_length: auto # the tier's context (keep equal to OLLAMA_CONTEXT_LENGTH, install_mac.sh sets both)
   free_vram_for_experts: true # unified memory: never keep the LLM and an expert model loaded together
 local_deployment: auto # expert models: minimal on 8-16 GB Macs, standard from 24 GB, full from 96 GB

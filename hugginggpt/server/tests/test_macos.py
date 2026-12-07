@@ -116,8 +116,8 @@ class HardwareTests(unittest.TestCase):
         return hardware.recommend({"kind": "apple_silicon", "memory_gb": gb})
 
     def test_unified_memory_tiers(self):
-        expected = {8: "qwen3:4b", 16: "llama3.1:8b", 18: "llama3.1:8b", 24: "qwen3:14b", 36: "qwen3:14b",
-                    48: "qwen3:32b", 64: "qwen3:32b", 96: "llama3.3:70b", 128: "llama3.3:70b"}
+        expected = {8: "qwen3:4b", 16: "qwen3:8b", 18: "qwen3:8b", 24: "qwen3:14b", 36: "qwen3:14b",
+                    48: "qwen3:32b", 64: "qwen3:32b", 128: "qwen3:32b"}
         for gb, model in expected.items():
             self.assertEqual(self.mac(gb)["model"], model, gb)
         self.assertEqual(self.mac(16)["device"], "mps")
@@ -130,12 +130,25 @@ class HardwareTests(unittest.TestCase):
         self.assertAlmostEqual(hardware.gpu_share(64), 0.75)
 
     def test_other_computers(self):
-        # Tomáš's PC (RTX 4060, 8 GB) keeps the model its config already uses.
+        # Tomáš's PC (RTX 4060, 8 GB): the same model tiers.py picks for it.
         pc = hardware.recommend({"kind": "nvidia", "gpu_memory_gb": 8, "memory_gb": 16})
-        self.assertEqual((pc["model"], pc["device"]), ("llama3.1:8b", "cuda:0"))
+        self.assertEqual((pc["model"], pc["device"]), ("qwen3:8b", "cuda:0"))
         self.assertEqual(hardware.recommend({"kind": "intel_mac", "memory_gb": 16})["device"], "cpu")
         self.assertEqual(hardware.recommend({"kind": "intel_mac", "memory_gb": 16})["model"], "qwen3:4b")
         self.assertEqual(hardware.resolve_local_model("mistral:7b"), "mistral:7b")
+
+    def test_one_table_with_tiers_py(self):
+        import tiers
+        # A 16 GB Mac gets what an 8 GB card gets; tiers.apply picks it for `local.model: auto`.
+        self.assertEqual(tiers.local_models(0, 16, unified=True), tiers.local_models(8, 16, unified=False))
+        config = {"local": {"model": "auto", "vision_model": "auto"}}
+        with mock.patch.object(tiers, "apple_silicon", return_value=True), \
+                mock.patch.object(tiers, "gpu_memory_gb", return_value=0.0), \
+                mock.patch.object(tiers, "ram_gb", return_value=32.0):
+            tiers.apply(config, log=lambda *a: None)
+        self.assertEqual(config["local"], {"model": "qwen3:14b", "vision_model": "qwen2.5vl:7b"})
+        for gb in (8, 16, 24, 32, 64, 128):
+            self.assertEqual(self.mac(gb)["model"], tiers.local_models(0, gb, unified=True)[0])
 
     def test_detect_on_apple_silicon(self):
         with mock.patch.dict(os.environ, {"JARVIS_PLATFORM": "macos"}), \
@@ -175,7 +188,7 @@ class ConfigTests(unittest.TestCase):
             mac = jconfig.load_config(os.path.join(SERVER, "configs", "config.mac.yaml"))
         pc = jconfig.load_config(os.path.join(SERVER, "configs", "config.pc.yaml"))
         self.assertNotIn("base", mac)
-        self.assertEqual(mac["local"]["model"], "llama3.1:8b")
+        self.assertEqual(mac["local"]["model"], "auto")  # tiers.py picks it when JARVIS starts
         self.assertEqual(mac["local"]["context_length"], 8192)
         self.assertEqual(mac["local_deployment"], "minimal")
         self.assertEqual(mac["device"], "auto")
@@ -190,14 +203,14 @@ class ConfigTests(unittest.TestCase):
         self.assertIsNone(mac["modes"]["modes"]["game"]["focus_shortcut"])
         self.assertEqual(mac["modes"]["game"]["game_priority"], "normal")
         self.assertEqual(mac["modes"]["game"]["detect"], pc["modes"]["game"]["detect"])
-        # the PC config itself is unchanged (no auto values)
-        self.assertEqual(pc["local"]["model"], "llama3.1:8b")
+        # the PC config itself keeps its own values
+        self.assertEqual(pc["local"]["context_length"], 8192)
         self.assertEqual(pc["device"], "cuda:0")
 
     def test_bigger_mac_gets_a_bigger_model(self):
         with mock.patch.object(hardware, "detect", return_value={"kind": "apple_silicon", "memory_gb": 64}):
             mac = jconfig.load_config(os.path.join(SERVER, "configs", "config.mac.yaml"))
-        self.assertEqual((mac["local"]["model"], mac["local"]["context_length"]), ("qwen3:32b", 32768))
+        self.assertEqual((mac["local_deployment"], mac["local"]["context_length"]), ("standard", 32768))
 
     def test_base_loop_is_refused(self):
         tmp = tempfile.mkdtemp()
@@ -697,9 +710,13 @@ class JarvisOnMacTests(MacCase):
     def test_end_to_end(self):
         import json
         from test_integration import load_jarvis
-        with mock.patch.object(hardware, "detect", return_value={"kind": "apple_silicon", "memory_gb": 16}):
+        import tiers
+        with mock.patch.object(hardware, "detect", return_value={"kind": "apple_silicon", "memory_gb": 16}), \
+                mock.patch.object(tiers, "apple_silicon", return_value=True), \
+                mock.patch.object(tiers, "gpu_memory_gb", return_value=0.0), \
+                mock.patch.object(tiers, "ram_gb", return_value=16.0):
             g = load_jarvis("config.mac.yaml")
-        self.assertEqual(g["config"]["local"]["model"], "llama3.1:8b")
+        self.assertEqual(g["config"]["local"]["model"], "qwen3:8b")
         self.assertIn("this Mac (macOS)", g["parse_task_tprompt"])
         self.assertNotIn("this Windows PC", g["parse_task_tprompt"])
         self.run.add("output volume of s", 0, "50,false")

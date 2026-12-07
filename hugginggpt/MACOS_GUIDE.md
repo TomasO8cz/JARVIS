@@ -19,12 +19,11 @@ The GPU shares RAM with macOS and your apps, and Metal lets it use about two thi
 | Mac memory | Local model | Context | Expert models |
 |---|---|---|---|
 | 8 GB | qwen3:4b | 4k | online |
-| 16 GB | llama3.1:8b (same as the PC) | 8k | online or one at a time |
+| 16 GB | qwen3:8b (like the PC's RTX 4060) | 8k | online or one at a time |
 | 24–36 GB | qwen3:14b | 16k | local (standard) |
-| 48–64 GB | qwen3:32b | 32k | local (standard) |
-| 96 GB+ | llama3.3:70b | 32k | local (full) |
+| 48 GB+ | qwen3:32b | 32k | local (standard, full from 96 GB) |
 
-Run `.venv/bin/python -m jarvis_platform.hardware` to see what Jarvis found. To use a different model, set `local.model` in `config.mac.yaml`.
+The model comes from the same table as on the PC (`tiers.py`, unified-memory branch), sized by the Mac's memory instead of the graphics card's. Run `.venv/bin/python -m jarvis_platform.hardware` to see what Jarvis found. To use a different model, set `local.model` in `config.mac.yaml`.
 
 ## Permissions
 
@@ -61,7 +60,7 @@ The same safety rules apply as on Windows. System folders and Jarvis itself are 
 
 ## Tested here vs. needs a real Mac
 
-These parts are tested without a Mac (44 macOS tests in `tests/test_macos.py`):
+These parts are tested without a Mac (45 macOS tests in `tests/test_macos.py`):
 
 - hardware tiers and the `base:` config
 - the exact commands Jarvis runs (faked, nothing is executed)

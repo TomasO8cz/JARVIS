@@ -19,12 +19,11 @@ Na Macu sdílí grafika paměť s macOS a aplikacemi (unified memory) a standard
 | Paměť Macu | Lokální model | Kontext | Expertní modely |
 |---|---|---|---|
 | 8 GB | qwen3:4b | 4k | online |
-| 16 GB | llama3.1:8b (jako na PC) | 8k | online nebo jeden po druhém |
+| 16 GB | qwen3:8b (jako PC s RTX 4060) | 8k | online nebo jeden po druhém |
 | 24–36 GB | qwen3:14b | 16k | lokálně (standard) |
-| 48–64 GB | qwen3:32b | 32k | lokálně (standard) |
-| 96 GB a víc | llama3.3:70b | 32k | lokálně (full) |
+| 48 GB a víc | qwen3:32b | 32k | lokálně (standard, od 96 GB full) |
 
-Co Jarvis na tvém Macu našel: `.venv/bin/python -m jarvis_platform.hardware`. Chceš jiný model? Napiš ho do `local.model` v `config.mac.yaml`.
+Model vybírá stejná tabulka jako na PC (`tiers.py`, větev pro unified memory), jen podle paměti Macu místo paměti grafické karty. Co Jarvis na tvém Macu našel: `.venv/bin/python -m jarvis_platform.hardware`. Chceš jiný model? Napiš ho do `local.model` v `config.mac.yaml`.
 
 ## Oprávnění, která macOS chce
 
@@ -70,7 +69,7 @@ Bezpečnost platí stejně jako ve Windows: systémové složky (`/System`, `/Li
 
 ## Co je otestované a co potřebuje skutečný Mac
 
-Otestováno bez Macu (`python -m pytest tests`, 44 testů macOS): výběr modelu podle paměti, načtení `config.mac.yaml`, všechny příkazy, které Jarvis pouští (osascript, networksetup, open, brew, shortcuts, launchctl), čtení databází Zpráv, hovorů, Kontaktů a Fotek (testovací kopie se stejnými tabulkami), posílání zpráv až po potvrzení, režimy se Soustředěním a caffeinate, autostart (plisty) a celá cesta požadavku „ztlum na 20“ až k AppleScriptu.
+Otestováno bez Macu (`python -m pytest tests`, 45 testů macOS): výběr modelu podle paměti, načtení `config.mac.yaml`, všechny příkazy, které Jarvis pouští (osascript, networksetup, open, brew, shortcuts, launchctl), čtení databází Zpráv, hovorů, Kontaktů a Fotek (testovací kopie se stejnými tabulkami), posílání zpráv až po potvrzení, režimy se Soustředěním a caffeinate, autostart (plisty) a celá cesta požadavku „ztlum na 20“ až k AppleScriptu.
 
 Ověřit na skutečném Macu je potřeba: že macOS přijme skripty AppleScriptu a ukáže dotazy na oprávnění, převod snímků z Retiny, výstup `networksetup` a `system_profiler` na tvé verzi macOS, odeslání iMessage a hovor přes iPhone. Na to je `pc_selftest.py` a `apps_setup.py check`.
 

@@ -94,15 +94,31 @@ conda activate jarvis
 conda install pytorch torchvision torchaudio pytorch-cuda=11.7 -c pytorch -c nvidia
 pip install -r requirements.txt
 
-# download models. Make sure that `git-lfs` is installed.
+# download models: only the files that are loaded (about 30 GB for the full tier, not 100+ GB)
 cd models
-bash download.sh # required when `inference_mode` is `local` or `hybrid`. 
+bash download.sh --tier full # Windows: .\download.ps1 --tier full; --dir D:/jarvis-models to pick a drive; --dry-run lists sizes
 
 # run server
 cd ..
 python models_server.py --config configs/config.default.yaml # required when `inference_mode` is `local` or `hybrid`
 python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
+
+#### Local first: `routing.style`
+
+With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT only suggests ideas: Claude gets them with the request and turns what is correct into the guidance, and Claude does all reviews and edits. ChatGPT reviews only during a Claude outage, and such answers are still marked as not checked by Claude; the local model learns only from Claude's checks. If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.
+
+#### No subscription needed: `subscriptions`
+
+Jarvis runs without any subscription. Set what you have in `subscriptions` (`claude`: none, free, pro, max5, max20, api; `chatgpt`: none, free, go, plus, pro, api), and the settings marked `auto` follow from it (`tiers.py`): who leads, the Claude backend, the weekly Claude budget (Pro 25, Max5 125, Max20 500, API 10 USD a week) and how much work the leading model takes. With none, Jarvis runs fully on the local model: `local.model: auto` picks it for the GPU and RAM (qwen3:8b on 8 GB VRAM), `local.vision_model: auto` adds a local vision model for images, task plans are checked for valid JSON and fixed by the local model, and text-to-speech uses the free Edge TTS. Claude Free has no Claude Code, so it counts as none. ChatGPT Free and Go do not list the Codex CLI; Jarvis tries them and sets ChatGPT aside if the plan refuses.
+
+#### Which AI leads: `primary_provider`
+
+`primary_provider` in the config picks the subscription that plans, writes the answers and checks the local model: `claude` (Claude Pro + local), `chatgpt` (ChatGPT through the Codex CLI + local, Claude not used), `both` (Claude leads, ChatGPT takes over and reviews when Claude is unavailable or out of its weekly budget) or `local` (offline, local model only).
+
+#### Expert models on demand
+
+With `lazy_loading` (in `configs/config.pc.yaml`), every expert model can be installed but none is loaded at start: a model is loaded when a task needs it, kept in RAM up to `max_ram_gb`, and unloaded when it is the least recently used one and room is needed, or after `idle_unload_minutes`. So `local_deployment: full` runs on 16 GB RAM and 8 GB VRAM. `models_dirs` can split the models over an SSD and an HDD (searched in order). `GET /loaded` on the model server shows what is in RAM. If a model is not downloaded or fails to load, the task runs online.
 
 #### Controller LLM: Claude + a local model
 
@@ -123,7 +139,7 @@ Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.de
 
 For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.yaml`: `local_deployment: standard`, fewer candidate models, and the local LLM is unloaded from the GPU before an expert model runs. The comments at its top list the Ollama settings to use.
 
-**Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers can handle the rest (ASR, segmentation, ...), but they are paid, so they run only with `online.allow_paid: true`. Text-to-video is paid per video and also needs an entry in `online.tasks`. The assistant's name is `assistant_name: Jarvis` in the config (and `VITE_ASSISTANT_NAME` for the web client); change both to rename it. By default it decides on its own for reversible steps and asks only before irreversible ones. The language is set by `language: cs` (default) or `en`, for answers, speech and the web client (`VITE_LANGUAGE`). On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
+**Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers can handle the rest (ASR, segmentation, ...), but they are paid, so they run only with `online.allow_paid: true`. Text-to-video is paid per video and also needs an entry in `online.tasks`. The assistant's name is `assistant_name: Jarvis` in the config (and `VITE_ASSISTANT_NAME` for the web client); change both to rename it. By default it decides on its own for reversible steps and asks only before irreversible ones. Start a message with `lokálně:` (or `local:`) to run that one request only on the local model. A Claude refusal is final and is not passed on to another backend. The language is set by `language: cs` (default) or `en`, for answers, speech and the web client (`VITE_LANGUAGE`). On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
 
 **Subscriptions instead of API keys** (`config.pc.yaml`, personal use on your own PC):
 

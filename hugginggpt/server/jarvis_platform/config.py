@@ -24,17 +24,16 @@ def deep_merge(base, overlay):
 
 
 def resolve_auto(config, info=None):
-    """`local.model`, `local.context_length` and `local_deployment` set to "auto" become the values
-    of this computer's hardware tier (jarvis_platform/hardware.py). Detection runs only if needed."""
+    """`local.context_length` and `local_deployment` set to "auto" become the values of this
+    computer's hardware tier (jarvis_platform/hardware.py). `local.model: auto` is left to tiers.py,
+    which picks the model for the PC and the Mac from one table. Detection runs only if needed."""
     local = config.get("local") if isinstance(config.get("local"), dict) else {}
-    wanted = [str(local.get("model")).lower() == "auto", str(local.get("context_length")).lower() == "auto",
+    wanted = [False, str(local.get("context_length")).lower() == "auto",
               str(config.get("local_deployment")).lower() == "auto"]
     if not any(wanted):
         return config
     from .hardware import recommend
     tier = recommend(info)
-    if wanted[0]:
-        local["model"] = tier["model"]
     if wanted[1]:
         local["context_length"] = tier["context_length"]
     if wanted[2]:

@@ -14,27 +14,12 @@ import sys
 
 from . import apple_silicon, current, is_mac, run, CommandError
 
-# (minimum memory in GB, Ollama model, context length, local_deployment for the expert models, note)
-# Sizes are the Q4 downloads of `ollama pull`: qwen3:4b ~2.6 GB, llama3.1:8b ~4.9 GB, qwen3:14b ~9.3 GB,
-# qwen3:32b ~20 GB, llama3.3:70b ~43 GB.
-MAC_TIERS = [  # by unified memory
-    (0, "qwen3:4b", 4096, "minimal", "8 GB Mac: small model, expert models online"),
-    (12, "llama3.1:8b", 8192, "minimal", "16 GB Mac: like the PC, expert models online or one at a time"),
-    (20, "qwen3:14b", 16384, "standard", "24-36 GB Mac"),
-    (40, "qwen3:32b", 32768, "standard", "48-64 GB Mac"),
-    (80, "llama3.3:70b", 32768, "full", "96 GB and more"),
-]
-INTEL_MAC_TIERS = [  # no Metal in Ollama on Intel Macs: the CPU does the work, so stay small
-    (0, "qwen3:4b", 4096, "minimal", "Intel Mac, CPU only"),
-    (24, "llama3.1:8b", 8192, "minimal", "Intel Mac with 32 GB, CPU only (slow)"),
-]
-NVIDIA_TIERS = [  # by VRAM
-    (0, "qwen3:4b", 4096, "minimal", "under 6 GB VRAM"),
-    (6, "llama3.1:8b", 8192, "standard", "8 GB VRAM (RTX 4060, 3070...)"),
-    (11, "qwen3:14b", 16384, "standard", "12-16 GB VRAM"),
-    (20, "qwen3:32b", 16384, "standard", "24 GB VRAM"),
-]
-CPU_TIERS = [(0, "qwen3:4b", 4096, "minimal", "no GPU"), (24, "llama3.1:8b", 8192, "minimal", "no GPU, 32 GB RAM")]
+# The local model itself is chosen by tiers.py (one table for the PC and the Mac, qwen3 family);
+# this module adds what else depends on the memory: context length, expert models, torch device.
+# (minimum GB, context length, local_deployment) by unified memory on Apple Silicon:
+MAC_EXTRAS = [(0, 4096, "minimal"), (12, 8192, "minimal"), (24, 16384, "standard"), (48, 32768, "standard"),
+              (96, 32768, "full")]
+OTHER_EXTRAS = [(0, 4096, "minimal"), (6, 8192, "standard"), (11, 16384, "standard")]  # by VRAM (NVIDIA)
 
 
 def _gb(n_bytes):
@@ -104,31 +89,33 @@ def detect():
     return info
 
 
-def _pick(tiers, size):
-    chosen = tiers[0]
-    for tier in tiers:
-        if size is not None and size >= tier[0]:
-            chosen = tier
-    return chosen
+def _extras(table, size):
+    chosen = table[0]
+    for row in table:
+        if size is not None and size >= row[0]:
+            chosen = row
+    return chosen[1], chosen[2]
 
 
 def recommend(info=None):
-    """The tier for this computer: {model, context_length, local_deployment, device, note, ...}."""
+    """The tier for this computer: {model, vision_model, context_length, local_deployment, device, ...}."""
+    import tiers
     info = info or detect()
-    kind = info.get("kind")
+    kind, memory, vram = info.get("kind"), info.get("memory_gb") or 0, info.get("gpu_memory_gb") or 0
     if kind == "apple_silicon":
-        tier, size, device = _pick(MAC_TIERS, info.get("memory_gb")), info.get("memory_gb"), "mps"
-    elif kind == "intel_mac":
-        tier, size, device = _pick(INTEL_MAC_TIERS, info.get("memory_gb")), info.get("memory_gb"), "cpu"
+        model, vision = tiers.local_models(0, memory, unified=True)
+        (context, deployment), device, note = _extras(MAC_EXTRAS, memory), "mps", f"{memory:.0f} GB unified memory"
     elif kind == "nvidia":
-        tier, size, device = _pick(NVIDIA_TIERS, info.get("gpu_memory_gb")), info.get("gpu_memory_gb"), "cuda:0"
-    else:
-        tier, size, device = _pick(CPU_TIERS, info.get("memory_gb")), info.get("memory_gb"), "cpu"
-    _, model, context, deployment, note = tier
-    return {"model": model, "context_length": context, "local_deployment": deployment, "device": device,
-            "note": note, "sized_by_gb": size,
-            # Unified memory: the LLM and the expert models share one pool, so never keep both.
-            "free_memory_for_experts": kind in ("apple_silicon", "intel_mac", "nvidia")}
+        model, vision = tiers.local_models(vram, memory, unified=False)
+        (context, deployment), device, note = _extras(OTHER_EXTRAS, vram), "cuda:0", f"{vram:.0f} GB VRAM"
+    else:  # Intel Mac (no Metal in Ollama) or no GPU: the CPU does the work
+        model, vision = tiers.local_models(0, memory, unified=False)
+        context, deployment, device = (8192 if memory >= 32 else 4096), "minimal", "cpu"
+        note = f"{memory:.0f} GB RAM, CPU only"
+    return {"model": model, "vision_model": vision, "context_length": context, "local_deployment": deployment,
+            "device": device, "note": note,
+            # Unified memory (and 8 GB cards): never keep the LLM and an expert model loaded together.
+            "free_memory_for_experts": kind != "cpu"}
 
 
 def resolve_local_model(configured, info=None):

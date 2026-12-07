@@ -1,10 +1,10 @@
-"""Telegram bot: Jarvis writes to Tomáš and Tomáš writes or speaks back (free, two-way).
+"""Telegram bot: ORION writes to Tomáš and Tomáš writes or speaks back (free, two-way).
 
 The bot uses the Telegram Bot API with long polling, so the PC needs no public address.
 Only one chat is served: the owner's, paired once with a one-time code
 (`python comms_setup.py telegram`). Messages from anyone else are ignored.
 
-A bot cannot make a Telegram call (the Bot API has no calls), so "Jarvis is calling"
+A bot cannot make a Telegram call (the Bot API has no calls), so "ORION is calling"
 is a voice message plus a button that opens the call page (see calls.py).
 """
 import json
@@ -97,12 +97,18 @@ class TelegramBot:
         return self.call("getMe")
 
     # --- sending to the owner ---
-    def send_text(self, text, button=None, silent=False, chat_id=None):
-        """button: (label, url) shown under the message, e.g. the call page."""
+    def send_text(self, text, button=None, silent=False, chat_id=None, choices=None):
+        """button: (label, url) shown under the message, e.g. the call page; choices: [(label, data)]
+        answer buttons (e.g. ✅ Ano / ❌ Ne); a tap comes back as a message whose text is `data`."""
         params = {"chat_id": chat_id or self.owner, "text": str(text)[:4000], "disable_notification": bool(silent),
                   "link_preview_options": {"is_disabled": True}}
+        rows = []
+        if choices:
+            rows.append([{"text": label, "callback_data": str(data)[:64]} for label, data in choices])
         if button:
-            params["reply_markup"] = {"inline_keyboard": [[{"text": button[0], "url": button[1]}]]}
+            rows.append([{"text": button[0], "url": button[1]}])
+        if rows:
+            params["reply_markup"] = {"inline_keyboard": rows}
         return self.call("sendMessage", **params)
 
     def send_voice(self, path, caption=None, chat_id=None):
@@ -157,8 +163,26 @@ class TelegramBot:
         self.logger.info("comms: ignored a Telegram message from an unknown chat")
         return False
 
+    def from_button(self, query):
+        """A tap on an answer button, as a message whose text is the button's data. The buttons
+        disappear from the message, so one proposal is answered once."""
+        if not query or not query.get("message"):
+            return None
+        chat = query["message"].get("chat") or {}
+        if not self.owner or str(chat.get("id")) != str(self.owner) or str((query.get("from") or {}).get("id")) != str(self.owner):
+            return None
+        for method, params in (("answerCallbackQuery", {"callback_query_id": query.get("id")}),
+                               ("editMessageReplyMarkup", {"chat_id": chat.get("id"), "message_id": query["message"].get("message_id"),
+                                                           "reply_markup": {"inline_keyboard": []}})):
+            try:
+                self.call(method, **params)
+            except Exception:
+                pass
+        return {"chat": chat, "message_id": query["message"].get("message_id"), "text": str(query.get("data") or ""),
+                "button": True}
+
     def updates(self, wait=50):
-        params = {"offset": self.state.get("offset", 0), "allowed_updates": ["message"], "timeout": wait}
+        params = {"offset": self.state.get("offset", 0), "allowed_updates": ["message", "callback_query"], "timeout": wait}
         url = f"{API}/bot{self.token}/getUpdates"
         response = self.http.post(url, json=params, timeout=wait + 15)
         data = response.json()
@@ -180,7 +204,7 @@ class TelegramBot:
             while not self.stopped.is_set():
                 try:
                     for update in self.updates():
-                        message = update.get("message")
+                        message = update.get("message") or self.from_button(update.get("callback_query"))
                         if not message:
                             continue
                         accepted = self.accept(message)

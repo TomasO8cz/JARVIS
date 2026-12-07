@@ -1,9 +1,9 @@
-"""The call page: a hands-free voice conversation with Jarvis in Safari on the iPhone.
+"""The call page: a hands-free voice conversation with ORION in Safari on the iPhone.
 
 It runs on the PC at 127.0.0.1:<calls.port> and reaches the iPhone only through Tailscale
 (`tailscale serve`, visible only to your own devices; Safari needs HTTPS for the microphone).
 Every request needs either the owner key (the bookmark made by `comms_setup.py call`) or the
-one-time link of a call Jarvis started. Keys travel in the URL fragment (#...), which the
+one-time link of a call ORION started. Keys travel in the URL fragment (#...), which the
 browser never sends to a server, and then in a header.
 """
 import os
@@ -21,8 +21,8 @@ AUDIO_NAME = re.compile(r"^[A-Za-z0-9_-]{20,40}\.mp3$")
 MAX_AUDIO = 8 * 1024 * 1024
 
 
-def create_app(*, owner_key, sessions, speech, ask, name="Jarvis", greeting=None, logger=None):
-    """ask(text, history) -> Jarvis' answer; history is a list of {"role", "content"}."""
+def create_app(*, owner_key, sessions, speech, ask, name="ORION", greeting=None, logger=None):
+    """ask(text, history) -> ORION' answer; history is a list of {"role", "content"}."""
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_AUDIO
 

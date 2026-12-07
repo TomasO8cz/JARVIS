@@ -236,6 +236,21 @@ class Integration(unittest.TestCase):
         self.assertEqual(seen[0][-1], {"role": "user", "content": "ahoj"})
         self.assertEqual(len(seen[0]), 2)
 
+    def test_comms_endpoints_for_jarvis_hub(self):
+        g = self.g
+        captured = {}
+        with mock.patch.object(g["waitress"], "serve", lambda app, host, port: captured.setdefault("app", app)):
+            g["server"]()
+        client = captured["app"].test_client()
+        status = client.get("/comms/status").json
+        self.assertFalse(status["phone"]["enabled"])
+        self.assertEqual(status["policy"]["school"], "urgent_only")
+        answer = client.post("/comms/test-call", json={"kind": "phone"})
+        self.assertEqual(answer.status_code, 400)  # no Twilio credentials in the test config
+        self.assertIn("missing", answer.json["error"])
+        self.assertFalse(client.post("/comms/test-call", json={"kind": "check"}).json["ok"])
+        self.assertEqual(client.post("/comms/test-call", json={"kind": "nope"}).status_code, 400)
+
 
 class PCIntegration(unittest.TestCase):
     @classmethod
@@ -298,6 +313,17 @@ class PCIntegration(unittest.TestCase):
             ask = g["pc_llm"]("", "auto", "auto")
             ask("system", "ztlum to")
             self.assertFalse(ask.verified)  # so PC control will ask before any change
+
+    def test_pc_questions_go_to_the_phone_as_proposals(self):
+        g = self.g
+        with mock.patch.object(g["COMMS"], "propose", return_value="telegram") as propose:
+            self.assertEqual(g["_pc_notify"]("Aplikace neodpovídá", "Word visí.\nPotvrď odpovědí „ano 1234“ (platí 10 min), nebo „ne“.", "high"),
+                             "telegram")
+            propose.assert_called_once()
+            with mock.patch.object(g["MODES"], "notify", return_value="pc") as notify:
+                g["_pc_notify"]("Grafika horká", "85 °C", "high")
+            propose.assert_called_once()
+            notify.assert_called_once_with("system", "Grafika horká", "85 °C", "high")
 
 
 if __name__ == "__main__":

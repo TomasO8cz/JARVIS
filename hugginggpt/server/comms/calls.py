@@ -1,17 +1,18 @@
-"""Jarvis "calls" Tomáš.
+"""ORION "calls" Tomáš.
 
-Free (default): the iPhone rings with a push ("📞 Jarvis volá", ntfy at high priority and a
+Free (default): the iPhone rings with a push ("📞 ORION volá", ntfy at high priority and a
 Telegram voice message with a button). Tapping it opens the call page on the PC (through
-Tailscale), Jarvis says why he is calling and then listens: a hands-free voice conversation.
+Tailscale), ORION says why he is calling and then listens: a hands-free voice conversation.
 
 Paid (off until Tomáš agrees): a real phone call to his number through Twilio, in which
-Jarvis reads the message aloud in Czech. Twilio bills each call (see KOMUNIKACE_NAVOD.md),
+ORION reads the message aloud in Czech. Twilio bills each call (see KOMUNIKACE_NAVOD.md),
 so it is behind `calls.phone.enabled: false` and a daily limit.
 
-Whether Jarvis may call at all depends on the mode: by default only urgent things call during
+Whether ORION may call at all depends on the mode: by default only urgent things call during
 school, work, night and games; otherwise he just writes.
 """
 import html
+import os
 import secrets
 import threading
 import time
@@ -61,60 +62,147 @@ class CallSessions:
                 del self.items[token]
 
 
+PHONE_DEFAULTS = {"enabled": False, "only_urgent": True, "max_calls_per_day": 3, "account_sid": "", "auth_token": "",
+                  "from_number": "", "to_number": "", "voice": "Google.cs-CZ-Standard-A", "language": "cs-CZ",
+                  "ring_seconds": 30, "max_seconds": 90}
+# Twilio prices (December 2026, twilio.com/voice/pricing): a US number 1.15 USD a month; a call
+# to a Czech mobile from it about 0.15 USD a minute. Shown in Jarvis Hub and the setup.
+PRICE = {"number_usd_month": 1.15, "call_usd_minute": 0.15, "estimate_usd_month": 3}
+
+
+class LiveSettings:
+    """`comms.calls.phone` read again from the config file when the file changes, so a switch
+    flipped in Jarvis Hub applies without restarting ORION. Without a file: the dict given."""
+
+    def __init__(self, initial, config_path=None, keys=("comms", "calls", "phone")):
+        self.initial = dict(initial or {})
+        self.path = config_path
+        self.keys = keys
+        self.mtime = None
+        self.value = self.initial
+
+    def __call__(self):
+        if self.path:
+            try:
+                mtime = os.path.getmtime(self.path)
+                if mtime != self.mtime:
+                    import yaml
+                    with open(self.path, encoding="utf-8") as f:
+                        section = yaml.safe_load(f) or {}
+                    for key in self.keys:
+                        section = (section or {}).get(key) or {}
+                    self.value, self.mtime = dict(section), mtime
+            except Exception:  # OSError, YAMLError, a section that is not a dict
+                pass  # keep the last good settings (e.g. while Hub is writing the file)
+        return self.value
+
+
 class TwilioCaller:
     """A real phone call through Twilio's REST API (paid). The words are spoken by Twilio's
-    Czech voice, so no public address of the PC is needed."""
+    Czech voice, so no public address of the PC is needed.
+
+    Settings (comms.calls.phone): enabled, only_urgent, max_calls_per_day, account_sid,
+    auth_token (or the TWILIO_AUTH_TOKEN environment variable), from_number, to_number,
+    voice, language, ring_seconds, max_seconds."""
 
     def __init__(self, settings, logger, state, now, session=None):
-        self.s = dict(settings or {})
+        self.settings = settings if callable(settings) else LiveSettings(settings)
         self.logger = logger
         self.state = state
         self.now = now
         self.http = session or requests
 
     @property
+    def s(self):
+        merged = {**PHONE_DEFAULTS, **{k: v for k, v in (self.settings() or {}).items() if v is not None}}
+        if not merged.get("auth_token"):
+            merged["auth_token"] = os.environ.get("TWILIO_AUTH_TOKEN", "")
+        return merged
+
+    @property
     def enabled(self):
         return bool(self.s.get("enabled"))
 
     def missing(self):
-        return [k for k in ("account_sid", "auth_token", "from_number", "to_number") if not self.s.get(k)]
+        s = self.s
+        return [k for k in ("account_sid", "auth_token", "from_number", "to_number") if not s.get(k)]
 
     def calls_today(self):
         log = self.state.get("calls", "twilio_log") or {}
         return int(log.get(self.now().date().isoformat(), 0))
 
+    def status(self):
+        """For Jarvis Hub and `comms_setup.py status`; never contains the auth token."""
+        s = self.s
+        return {"enabled": bool(s["enabled"]), "missing": self.missing(), "only_urgent": bool(s["only_urgent"]),
+                "calls_today": self.calls_today(), "max_calls_per_day": int(s["max_calls_per_day"]),
+                "from_number": s["from_number"], "to_number": s["to_number"], "price": PRICE,
+                "last_call": self.state.get("calls", "twilio_last")}
+
     def twiml(self, text, name):
-        voice = self.s.get("voice") or "Google.cs-CZ-Standard-A"
-        language = self.s.get("language") or "cs-CZ"
+        s = self.s
+        voice = s.get("voice") or "Google.cs-CZ-Standard-A"
+        language = s.get("language") or "cs-CZ"
         said = html.escape(f"{text}", quote=False)
-        again = html.escape(self.s.get("repeat_text") or "Opakuji.", quote=False)
-        bye = html.escape(self.s.get("bye_text") or f"Víc ti napíšu do Telegramu. {name}.", quote=False)
-        say = f'<Say voice="{voice}" language="{language}">'
+        again = html.escape(s.get("repeat_text") or "Opakuji.", quote=False)
+        bye = html.escape(s.get("bye_text") or f"Víc ti napíšu do Telegramu. {name}.", quote=False)
+        say = f'<Say voice="{html.escape(str(voice))}" language="{html.escape(str(language))}">'
         return (f'<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/>{say}{said}</Say>'
                 f'<Pause length="1"/>{say}{again} {said}</Say>{say}{bye}</Say></Response>')
 
-    def call(self, text, name="Jarvis"):
-        if not self.enabled:
+    def check(self):
+        """Free: are the credentials right and the account usable? No call is made."""
+        missing = self.missing()
+        if missing:
+            return {"ok": False, "error": "missing: " + ", ".join(missing), "missing": missing}
+        s = self.s
+        try:
+            response = self.http.get(f"https://api.twilio.com/2010-04-01/Accounts/{s['account_sid']}.json",
+                                     auth=(s["account_sid"], s["auth_token"]), timeout=15)
+        except Exception as e:
+            return {"ok": False, "error": f"Twilio unreachable: {e}"}
+        if response.status_code == 401:
+            return {"ok": False, "error": "Twilio: wrong Account SID or Auth Token"}
+        if response.status_code >= 300:
+            return {"ok": False, "error": f"Twilio {response.status_code}: {response.text[:200]}"}
+        data = response.json()
+        return {"ok": data.get("status") == "active", "account_status": data.get("status"),
+                "trial": data.get("type") == "Trial"}
+
+    def call(self, text, name="ORION", test=False):
+        """test=True: the test-call button of Jarvis Hub / `comms_setup.py twilio-test`. Pressing it is
+        the owner's own request, so it works even while `enabled` is false; the daily limit still holds."""
+        s = self.s
+        if not s["enabled"] and not test:
             raise RuntimeError("calls.phone.enabled is false (paid; turn on only after agreeing to the cost)")
         missing = self.missing()
         if missing:
             raise RuntimeError("calls.phone: missing " + ", ".join(missing))
-        limit = int(self.s.get("max_calls_per_day", 3))
+        limit = int(s.get("max_calls_per_day", 3))
         if self.calls_today() >= limit:
             raise RuntimeError(f"calls.phone.max_calls_per_day ({limit}) reached")
-        sid = self.s["account_sid"]
+        sid = s["account_sid"]
         response = self.http.post(
             f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json",
-            data={"To": self.s["to_number"], "From": self.s["from_number"], "Twiml": self.twiml(text, name),
-                  "Timeout": str(int(self.s.get("ring_seconds", 30))), "TimeLimit": str(int(self.s.get("max_seconds", 90)))},
-            auth=(sid, self.s["auth_token"]), timeout=20)
+            data={"To": s["to_number"], "From": s["from_number"], "Twiml": self.twiml(text, name),
+                  "Timeout": str(int(s.get("ring_seconds", 30))), "TimeLimit": str(int(s.get("max_seconds", 90)))},
+            auth=(sid, s["auth_token"]), timeout=20)
         if response.status_code >= 300:
             raise RuntimeError(f"Twilio {response.status_code}: {response.text[:200]}")
         log = self.state.get("calls", "twilio_log") or {}
         day = self.now().date().isoformat()
-        log = {day: int(log.get(day, 0)) + 1}  # only today is kept
-        self.state.put("calls", "twilio_log", log)
-        return response.json().get("sid")
+        self.state.put("calls", "twilio_log", {day: int(log.get(day, 0)) + 1})  # only today is kept
+        call_sid = response.json().get("sid")
+        self.state.put("calls", "twilio_last", {"at": self.now().isoformat(timespec="seconds"), "sid": call_sid,
+                                                "test": bool(test)})
+        return call_sid
+
+    def test_call(self, name="ORION"):
+        """One test call; a dict for Jarvis Hub instead of an exception."""
+        try:
+            return {"ok": True, "sid": self.call(f"Tady {name}. Tohle je zkušební telefonát. Volání funguje.", name, test=True)}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "missing": self.missing()}
 
 
 class Calls:
@@ -176,7 +264,7 @@ class Calls:
                 via.append("telegram")
             except Exception as e:
                 self.logger.warning(f"comms: call via Telegram failed: {e}")
-        if self.twilio is not None and self.twilio.enabled and (urgent or not self.twilio.s.get("only_urgent", True)):
+        if self.twilio is not None and self.twilio.enabled and (urgent or not self.twilio.s.get("only_urgent")):
             try:
                 self.twilio.call(text, self.name)
                 via.append("phone")

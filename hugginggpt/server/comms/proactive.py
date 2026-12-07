@@ -1,4 +1,4 @@
-"""Jarvis speaks first: the morning briefing, calendar reminders, important e-mails and PC alerts.
+"""ORION speaks first: the morning briefing, calendar reminders, important e-mails and PC alerts.
 
 Everything goes through the modes' notify(), so the mode decides where it lands (iPhone, PC,
 a summary later). Calls go through Calls.ring(), which asks the mode whether calling is OK.

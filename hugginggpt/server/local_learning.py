@@ -78,8 +78,8 @@ class LearningStore:
             self.logger.info(f"local model on {stage}: {stage_stats['accuracy']:.0%} approved by Claude over the last {len(stage_stats['recent'])} checks")
 
     def save_example(self, stage, messages, answer, source):
-        """source: claude (Claude answered), claude_correction (Claude fixed a local answer)
-        or local_approved (Claude approved a local answer)."""
+        """source: claude (Claude answered), claude_correction (Claude fixed an answer),
+        local_approved or chatgpt_approved (Claude approved that backend's answer)."""
         if not self.enabled:
             return
         example = {

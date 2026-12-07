@@ -34,10 +34,14 @@ local: # local OpenAI-compatible server (Ollama by default)
   api_key: # optional, Ollama ignores it
   context_length: 8192 # keep equal to OLLAMA_CONTEXT_LENGTH
   free_vram_for_experts: true # unload the LLM from the 8 GB GPU before an expert model runs
+chatgpt: # ChatGPT through the OpenAI Codex CLI with your ChatGPT plan (`codex login`)
+  enabled: true # if your plan cannot use Codex, JARVIS sets ChatGPT aside and goes on without it
+  model: # empty = Codex default for your plan
 routing: # Claude plans and answers, the local model does the repetitive and token-heavy work; remove this section to use Claude only
   mode: auto # auto, claude or local
   max_claude_input_tokens: 4000 # larger requests go to the local model to save Claude Pro limits; 0 = no limit
-  stages: # preferred backend per stage in auto mode; the other one is used if it fails
+  fallback_order: [claude, chatgpt, local] # after the preferred backend; Claude checks every ChatGPT and local answer
+  stages: # preferred backend per stage in auto mode (claude, chatgpt or local)
     parse_task: claude
     choose_model: local
     response_results: claude

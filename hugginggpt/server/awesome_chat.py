@@ -306,7 +306,10 @@ DEFAULT_STAGE_BACKENDS = {
     "chitchat": "local",           # plain conversation stays on the PC
 }
 BACKEND_COOLDOWN_SECONDS = 300
-_backend_down_until = {"claude": 0.0, "local": 0.0}
+_backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
+
+def chatgpt_enabled():
+    return bool((config.get("chatgpt") or {}).get("enabled"))
 
 def is_backend_available(backend):
     return time.time() >= _backend_down_until[backend]
@@ -322,7 +325,7 @@ def mark_backend_down(backend, reason, retry_at=None):
 def choose_backends(stage, data):
     routing = config["routing"]
     mode = routing.get("mode", "auto")
-    if mode in ["claude", "local"]:
+    if mode in ["claude", "chatgpt", "local"]:
         return [mode]
     stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
     preferred = stages.get(stage, "claude")
@@ -332,11 +335,25 @@ def choose_backends(stage, data):
         if prompt_tokens > max_claude_tokens:
             logger.info(f"stage {stage}: {prompt_tokens} tokens is over max_claude_input_tokens, using the local model")
             preferred = "local"
-    other = "local" if preferred == "claude" else "claude"
-    order = [preferred, other]
-    # Skip a backend that failed recently (offline, no API key, local server stopped), unless both did.
+    # Fallback order after the preferred backend, e.g. [claude, chatgpt, local]: when Claude's
+    # budget is used up, ChatGPT takes the work before the local model does.
+    fallback = routing.get("fallback_order") or ["claude", "chatgpt", "local"]
+    order = [preferred] + [b for b in fallback if b != preferred]
+    order = [b for b in order if b != "chatgpt" or chatgpt_enabled()]
+    # Skip a backend that failed recently (offline, no credentials, usage limit, local
+    # server stopped), unless all did.
     available = [b for b in order if is_backend_available(b)]
     return available or order
+
+def send_chatgpt_request(data):
+    """ChatGPT through the Codex CLI with a ChatGPT plan login (chatgpt_backend.py)."""
+    import chatgpt_backend
+    system_parts = [m["content"] for m in data["messages"] if m["role"] == "system"]
+    messages = [m for m in data["messages"] if m["role"] != "system"]
+    try:
+        return chatgpt_backend.complete("\n\n".join(system_parts), messages, config.get("chatgpt") or {})
+    except chatgpt_backend.ChatGPTError as e:
+        return {"error": {"message": str(e)}, "unavailable": e.unavailable}
 
 def send_local_request(data):
     local_config = config["local"]
@@ -374,10 +391,11 @@ def unverified(stage, answer):
         return answer + UNVERIFIED_NOTE
     return answer
 
-def review_local_answer(stage, data, answer, api_key):
-    """Claude checks a local answer. Returns the answer to use."""
+def review_local_answer(stage, data, answer, api_key, backend="local"):
+    """Claude checks an answer of the local model or ChatGPT. Returns the answer to use."""
+    stats_key = stage if backend == "local" else f"{backend}:{stage}"
     # Large requests are reviewed too: the budget decides whether Claude can afford it.
-    if not LEARNING.should_review(stage):
+    if not LEARNING.should_review(stats_key):
         return answer
     if not is_backend_available("claude"):
         return unverified(stage, answer)
@@ -393,11 +411,11 @@ def review_local_answer(stage, data, answer, api_key):
             mark_backend_down("claude", verdict["error"]["message"], retry_at)
         return unverified(stage, answer)  # no review possible; keep the local answer
     if verdict.strip().strip(".").upper() == "APPROVED":
-        LEARNING.record_review(stage, approved=True)
-        LEARNING.save_example(stage, data["messages"], answer, "local_approved")
+        LEARNING.record_review(stats_key, approved=True)
+        LEARNING.save_example(stage, data["messages"], answer, f"{backend}_approved")
         return answer
-    logger.info(f"stage {stage}: Claude corrected the local answer")
-    LEARNING.record_review(stage, approved=False)
+    logger.info(f"stage {stage}: Claude corrected the {backend} answer")
+    LEARNING.record_review(stats_key, approved=False)
     LEARNING.save_example(stage, data["messages"], verdict, "claude_correction")
     return verdict
 
@@ -410,6 +428,8 @@ def route_request(data, api_key):
             continue
         if backend == "claude":
             result = send_anthropic_request(dict(data), api_key)
+        elif backend == "chatgpt":
+            result = send_chatgpt_request(dict(data))
         else:
             result = send_local_request(dict(data))
         if not isinstance(result, dict):
@@ -417,7 +437,7 @@ def route_request(data, api_key):
             if backend == "claude":
                 LEARNING.save_example(stage, data["messages"], result, "claude")
             else:
-                result = review_local_answer(stage, data, result, api_key)
+                result = review_local_answer(stage, data, result, api_key, backend)
             return result
         reason = result["error"]["message"] if isinstance(result.get("error"), dict) else str(result)
         retry_at = result.pop("retry_at", None)

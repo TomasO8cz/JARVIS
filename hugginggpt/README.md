@@ -125,6 +125,13 @@ For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.
 
 **Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers handle the rest (text-to-image, ASR, segmentation, ...) with the HuggingFace token, which needs Inference Providers credit on the account. Text-to-video is paid per video and off until enabled in `online.tasks`. On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
 
+**Subscriptions instead of API keys** (`config.pc.yaml`, personal use on your own PC):
+
++ `anthropic.backend: claude_code` runs Claude through Claude Code (`claude -p`) signed in with a Claude Pro/Max plan. Anthropic allows this for your own use; a product for other people must use an API key.
++ `chatgpt` runs ChatGPT through the OpenAI Codex CLI (`codex exec`) signed in with a ChatGPT plan (`codex login`). Whether a plan (e.g. ChatGPT Go) includes Codex CLI is up to OpenAI; if it does not, JARVIS skips ChatGPT.
++ `routing.fallback_order: [claude, chatgpt, local]`: when Claude is out of budget or at its limit, ChatGPT takes the work before the local model. Claude checks every ChatGPT and local answer it can afford.
++ `routing.budget` paces Claude over the week: a primary share for planning and answers, a review share for checks, an even daily pace with a one-day head start, and recalibration when Claude reports the weekly limit. Usage is stored in `data/claude_budget.json`.
+
 For a fully offline setup with no cloud calls at all, use `configs/config.local.yaml` (local model only, `inference_mode: local`, no HuggingFace token needed).
 
 The web client reads `VITE_HUGGINGGPT_BASE_URL`, `VITE_CHAT_GPT_URL` and `VITE_CHAT_GPT_LLM` from `web/.env.local`; its direct chat mode defaults to the local Ollama server.

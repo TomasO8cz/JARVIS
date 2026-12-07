@@ -185,3 +185,4 @@ hugginggpt/web/dist-local/
 hugginggpt/web/.env.local
 hugginggpt/remote/config.yaml
 installer/dist/
+hugginggpt/hub/.hub_instance.json

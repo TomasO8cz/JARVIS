@@ -87,6 +87,13 @@ def parse(text, modes, now):
             return None  # a longer request about games; the planner handles it
         return {"action": "add_game", "game": game}
 
+    # --- the apps closed for a game ---
+    if re.search(r"^(ne\s*,?\s*)?(neobnovuj|neotevirej|nech (to|je) zavren\w*|don'?t restore|no restore)\b", t):
+        return {"action": "discard_session"}
+    if re.search(r"^(ano\s*,?\s*)?(obnov|obnovit|otevri (to )?znovu|restore)\b", t) and len(t.split()) <= 6 \
+            and not re.search(r"\b(soubor|slozk|kos|kosi|file|folder|trash)\w*", t):
+        return {"action": "restore_session"}
+
     # --- status / test ---
     if re.search(r"\b(test|vyzkousej|zkus)\b.*\b(oznameni|notifikac\w*|mobil\w*|telefon\w*|iphone|notification|phone)\b", t):
         return {"action": "test_phone"}

@@ -25,7 +25,7 @@ def load(config_path):
         config = yaml.safe_load(f)
     settings = dict(config.get("modes") or {})
     settings.setdefault("language", config.get("language", "cs"))
-    settings.setdefault("assistant_name", config.get("assistant_name") or "Jarvis")
+    settings.setdefault("assistant_name", config.get("assistant_name") or "ORION")
     settings.setdefault("timezone", (config.get("apps") or {}).get("timezone") or "Europe/Prague")
     endpoint = ((config.get("local") or {}).get("endpoint") or "").rstrip("/").removesuffix("/v1")
     settings.setdefault("ollama_url", endpoint)

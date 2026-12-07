@@ -10,6 +10,7 @@ import time
 
 import requests
 
+from .sessions import default_save_folder
 from .system import POWER_PLANS, PRIORITIES, PROTECTED
 
 
@@ -138,6 +139,7 @@ class Optimizer:
         self.ollama_url = (ollama_url or "").rstrip("/")
         self.models_server_name = models_server_name
         self.journal = self._load()
+        self.offer = []
 
     # --- restore file ---
     def _load(self):
@@ -175,6 +177,7 @@ class Optimizer:
         for name, step in (("unload_local_llm", self._unload_llm), ("power_plan", self._power_plan),
                            ("lower_priority", self._lower_priority), ("game_priority", self._game_priority),
                            ("suspend", self._suspend), ("close_apps", self._close_apps),
+                           ("minimize", self._minimize),
                            ("stop_services", self._stop_services)):
             if any(s.get("step") == name for s in self.journal.get("done", [])) and name != "game_priority":
                 continue
@@ -183,7 +186,9 @@ class Optimizer:
             except Exception as e:
                 note = f"{name}: {e}"
                 self.logger.warning(f"game mode: {name} failed: {e}")
-            if note:
+            if isinstance(note, list):
+                notes.extend(note)
+            elif note:
                 notes.append(note)
             self.journal.setdefault("done", []).append({"step": name})
         self.journal["notes"] = notes
@@ -300,29 +305,61 @@ class Optimizer:
             stopped.append(name)
         return "services:" + ",".join(stopped) if stopped else None
 
+    def _app_rules(self):
+        """close_apps entries: "OneDrive.exe" or {name: WINWORD.EXE, save: true, restore: ask|auto|never}."""
+        rules = []
+        for item in self.s.get("close_apps") or []:
+            rule = {"name": item} if isinstance(item, str) else dict(item or {})
+            if not rule.get("name") or str(rule["name"]).lower() in PROTECTED:
+                continue
+            rule.setdefault("restore", self.s.get("restore_closed_apps", "ask"))
+            if self.s.get("reopen_closed_apps") is False:  # the older switch
+                rule["restore"] = "never"
+            rules.append(rule)
+        return rules
+
     def _close_apps(self, game):
-        wanted = [n for n in self.s.get("close_apps") or [] if n.lower() not in PROTECTED]
-        if not wanted:
+        rules = self._app_rules()
+        if not rules:
             return None
         running = {}
         for proc in self.system.processes():
             running.setdefault(proc["name"].lower(), proc)
-        closed = []
-        for name in wanted:
-            proc = running.get(name.lower())
+        closed, kept = [], []
+        for rule in rules:
+            proc = running.get(str(rule["name"]).lower())
             if not proc or (game and proc["pid"] == game.get("pid")):
                 continue
-            if self.system.close_app(proc["name"]):
-                self._step("closed", name=proc["name"], exe=proc["exe"])
+            folder = self.s.get("save_folder") or default_save_folder(self.s.get("assistant_name") or "ORION")
+            result = self.system.save_and_close(proc, folder, float(self.s.get("close_wait_seconds", 10)))
+            if result.get("closed"):
+                self._step("closed", name=proc["name"], exe=proc["exe"], cmdline=proc.get("cmdline") or [],
+                           files=result.get("files") or [], restore=str(rule.get("restore", "ask")))
                 closed.append(proc["name"])
-        return "closed:" + ",".join(closed) if closed else None
+            else:
+                self.logger.info(f"game mode: {proc['name']} stays open ({result.get('problem')})")
+                kept.append(proc["name"])
+        notes = []
+        if closed:
+            notes.append("closed:" + ",".join(closed))
+        if kept:
+            notes.append("kept:" + ",".join(kept))
+        return notes
+
+    def _minimize(self, game):
+        """Other windows go to the taskbar (browsers, chat, ...): a clear desktop, nothing closed."""
+        if not self.s.get("minimize_other_windows", True) or not game:
+            return None
+        count = self.system.minimize_windows({game["pid"]})
+        return f"minimized:{count}" if count else None
 
     # --- restore ---
     def restore(self):
-        """Undo every recorded change, newest first. Returns a list of what could not be undone."""
+        """Undo every recorded change, newest first. Returns a list of what could not be undone.
+        Closed apps with restore: ask are not reopened but left in self.offer."""
         if self.journal is None:
             return []
-        problems = []
+        problems, to_offer = [], []
         for step in reversed(self.journal.get("steps", [])):
             try:
                 if step["kind"] == "power_plan":
@@ -339,13 +376,18 @@ class Optimizer:
                     if self.system.service_running(step["name"]) is False:
                         self.system.start_service(step["name"])
                 elif step["kind"] == "closed":
-                    if self.s.get("reopen_closed_apps", True) and step.get("exe"):
-                        if not any(p["name"].lower() == step["name"].lower() for p in self.system.processes()):
-                            self.system.start(step["exe"])
+                    if any(p["name"].lower() == step["name"].lower() for p in self.system.processes()):
+                        continue  # already open again
+                    policy = step.get("restore", "ask")
+                    if policy == "auto":
+                        self.system.reopen(step)
+                    elif policy == "ask":
+                        to_offer.append(step)
             except Exception as e:
                 problems.append(f"{step['kind']}: {e}")
                 self.logger.warning(f"game mode: could not undo {step}: {e}")
         self.journal = None
+        self.offer = list(reversed(to_offer))  # closed apps the user may want back ("obnov")
         try:
             os.remove(self.path)
         except OSError:

@@ -67,21 +67,28 @@ PRIVATE_NAMES = ["*.kdbx", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "id_ed
 # Never run, even after a confirmation: they can wipe disks, break booting, disable
 # protection, add users or download and run code in one go.
 FORBIDDEN_COMMANDS = [
-    r"\bformat(-volume)?\b\s+([a-z]:|-driveletter)", r"\bdiskpart\b", r"\bbcdedit\b", r"\bbootrec\b",
+    r"\bformat(-volume)?\b\s+([a-z]:|-driveletter)", r"\bdiskpart\b",
     r"\bvssadmin\b.*\bdelete\b", r"\bwbadmin\b.*\bdelete\b", r"\bcipher\b.*\s/w", r"\bsdelete\b",
-    r"\breg(\.exe)?\s+delete\s+(hklm|hkey_local_machine)", r"\bremove-item\b.*\b(hklm|hkey_local_machine):",
-    r"\bset-mppreference\b.*-disable", r"\badd-mppreference\b.*-exclusion", r"\bnet\s+user\b", r"\bnet\s+localgroup\b",
-    r"\b(new|remove|set)-localuser\b", r"\badd-localgroupmember\b", r"\btakeown\b", r"\bicacls\b",
     r"\b(clear|initialize)-disk\b", r"\bremove-partition\b", r"\bformat-volume\b", r"\bmimikatz\b",
-    r"-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{16,}", r"\bset-executionpolicy\b\s+(unrestricted|bypass)",
+    r"-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{16,}",
     r"(iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget|downloadstring|downloadfile)\b.*\|\s*(iex|invoke-expression)\b",
     r"\b(iex|invoke-expression)\b.*\b(iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b",
     r"\brm\s+-rf\s+/(\s|$)", r"\b(del|erase|rd|rmdir)\b[^|&;]*\s[a-z]:\\\*?\s*($|/)",
-    r"\bremove-item\b[^|;]*\s['\"]?[a-z]:\\?\*?['\"]?\s*(-|$)", r"\bstop-computer\b|\brestart-computer\b",
+    r"\bremove-item\b[^|;]*\s['\"]?[a-z]:\\?\*?['\"]?\s*(-|$)",
+    r"\bwevtutil\b\s+cl\b", r"\bclear-eventlog\b",  # would wipe the trail of what happened
+]
+# Deep system changes: forbidden with normal access; with `system_access: full` they are allowed
+# after a confirmation (and a restore point is made first).
+ADMIN_COMMANDS = [
+    r"\bbcdedit\b", r"\bbootrec\b", r"\breg(\.exe)?\s+delete\s+(hklm|hkey_local_machine)",
+    r"\bremove-item\b.*\b(hklm|hkey_local_machine):", r"\bset-mppreference\b.*-disable", r"\badd-mppreference\b.*-exclusion",
+    r"\bnet\s+user\b", r"\bnet\s+localgroup\b", r"\b(new|remove|set)-localuser\b", r"\badd-localgroupmember\b",
+    r"\btakeown\b", r"\bicacls\b", r"\bset-executionpolicy\b\s+(unrestricted|bypass)", r"\bstop-computer\b|\brestart-computer\b",
     r"\bsetx?\b\s+path\b", r"\bschtasks\b.*\s/create\b.*\s/ru\s+system", r"\bsc(\.exe)?\s+(delete|config)\b",
-    r"\bwevtutil\b\s+cl\b", r"\bclear-eventlog\b",
+    r"\bpnputil\b.*/(delete|add|install)", r"\bdism\b.*/(online|image).*/(disable|enable|remove|add)",
 ]
 _FORBIDDEN_RE = [re.compile(p, re.IGNORECASE) for p in FORBIDDEN_COMMANDS]
+_ADMIN_RE = [re.compile(p, re.IGNORECASE) for p in ADMIN_COMMANDS]
 
 # Commands that only look at things run without a confirmation (unless they touch a private path).
 READ_COMMANDS = {
@@ -97,7 +104,7 @@ SEPARATORS = re.compile(r"\|\||&&|[|;&\n]")
 UNSAFE_SYNTAX = re.compile(r">|`|\$\(|@\(|\{|\binvoke-|\bstart-process\b|\b-command\b|\.\s*['\"]?[a-z]:|::")
 
 
-def classify_command(command, private_patterns=()):
+def classify_command(command, private_patterns=(), full_access=False):
     """Risk of a shell (PowerShell/cmd) command."""
     text = str(command or "").strip()
     if not text:
@@ -106,6 +113,12 @@ def classify_command(command, private_patterns=()):
     for pattern in _FORBIDDEN_RE:
         if pattern.search(low):
             return FORBIDDEN, tr("zakázaný příkaz (mohl by poškodit Windows, disky nebo zabezpečení)", "a forbidden command (could damage Windows, disks or security)")
+    for pattern in _ADMIN_RE:
+        if pattern.search(low):
+            if not full_access:
+                return FORBIDDEN, tr("hluboká změna systému – povolí ji jen plný přístup (system_access: full)",
+                                     "a deep system change – allowed only with full access (system_access: full)")
+            return HIGH, tr("hluboká změna systému (předtím udělám bod obnovení)", "a deep system change (a restore point is made first)")
     folded = fold(text).replace("\\", "/")
     for p in private_patterns:
         marker = fold(p).replace("\\", "/").replace("~/", "").strip("*/")
@@ -183,6 +196,9 @@ class Policy:
         self.ask_outside = bool(files.get("ask_outside_allowed_folders", False))
         self.bulk_limit = int(files.get("bulk_confirm_count", 0))  # 0 = never ask because of the count
         self.always_confirm = set(settings.get("always_confirm") or [])
+        # full = complete access to the system (Windows folders, HKLM registry, services, drivers): deep
+        # changes still ask first and get a restore point; standard = those stay forbidden.
+        self.full_access = str(settings.get("system_access", "standard")).lower() == "full"
         self.never_confirm = set(settings.get("never_confirm") or [])  # LOW actions only; HIGH always asks
 
     # Paths ------------------------------------------------------------------
@@ -193,6 +209,11 @@ class Policy:
         if os.path.dirname(p) == p:  # a drive root such as C:\
             return True
         return any(is_within(p, root) for root in self.protected)
+
+    def is_system(self, path):
+        """In a Windows or program folder (not JARVIS' own, which is never changed by itself)."""
+        p = norm(path)
+        return not is_within(p, self.jarvis_dir) and (os.path.dirname(p) == p or any(is_within(p, r) for r in self.protected))
 
     def is_private(self, path):
         p = norm(path)
@@ -209,6 +230,8 @@ class Policy:
         return (HIGH, tr("soukromý soubor (hesla, klíče, přihlášení)", "private file (passwords, keys, sign-in data)")) if self.is_private(path) else (READ, "")
 
     def change_risk(self, path):
+        if self.full_access and self.is_system(path) and os.path.dirname(norm(path)) != norm(path):
+            return HIGH, tr(f"{path} je systémová složka (předtím udělám bod obnovení)", f"{path} is a system folder (a restore point is made first)")
         if self.is_protected(path):
             return FORBIDDEN, tr(f"{path} je složka Windows, programů nebo moje vlastní", f"{path} is a Windows, program or assistant folder")
         if self.is_private(path):

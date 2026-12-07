@@ -205,7 +205,8 @@ class Integration(unittest.TestCase):
             self.assertEqual(client.get("/mode").json["mode"], "normal")
             answer = client.post("/notify", json={"category": "calendar", "title": "Za 10 min", "text": "Trénink"}).json
             self.assertEqual(answer, {"sent": "pc", "mode": "normal"})
-            self.assertEqual(toasts, [("Jarvis: Za 10 min", "Trénink")])
+            self.assertEqual(toasts, [(f"{modes.name}: Za 10 min", "Trénink")])
+            self.assertEqual(modes.name, g["config"].get("assistant_name") or "ORION")
             self.assertEqual(client.post("/notify", json={}).status_code, 400)
 
     def test_comms_is_wired_in(self):

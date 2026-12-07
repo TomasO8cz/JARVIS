@@ -18,3 +18,15 @@ Safety (enforced in code, `pc_control/policy.py`):
 - Plans from the local model or ChatGPT are always checked by Claude; if Claude cannot check them, every change asks first.
 - Every step is logged in `data/pc/actions.jsonl`; deleted files stay in `data/pc/trash` for 30 days.
 - "stop" or moving the mouse into a screen corner stops it at once. Passwords, PINs and codes are never typed.
+
+Full system access (`system_access: full`, on by default for Tomáš): HKLM registry, services, power plans, GPU power limit,
+Windows and program folders, drivers and admin commands. A restore point is made before the first system change of a task;
+registry values are backed up and services remembered so "undo" works; deep changes still ask; disk formatting, deleting
+restore points, Windows passwords (SAM), essential services and the assistant's own config and log stay forbidden.
+Run `start_jarvis_admin.ps1` once as administrator so it starts elevated at sign-in without UAC prompts.
+
+Performance monitor (`pc_control.monitor`): every 15 s CPU, RAM, disks, GPU load/temperature/VRAM/throttling, CPU temperature
+(with LibreHardwareMonitor) and frozen windows. Reversible fixes run on their own and are put back once the PC is fine
+(lower priority of a greedy background program, unload the local model, Balanced plan, lower GPU power limit); closing
+apps and cleaning temp files are proposed with a code. While game mode is on (shared signal `data/modes/game_mode.json`)
+the monitor changes nothing, never touches the game and only sends urgent alerts; "stav PC" shows the status.

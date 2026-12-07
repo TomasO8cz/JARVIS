@@ -20,6 +20,7 @@ from . import policy as P
 from .actions import CATALOG, Actions
 from .confirm import Confirmations
 from .journal import Journal
+from .monitor import Monitor
 from .policy import Policy, fold
 from .screen_agent import ScreenAgent
 
@@ -29,6 +30,8 @@ MAX_STEPS = 12
 UNDO_WORDS = {"vrat to", "vrat zpet", "vrat to zpet", "vrat to zpatky", "vrat zpatky", "vrat posledni akci",
               "vrat posledni zmenu", "zpet", "undo", "undo that", "odvolej to", "vezmi to zpet"}
 STOP_WORDS = {"stop", "zastav", "zastav se", "zastav to", "prestan", "stuj", "dost", "abort", "stop it"}
+STATUS_WORDS = {"stav pc", "jak je na tom pc", "jak je na tom pocitac", "vykon", "vykon pc", "teploty", "jak se ma pc",
+                "pc status", "performance", "how is the pc"}
 LOG_WORDS = {"co jsi delal", "co jsi udelal", "co jsi delal na pc", "co jsi udelal na pc", "historie akci",
              "log akci", "what did you do", "what did you do on the pc", "action log"}
 
@@ -46,6 +49,26 @@ Rules:
 - Do exactly what was asked, nothing extra.
 - Never ask the user to confirm: steps that can be undone just run, and the assistant itself asks before
   irreversible ones (deleting, sending, paying, installing). Ask a question only when the request is unclear."""
+
+
+def toast(title, text):
+    """A Windows notification (no extra package): PowerShell with the built-in toast API."""
+    import subprocess
+    import sys
+    if sys.platform != "win32":
+        return False
+    script = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
+              "$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+              "$t = $x.GetElementsByTagName('text'); $t.Item(0).AppendChild($x.CreateTextNode($env:JT)) > $null;"
+              "$t.Item(1).AppendChild($x.CreateTextNode($env:JB)) > $null;"
+              "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
+              "'{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))")
+    env = dict(os.environ, JT=str(title)[:200], JB=str(text)[:800])
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", script], env=env, timeout=20, capture_output=True, creationflags=0x08000000)
+        return True
+    except Exception:
+        return False
 
 
 def known_folders():
@@ -98,14 +121,22 @@ class PCControl:
         self.agent.journal_log = self.journal.log
         self.actions.screen_agent = self.agent
         self.folders = known_folders()
+        # Performance monitor (pc_control.monitor); notify and mode_signal are set by awesome_chat
+        # (notifications and game mode come from the modes, when they are on).
+        self.monitor = Monitor({"jarvis_dir": jarvis_dir, **(self.settings.get("monitor") or {})}, self.get_system, self, logger,
+                               ollama_url=self.settings.get("ollama_url"))
+        self.restore_points = set()  # batches that already have one
 
     def get_system(self):
         with self._system_lock:
             if self._system is None:
                 from .system_windows import WindowsSystem
                 self._system = WindowsSystem()
-                if self._system.is_admin():
-                    self.logger.warning("JARVIS runs as administrator. Run it as a normal user so a mistake cannot change Windows itself.")
+                admin = self._system.is_admin()
+                if admin and not self.policy.full_access:
+                    self.logger.warning("Jarvis runs as administrator without system_access: full. Run it as a normal user, or set full access.")
+                if self.policy.full_access and not admin:
+                    self.logger.info("system_access is full, but Jarvis is not administrator: run start_jarvis_admin.ps1 once for system changes.")
             return self._system
 
     # --- planner --------------------------------------------------------------------------------
@@ -144,6 +175,8 @@ class PCControl:
             return {"generated text": tr("Zastavuji ovládání PC.", "Stopping PC control.")}
         if t in UNDO_WORDS:
             return {"generated text": self.undo_last()}
+        if t in STATUS_WORDS:
+            return {"generated text": self.actions.do_performance_status({}, None, {"monitor": self.monitor})["text"]}
         if t in LOG_WORDS:
             return {"generated text": self.actions.do_show_log({"count": 15}, None, {})["text"]}
         return None
@@ -220,7 +253,7 @@ class PCControl:
 
     def run_steps(self, batch, request, checked, verified, confirmed, vision, texts):
         undo, texts = [], list(texts)
-        ctx = {"vision": vision}
+        ctx = {"vision": vision, "monitor": self.monitor}
         for i, (step, risk, reason, decision) in enumerate(checked):
             summary = self.describe(step)
             # check again now that earlier steps ran (files may exist now, or no longer)
@@ -236,8 +269,18 @@ class PCControl:
                 return "\n".join(texts + [self.ask(batch + "-rest", "plan", {"batch": batch + "-rest", "request": request,
                                                                               "steps": rest, "verified": verified},
                                                      self.check(rest, verified), verified)])
+            note = self.restore_point_before(batch, step)
+            if note:
+                texts.append(note)
             try:
                 result = self.actions.execute(step, batch, ctx)
+            except PermissionError:
+                msg = tr("Na tohle potřebuju práva správce. Spusť jednou start_jarvis_admin.ps1 (Jarvis se pak spouští jako správce bez dotazů).",
+                         "This needs administrator rights. Run start_jarvis_admin.ps1 once (Jarvis then starts as administrator without prompts).")
+                self.journal.log(batch=batch, action=step["action"], args=step["args"], risk=P.RISK_NAMES[risk], status="failed",
+                                 error="needs administrator", summary=summary, verified=verified, confirmed=confirmed)
+                texts.append(msg)
+                break
             except AppError as e:
                 self.journal.log(batch=batch, action=step["action"], args=step["args"], risk=P.RISK_NAMES[risk], status="failed",
                                  error=str(e), summary=summary, verified=verified, confirmed=confirmed)
@@ -265,6 +308,25 @@ class PCControl:
             texts.append(result["text"])
         self.journal.push_undo(batch, request, undo)
         return "\n".join(t for t in texts if t) or tr("Hotovo.", "Done.")
+
+    def restore_point_before(self, batch, step):
+        """With full access, a restore point before the first change of Windows itself in a batch."""
+        if not self.policy.full_access or batch in self.restore_points:
+            return None
+        try:
+            if not self.actions.is_system_change(step):
+                return None
+        except Exception:
+            return None
+        self.restore_points.add(batch)
+        try:
+            self.get_system().create_restore_point("Jarvis: " + self.describe(step)[:50])
+            self.journal.log(batch=batch, action="create_restore_point", status="done", summary="before a system change")
+            return None
+        except Exception as e:  # e.g. System Protection off, or one already made in the last 24 h
+            self.journal.log(batch=batch, action="create_restore_point", status="failed", error=str(e))
+            return tr(f"(Bod obnovení nevznikl: {str(e)[:120]}. Pokračuji, změny registru a služeb jdou vrátit přes „vrať to“.)",
+                      f"(No restore point: {str(e)[:120]}. Continuing; registry and service changes can be undone with \"undo\".)")
 
     def describe(self, step):
         try:

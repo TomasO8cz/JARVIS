@@ -108,6 +108,48 @@ online: # run tasks without a local model online
   edge_tts:
     voice_cs: cs-CZ-VlastaNeural # used when the text has Czech letters
     voice_default: en-US-EmmaMultilingualNeural
+apps: # connected apps; sign in once on the PC: python apps_setup.py login google|microsoft|spotify
+  enabled: true
+  # language: en # the apps answer in the top-level `language`; set this only to override it
+  timezone: Europe/Prague
+  data_dir: data/apps # sign-in tokens and what JARVIS remembers (never commit this folder)
+  direct_answers: true # when only apps were used, answer with what they did (no extra Claude call)
+  # Remove a task to switch it off. onedrive and todo need `microsoft.client_id`; the google-* tasks need `google.enabled`.
+  tasks: [music-control, calendar, email-to-calendar, email, onedrive, todo, excel, word, powerpoint,
+          google-drive, google-sheets, google-docs, google-slides, open-app]
+  google: # Gmail, Google Calendar, Drive, Docs, Sheets, Slides
+    enabled: true
+    client_file: data/apps/google_client.json # OAuth client "Desktop app" from Google Cloud Console
+    calendar_id: primary
+  microsoft: # Outlook mail and calendar, OneDrive, To Do, Excel online (Microsoft 365 or Outlook.com account)
+    client_id: # Application (client) ID of your app registration in the Azure portal; empty = Microsoft off
+    tenant: common # common = personal and work accounts; consumers = personal only
+    calendar_id: # empty = your main Outlook calendar
+  calendar:
+    providers: [google, microsoft] # first = where new events go unless you say "v Outlooku"/"v Googlu"; remove one you do not use
+    default_duration_minutes: 60
+  mail:
+    providers: [google, microsoft]
+  email_to_calendar:
+    max_events: 100 # a bigger table is not imported (protects against a wrong attachment)
+    watch: # automatically turn spreadsheets from these senders into events
+      enabled: false
+      allowed_senders: [] # e-mail addresses or names; required, so strangers cannot fill your calendar
+      interval_minutes: 10
+      days: 3
+      calendar: google
+  spotify:
+    client_id: # from https://developer.spotify.com/dashboard; empty = media keys only (any player)
+    redirect_uri: http://127.0.0.1:8888/callback
+    device_name: # empty = the active device, else this PC
+  excel:
+    folders: [] # where to look for Excel files on the PC; empty = Documents, Desktop, Downloads, OneDrive
+  office: # Word and PowerPoint
+    save_folder: # new files on the PC; empty = Documents\<assistant_name>
+    onedrive_folder: # empty = a folder named like the assistant (assistant_name); new files go here on OneDrive when Microsoft is connected, unless you say "na PC"
+    folders: [] # where to look for .docx/.pptx on the PC; empty = the Excel folders
+  launcher:
+    aliases: {} # your own names, e.g. {"hra": "C:\\Games\\Hra\\hra.exe", "bankovnictví": "https://..."}
 dev: false
 debug: false
 log_file: logs/debug.log

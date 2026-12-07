@@ -23,6 +23,7 @@ def load_jarvis():
     config["huggingface"]["token"] = "hf_test"
     config["apps"]["data_dir"] = os.path.join(tmp, "apps")
     config["modes"]["data_dir"] = os.path.join(tmp, "modes")
+    config["modes"]["signal_file"] = os.path.join(tmp, "modes", "game_mode.json")
     config["pc_control"]["data_dir"] = os.path.join(tmp, "pc")
     config["comms"]["data_dir"] = os.path.join(tmp, "comms")
     config["routing"]["learning"]["dataset_dir"] = os.path.join(tmp, "distill")

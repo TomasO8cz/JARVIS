@@ -197,6 +197,12 @@ if APPS is not None:
     parse_task_tprompt += APPS.planner_note()
     _demos = json.loads(parse_task_demos_or_presteps)
     parse_task_demos_or_presteps = json.dumps(_demos + APPS.planner_demos(), ensure_ascii=False)
+# Control of the PC itself (files, programs, settings, screen, commands), with safety rules: see pc_control/.
+PC = pc_control.PCControl({"language": config.get("language", "cs"), **config["pc_control"]}, logger,
+                          os.path.dirname(os.path.abspath(__file__))) if (config.get("pc_control") or {}).get("enabled") else None
+if PC is not None:
+    parse_task_tprompt += PC.planner_note()
+    parse_task_demos_or_presteps = json.dumps(json.loads(parse_task_demos_or_presteps) + PC.planner_demos(), ensure_ascii=False)
 
 def _mode_calendar_source():
     """Events for the calendar-driven modes (e.g. work shifts), from the connected calendars."""
@@ -223,13 +229,6 @@ if (config.get("modes") or {}).get("enabled"):
         "ollama_url": _local_endpoint.rstrip("/").removesuffix("/v1"),  # Ollama's own API, to unload models for games
         **config["modes"]}, logger, calendar_source=_mode_calendar_source())
     parse_task_tprompt += jarvis_modes.TASK_NOTE
-# Control of the PC itself (files, programs, settings, screen, commands), with safety rules: see pc_control/.
-PC = pc_control.PCControl({"language": config.get("language", "cs"), **config["pc_control"]}, logger,
-                          os.path.dirname(os.path.abspath(__file__))) if (config.get("pc_control") or {}).get("enabled") else None
-if PC is not None:
-    parse_task_tprompt += PC.planner_note()
-    parse_task_demos_or_presteps = json.dumps(json.loads(parse_task_demos_or_presteps) + PC.planner_demos(), ensure_ascii=False)
-
 def _comms_mail_sources():
     if APPS is None or "email" not in APPS.tasks:
         return None
@@ -1772,18 +1771,19 @@ def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning
     logger.info("*"*80)
     logger.info(f"input: {input}")
 
-    if MODES is not None and isinstance(input, str):
-        quick = MODES.quick(input)  # "herní režim", "jsem ve škole do 14:30", "tohle je hra" without any LLM call
-        if quick is not None:
-            message = quick.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(quick.get("error"))
-            record_case(success="error" not in quick, **{"input": input, "task": "jarvis-mode (quick)", "response": message, "op": "mode"})
-            return {"message": message}
     if PC is not None and isinstance(input, str):
         # "ano 1234" (confirm), "ne", "vrať to" (undo), "stop", "co jsi dělal" without planning
         quick = PC.quick(input, pc_vision(api_key))
         if quick is not None:
             record_case(success=True, **{"input": input, "task": "pc-control (quick)", "response": quick["generated text"], "op": "pc"})
             return {"message": quick["generated text"]}
+
+    if MODES is not None and isinstance(input, str):
+        quick = MODES.quick(input)  # "herní režim", "jsem ve škole do 14:30", "tohle je hra" without any LLM call
+        if quick is not None:
+            message = quick.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(quick.get("error"))
+            record_case(success="error" not in quick, **{"input": input, "task": "jarvis-mode (quick)", "response": message, "op": "mode"})
+            return {"message": message}
 
     if COMMS is not None and isinstance(input, str):
         quick = COMMS.quick(input)  # "zavolej mi v 6:45", "připomeň mi za 20 minut ...", "ranní přehled"
@@ -1878,13 +1878,13 @@ def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning
     if return_results:
         return results
 
-    direct_answers = (config.get("apps") or {}).get("direct_answers", True)
-    direct_tasks = (set(APPS.tasks if APPS is not None else []) | ({pc_control.TASK} if PC is not None else set())
-                    if direct_answers else set()) | ({jarvis_modes.TASK} if MODES is not None else set())
+    direct_tasks = set(APPS.tasks if APPS is not None else []) | ({pc_control.TASK} if PC is not None else set()) | (
+        {jarvis_modes.TASK} if MODES is not None else set())
     # PC results are always passed on word for word when they hold a confirmation code.
     pc_waits = PC is not None and any(r["task"]["task"] == pc_control.TASK and r["inference result"].get("waiting")
                                       for r in results.values())
-    if results and (pc_waits or all(r["task"]["task"] in direct_tasks for r in results.values())):
+    if results and (pc_waits or ((config.get("apps") or {}).get("direct_answers", True) and all(
+            r["task"]["task"] in direct_tasks for r in results.values()))):
         response = app_answer(results)
         record_case(success=True, **{"input": input, "task": task_str, "results": results, "response": response, "during": time.time() - start, "op": "app"})
         return {"message": response}

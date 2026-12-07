@@ -174,7 +174,8 @@ class Optimizer:
         notes = []
         for name, step in (("unload_local_llm", self._unload_llm), ("power_plan", self._power_plan),
                            ("lower_priority", self._lower_priority), ("game_priority", self._game_priority),
-                           ("close_apps", self._close_apps)):
+                           ("suspend", self._suspend), ("close_apps", self._close_apps),
+                           ("stop_services", self._stop_services)):
             if any(s.get("step") == name for s in self.journal.get("done", [])) and name != "game_priority":
                 continue
             try:
@@ -264,6 +265,41 @@ class Optimizer:
         self.system.set_priority(game["pid"], level)  # anti-cheat may refuse; that is fine
         return f"game:{level}"
 
+    def _suspend(self, game):
+        """Pause heavy background work for the whole game, e.g. LoRA training (train_lora.py).
+        An entry matches a process name ("x.exe") or a part of its command line ("train_lora.py")."""
+        wanted = [str(w).lower() for w in self.s.get("suspend_while_gaming", ["train_lora.py"]) or []]
+        if not wanted:
+            return None
+        paused = []
+        for proc in self.system.processes():
+            name = proc["name"].lower()
+            cmdline = " ".join(str(c) for c in proc.get("cmdline") or []).lower()
+            if proc["pid"] == os.getpid() or (game and proc["pid"] == game.get("pid")):
+                continue
+            by_name = name in wanted and name not in PROTECTED  # never e.g. svchost.exe
+            by_script = next((w for w in wanted if not w.endswith(".exe") and w in cmdline), None)  # python.exe train_lora.py
+            if not (by_name or by_script):
+                continue
+            if any(s["kind"] == "suspended" and s["pid"] == proc["pid"] for s in self.journal["steps"]):
+                continue
+            self._step("suspended", pid=proc["pid"], name=proc["name"])
+            self.system.suspend(proc["pid"])
+            paused.append(by_script or proc["name"])
+        return "paused:" + ",".join(sorted(set(paused))) if paused else None
+
+    def _stop_services(self, game):
+        """Windows services you listed (stop_services_while_gaming); needs JARVIS running as
+        administrator. Only services that were running are stopped, and they are started again."""
+        stopped = []
+        for name in self.s.get("stop_services_while_gaming") or []:
+            if str(name).lower() in PROTECTED or self.system.service_running(name) is not True:
+                continue
+            self._step("service", name=name)
+            self.system.stop_service(name)
+            stopped.append(name)
+        return "services:" + ",".join(stopped) if stopped else None
+
     def _close_apps(self, game):
         wanted = [n for n in self.s.get("close_apps") or [] if n.lower() not in PROTECTED]
         if not wanted:
@@ -296,6 +332,12 @@ class Optimizer:
                 elif step["kind"] == "priority":
                     if self.system.is_running(step["pid"], step["name"]):
                         self.system.set_priority(step["pid"], step["previous"])
+                elif step["kind"] == "suspended":
+                    if self.system.is_running(step["pid"], step["name"]):
+                        self.system.resume(step["pid"])
+                elif step["kind"] == "service":
+                    if self.system.service_running(step["name"]) is False:
+                        self.system.start_service(step["name"])
                 elif step["kind"] == "closed":
                     if self.s.get("reopen_closed_apps", True) and step.get("exe"):
                         if not any(p["name"].lower() == step["name"].lower() for p in self.system.processes()):

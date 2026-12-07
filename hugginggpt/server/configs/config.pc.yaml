@@ -224,6 +224,12 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
     lower_priority: [ollama.exe, "ollama app.exe"] # JARVIS itself and models_server.py always get below normal
     close_apps: [] # closed politely like clicking X, e.g. [OneDrive.exe]; system processes are never closed
     reopen_closed_apps: true
+    # Paused (not closed) for the whole game and resumed after: process names or a part of the
+    # command line. LoRA training (finetune/train_lora.py) by default; add e.g. "backup.exe".
+    suspend_while_gaming: [train_lora.py]
+    stop_services_while_gaming: [] # Windows services, e.g. [WSearch]; needs JARVIS run as administrator, started again after
+    # Other parts of JARVIS (models_server.py, train_lora.py, PC control) read the shared signal
+    # data/modes/game_mode.json (modes/signal.py) and keep the GPU free while it says game_active.
 pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, screen, commands (see PC_NAVOD.md / PC_GUIDE.md)
   enabled: true
   # standard = decides on its own whatever can be undone ("vrať to") and asks only before steps that

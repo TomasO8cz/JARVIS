@@ -53,7 +53,7 @@ Lokální model podle grafiky: 20 GB+ qwen3:32b, 12 GB qwen3:14b, 7–8 GB qwen3
 | Web | webové okno na `http://127.0.0.1:9999`, pro iPhone i `build:phone`. |
 | Zástupci | plocha: *Jarvis*, *Jarvis Hub*; nabídka Start: zastavit, aktualizovat, zkontrolovat, přihlásit účty; složka Po spuštění pro autostart. Jména podle `assistant_name`. |
 | Přihlášení | Claude (`claude auth login`), ChatGPT (`codex login`), iCloud (heslo pro aplikace), upozornění do telefonu (ntfy), Google/Microsoft/Spotify jen s vlastními klíči (viz `hugginggpt/APPS_NAVOD.md`). |
-| Učení (volitelné) | jen na NVIDIA od 6 GB a s Claude/ChatGPT: vlastní `.venv-finetune` s Unsloth a úloha v Plánovači úloh, která při 20 min nečinnosti spustí `finetune/train_lora.py --check` a pak trénink (lokální model se učí z oprav vedoucího modelu, data zůstávají v PC). |
+| Učení (zapnuté, jde vypnout) | na NVIDIA od 6 GB a s Claude/ChatGPT ve výchozím stavu zapnuté (paměť a profil Jarvise jsou zapnuté vždy): vlastní `.venv-finetune` s Unsloth a úloha v Plánovači úloh, která při 20 min nečinnosti spustí `finetune/train_lora.py --check` a pak trénink (lokální model se učí z oprav vedoucího modelu, data zůstávají v PC). |
 | Kontrola | Python, GPU, Ollama a odpověď modelu, stažené modely, Claude, Codex, testy Jarvise, `pc_selftest.py`, `apps_setup.py check`, `modes_setup.py status`. Zpráva v `hugginggpt/server/logs/install-check.txt`. |
 
 Instalace jde kdykoli přerušit a spustit znovu: hotové kroky se přeskočí, stahování pokračuje. Log je v `hugginggpt/server/logs/install.log`.

@@ -178,6 +178,7 @@ def summary(plan, t):
     if plan["ollama_dir"]:
         lines.append(t("Modely Ollamy", "Ollama models") + f": {plan['ollama_dir']}")
     lines.append(t("Výpočty na", "Runs on") + ": " + ("GPU (CUDA)" if plan["cuda"] else t("procesoru (bez NVIDIA grafiky)", "the CPU (no NVIDIA GPU)")))
+    lines.append(t("Učení lokálního modelu", "Local model learning") + ": " + (t("zapnuté (při nečinnosti PC)", "on (while the PC is idle)") if plan.get("finetune") else t("vypnuté", "off")))
     total = sum(plan["space_gb"].values())
     lines.append(t(f"Místo na disku celkem: asi {total:.0f} GB", f"Disk space in total: about {total:.0f} GB"))
     return lines

@@ -288,6 +288,7 @@ class DryRun(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("Plán instalace", out)
         self.assertIn("Kdo řídí: Claude i ChatGPT", out)
+        self.assertIn("Učení lokálního modelu", out)  # on by default with an 8 GB NVIDIA card and a subscription
         for step in ["Programy", "Prostředí Python", "Ollama a lokální model", "Expertní modely", "Zástupci", "iPhonu", "Kontrola"]:
             self.assertIn(step, out)
 
@@ -296,6 +297,7 @@ class DryRun(unittest.TestCase):
                                  fixture="laptop")
         self.assertEqual(code, 0, out)
         self.assertIn("local model only", out)
+        self.assertNotIn("Local model learning", out)  # no NVIDIA GPU and nobody to learn from
         self.assertNotIn("Claude Code", out.split("Install plan")[1].split("[2/")[0].replace("Claude Code / Codex / Tailscale as chosen", ""))
 
     def test_commands_recorded(self):

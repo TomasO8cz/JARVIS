@@ -144,8 +144,8 @@ def ask_answers(ctx, hw):
         answers["finetune"] = a.finetune and vram >= 6
     elif vram >= 6 and leads:
         answers["finetune"] = ui.yes_no(t(
-            "Má se lokální model učit z oprav Clauda/ChatGPT? Trénuje se na tvém PC, když je nečinné (30–60 min), data nikam neodchází; asi 15 GB navíc.",
-            "Should the local model learn from Claude's/ChatGPT's corrections? It trains on this PC while idle (30-60 min), no data leaves it; about 15 GB more."), False)
+            "Lokální model se učí z oprav Clauda/ChatGPT (trénuje se na tvém PC, když je nečinné, 30–60 min; data nikam neodchází; asi 15 GB navíc). Nechat zapnuté?",
+            "The local model learns from Claude's/ChatGPT's corrections (trains on this PC while idle, 30-60 min; no data leaves it; about 15 GB more). Keep it on?"), True)
     else:
         answers["finetune"] = False
     tier_default = plan_mod.build(hw, {**answers, "tier": "auto"})["tier"]
@@ -733,7 +733,7 @@ def cmd_install(ctx):
         ("shortcuts", t("Zástupci a automatické spuštění", "Shortcuts and autostart"), lambda: step_shortcuts(ctx, plan), True),
     ]
     if plan.get("finetune"):
-        steps.append(("finetune", t("Učení lokálního modelu (volitelné)", "Local model learning (optional)"), lambda: step_finetune(ctx, plan), False))
+        steps.append(("finetune", t("Učení lokálního modelu", "Local model learning"), lambda: step_finetune(ctx, plan), False))
     if plan["iphone"]:
         steps.append(("iphone", t("Ovládání z iPhonu (Tailscale)", "iPhone control (Tailscale)"), lambda: step_iphone(ctx, plan), False))
     steps += [
@@ -884,7 +884,7 @@ def parse_args(argv):
     p.add_argument("--iphone", dest="iphone", action="store_true", default=None)
     p.add_argument("--no-iphone", dest="iphone", action="store_false")
     p.add_argument("--no-autostart", action="store_true")
-    p.add_argument("--finetune", dest="finetune", action="store_true", default=None, help="let the local model learn (LoRA) while idle")
+    p.add_argument("--finetune", dest="finetune", action="store_true", default=None, help="local model learning (LoRA) while idle; on by default where the GPU allows")
     p.add_argument("--no-finetune", dest="finetune", action="store_false")
     p.add_argument("--skip-signin", action="store_true")
     p.add_argument("--no-start", action="store_true", help="do not start Jarvis and the Hub at the end")

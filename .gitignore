@@ -174,4 +174,5 @@ hugginggpt/web/package-lock.json
 hugginggpt/web/dist/
 hugginggpt/server/data/apps/
 hugginggpt/server/data/modes/
+hugginggpt/server/data/pc/
 hugginggpt/server/logs/

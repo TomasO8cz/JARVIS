@@ -23,6 +23,7 @@ def load_jarvis():
     config["huggingface"]["token"] = "hf_test"
     config["apps"]["data_dir"] = os.path.join(tmp, "apps")
     config["modes"]["data_dir"] = os.path.join(tmp, "modes")
+    config["pc_control"]["data_dir"] = os.path.join(tmp, "pc")
     config["routing"]["learning"]["dataset_dir"] = os.path.join(tmp, "distill")
     path = os.path.join(tmp, "config.yaml")
     with open(path, "w", encoding="utf-8") as f:
@@ -204,6 +205,69 @@ class Integration(unittest.TestCase):
             self.assertEqual(answer, {"sent": "pc", "mode": "normal"})
             self.assertEqual(toasts, [("Jarvis: Za 10 min", "Trénink")])
             self.assertEqual(client.post("/notify", json={}).status_code, 400)
+
+
+class PCIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.g = load_jarvis()
+
+    def test_planner_knows_pc_control(self):
+        self.assertIn('"pc-control"', self.g["parse_task_tprompt"])
+        self.assertEqual(self.g["choose_backends"]("pc_command", {"messages": [{"content": "x"}]})[0], "claude")
+
+    def test_delete_waits_for_code_then_runs(self):
+        g = self.g
+        folder = tempfile.mkdtemp()
+        target = os.path.join(folder, "stare.tmp")
+        open(target, "w").close()
+
+        def fake_send_request(data):
+            if data["stage"] == "parse_task":
+                return json.dumps([{"task": "pc-control", "id": 0, "dep": [-1], "args": {"text": "smaž stare.tmp"}}])
+            if data["stage"] == "pc_command":
+                return json.dumps({"steps": [{"action": "delete", "args": {"paths": [target]}}]})
+            raise AssertionError(data["stage"])
+
+        with mock.patch.dict(g, {"send_request": fake_send_request}):
+            answer = g["chat_huggingface"]([{"role": "user", "content": "smaž stare.tmp"}], "", "auto", "auto")["message"]
+        self.assertIn("potvrzení", answer)
+        self.assertTrue(os.path.exists(target))
+        code = answer.split("ano ")[1][:4]
+        with mock.patch.dict(g, {"send_request": lambda data: self.fail("no LLM call expected")}):
+            done = g["chat_huggingface"]([{"role": "user", "content": f"ano {code}"}], "", "auto", "auto")["message"]
+        self.assertIn("Smazáno", done)
+        self.assertFalse(os.path.exists(target))
+        with mock.patch.dict(g, {"send_request": lambda data: self.fail("no LLM call expected")}):
+            g["chat_huggingface"]([{"role": "user", "content": "vrať to"}], "", "auto", "auto")
+        self.assertTrue(os.path.exists(target))
+
+    def test_claude_always_checks_local_pc_steps(self):
+        g = self.g
+        plan = json.dumps({"steps": [{"action": "set_volume", "args": {"level": 10}}]})
+        stages = dict(g["config"]["routing"].get("stages") or {}, pc_command="local")
+        reviews = []
+
+        def claude(data, api_key, pool="primary"):
+            reviews.append(pool)
+            return "APPROVED"
+
+        with mock.patch.dict(g["config"]["routing"], {"stages": stages}), \
+                mock.patch.dict(g, {"send_local_request": lambda data: plan, "send_anthropic_request": claude}), \
+                mock.patch.object(g["LEARNING"], "should_review", return_value=False):
+            ask = g["pc_llm"]("", "auto", "auto")
+            self.assertEqual(ask("system", "ztlum to"), plan)
+            self.assertTrue(ask.verified)
+            self.assertEqual(reviews, ["review"])  # reviewed although learning would skip it
+
+        def claude_down(data, api_key, pool="primary"):
+            return {"error": {"message": "limit"}, "unavailable": False}
+
+        with mock.patch.dict(g["config"]["routing"], {"stages": stages}), \
+                mock.patch.dict(g, {"send_local_request": lambda data: plan, "send_anthropic_request": claude_down}):
+            ask = g["pc_llm"]("", "auto", "auto")
+            ask("system", "ztlum to")
+            self.assertFalse(ask.verified)  # so PC control will ask before any change
 
 
 if __name__ == "__main__":

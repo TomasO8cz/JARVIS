@@ -204,6 +204,37 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
     lower_priority: [ollama.exe, "ollama app.exe"] # JARVIS itself and models_server.py always get below normal
     close_apps: [] # closed politely like clicking X, e.g. [OneDrive.exe]; system processes are never closed
     reopen_closed_apps: true
+pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, screen, commands (see PC_NAVOD.md / PC_GUIDE.md)
+  enabled: true
+  # standard = decides on its own whatever can be undone ("vrať to") and asks only before steps that
+  #   cannot be undone (delete, close a program, shutdown, install, commands that change things,
+  #   send/pay/buy/sign in apps); read_only = only looks; careful = asks before every change;
+  # full = like standard, and also ignores ask_outside_allowed_folders.
+  # Forbidden steps (Windows and program folders, disk formatting, ...) never run at any level.
+  permission_level: standard
+  data_dir: data/pc # log of actions (actions.jsonl), undo history, JARVIS' trash; never commit this folder
+  always_confirm: [] # actions that always ask first, e.g. [move, organize_folder, ui_task]
+  never_confirm: [] # only for permission_level careful: low-risk actions that do not ask, e.g. [set_volume]
+  confirmation:
+    timeout_minutes: 10 # "ano <kód>" must come within this time
+    max_attempts: 3 # three wrong codes cancel everything that waits
+    code_digits: 4
+  files:
+    allowed_folders: [] # your folders; empty = your user folder (C:\Users\<you>)
+    ask_outside_allowed_folders: false # true = also ask before changing files outside allowed_folders
+    protected_folders: [] # more folders JARVIS never changes (Windows, Program Files and JARVIS itself always are)
+    private_folders: [] # more folders whose files JARVIS reads only after asking (.ssh, browser profiles... always are)
+    bulk_confirm_count: 0 # >0 = sorting/moving more files than this asks first (0 = never; it can be undone)
+    trash_max_mb: 2048 # deleted files up to this size go to JARVIS' trash (undo works); bigger ones to the Recycle Bin
+    trash_days: 30 # JARVIS' trash is emptied after this many days
+  commands:
+    enabled: true # PowerShell/cmd commands; read-only ones run, others ask first, dangerous ones never run
+    timeout_seconds: 120
+  screen: # operating any app by looking at the screen (Claude with screenshots)
+    enabled: true
+    max_steps: 15 # mouse/keyboard steps per task (each one is a Claude request with a screenshot)
+    max_image_width: 1280 # screenshots are scaled down to this width to save Claude usage
+    settle_seconds: 0.8 # wait after each step so the app can redraw
 dev: false
 debug: false
 log_file: logs/debug.log

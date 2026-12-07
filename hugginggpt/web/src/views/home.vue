@@ -6,7 +6,7 @@ import { hugginggpt } from "@/api/hugginggpt";
 import { chatgpt } from "@/api/chatgpt";
 import Loading from "@/components/Loading.vue";
 import promptCollection from "@/prompt";
-import { HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY, TEXTS, ASSISTANT_NAME } from "@/config";
+import { ASSISTANT_NAME, HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY, TEXTS } from "@/config";
 
 let isChatgpt = ref(false);
 let isTalking = ref(false);
@@ -18,6 +18,12 @@ title.value = isChatgpt.value? "ChatGPT": ASSISTANT_NAME;
 
 isConfig.value = (isChatgpt.value)? true : false
 
+// Answers are shown with v-html (to embed images and audio), so their text is escaped first:
+// nothing in an answer can run as code in the page.
+function escapeHtml(text: string) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 const chatListDom = ref<HTMLDivElement>();
 // const pdf = ref<HTMLDivElement>();
 let messageContent = ref("");
@@ -28,7 +34,6 @@ const roleAlias = ref(isChatgpt.value? roleAliasChatGPT: roleAliasChatHuggingGPT
 const messageList = ref<ChatMessage[]>(isChatgpt.value? promptCollection["chatgpt"][mode.value]: promptCollection["hugginggpt"][mode.value]);
 
 onMounted(() => {
-  document.title = ASSISTANT_NAME;
   const apiKey = loadConfig();
   if (apiKey) {
     // switchConfigStatus(); //close
@@ -87,7 +92,7 @@ const messageListMM = computed(() => {
       messageListMM.push(message)
       continue
     }
-    var content = message.content
+    var content = escapeHtml(message.content)
     var role = message.role
     
     var image_urls = content.match(/(http(s?):|\/)([/|.|\S||\w|:|-])*?\.(?:jpg|jpeg|tiff|gif|png)/g)
@@ -132,7 +137,7 @@ const messageListMM = computed(() => {
         end += seq_added_accum
         const replace_str = `<span class="inline-flex items-baseline">
             <a class="text-sky-800 inline-flex font-bold items-baseline" target="_blank" href="${audio_urls[j].startsWith("http")?audio_urls[j]:HUGGINGGPT_BASE_URL+audio_urls[j]}">
-              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="/audio.svg"/>
+              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="./audio.svg"/>
               <span class="mx-1">[Audio]</span>
             </a>
           </span>`
@@ -160,7 +165,7 @@ const messageListMM = computed(() => {
         end += seq_added_accum
         const replace_str = `<span class="inline-flex items-baseline">
             <a class="text-sky-800 inline-flex font-bold items-baseline" target="_blank" href="${video_urls[j].startsWith("http")?video_urls[j]:HUGGINGGPT_BASE_URL+video_urls[j]}">
-              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="/video.svg"/>
+              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="./video.svg"/>
               <span class="mx-1">[video]</span>
             </a>
           </span>`
@@ -309,7 +314,7 @@ watch(messageListMM, () => nextTick(() => {
 <template>
   <div class="flex flex-row justify-center verflow-auto">
     <!-- <button @click="generateScreenshot">Generate Screenshot</button> -->
-  <div class="flex flex-col h-screen max-w-lg border-x-2 border-slate-200">
+  <div class="flex flex-col h-screen w-full max-w-lg border-x-2 border-slate-200" style="height: 100dvh">
     
     
     <div class="flex flex-col h-20">
@@ -366,7 +371,7 @@ watch(messageListMM, () => nextTick(() => {
       </div>
     </div>
 
-    <div class="sticky bottom-0 w-full p-3 bg-gray-100">
+    <div class="sticky bottom-0 w-full p-3 bg-gray-100" style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom))">
       <div class="-mt-2 m-1 text-sm text-gray-500" v-if="isConfig">
         Please input OpenAI key:
       </div>
@@ -374,7 +379,7 @@ watch(messageListMM, () => nextTick(() => {
         <textarea
           rows="2"
           style="resize:none"
-          class="input"
+          class="input text-base"
           type="text"
           :placeholder="isConfig ? 'sk-xxxxxxxxxx' : TEXTS.inputPlaceholder"
           v-model="messageContent"
@@ -398,7 +403,7 @@ watch(messageListMM, () => nextTick(() => {
           :disabled="!messageList[messageList.length - 1].content"
           @click="sendOrSave()"
         >
-          {{ isConfig ? "Save" : "Submit" }}
+          {{ isConfig ? TEXTS.save : TEXTS.submit }}
         </button>
       </div>
 

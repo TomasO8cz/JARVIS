@@ -171,3 +171,8 @@ hugginggpt/server/data/apps/
 hugginggpt/server/data/pc/
 hugginggpt/server/data/modes/
 hugginggpt/server/logs/
+
+# web client build output and dependencies
+hugginggpt/web/node_modules/
+hugginggpt/web/package-lock.json
+hugginggpt/web/dist/

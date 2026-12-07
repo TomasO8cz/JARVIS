@@ -15,7 +15,7 @@
 #   of `local_deployment: full`) runs online instead, as long as the PC is connected.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
-assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
+assistant_name: ORION # the assistant's name in answers, voice and the web client; change it as you like
 language: cs # language of JARVIS: cs (default) or en
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
@@ -143,7 +143,7 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
     poll_seconds: 15
     keep_days: 14 # how long JARVIS remembers messages and notifications
     all_windows_notifications: false # true = also notifications of PC apps, not only the iPhone
-    send_via: shortcut # shortcut = the iPhone sends it (shortcut "Jarvis odeslat"); phone-link = opens the message in Phone Link
+    send_via: shortcut # shortcut = the iPhone sends it (shortcut "<assistant_name> odeslat", e.g. "ORION odeslat"); phone-link = opens the message in Phone Link
     default_country_prefix: "+420"
     contacts: {} # names without iCloud Contacts, e.g. {"máma": "+420777000000"}
     bridge_port: 8011 # iphone_bridge.py for Apple Shortcuts (only 127.0.0.1; Tailscale brings it to the iPhone)

@@ -1,8 +1,8 @@
-# iCloud and iPhone in the assistant (Jarvis)
+# iCloud and iPhone in ORION
 
 *[Česká verze](ICLOUD_IPHONE_NAVOD.md)*
 
-Only official Apple and Microsoft paths are used; the assistant never logs in to the Apple ID with unofficial libraries.
+ORION (name set by `assistant_name` in the config) uses only official Apple and Microsoft paths; the assistant never logs in to the Apple ID with unofficial libraries.
 
 | Feature | Works? | How |
 | - | - | - |

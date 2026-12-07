@@ -104,6 +104,15 @@ python models_server.py --config configs/config.default.yaml # required when `in
 python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
 
+#### A personal assistant: `profile`
+
+After each conversation the local model (no subscription usage) picks out lasting preferences and facts about the user (apps and services they use, people, how they want things done) and the topic of the request, in the background. Topics are counted by time of day and weekday/weekend as habits. Both go into Jarvis's instructions, so it fills in what the user leaves open the way they would want and, when it fits, offers what they usually want at that time. It also learns from mistakes: failed tasks, crashes and the user saying the previous answer was wrong become short lessons that Jarvis follows from then on. Every conversation is kept in `data/memory.jsonl`, and the earlier conversations most related to a new request are given to Jarvis with it, so it remembers across restarts; "zapamatuj si, že ..." stores a fact word for word. Facts are in `data/profile.json` on the PC; "zapomeň, že ..." removes a fact.
+
+#### How the local model learns
+
+1. Worked examples, from the first correction: before the local model answers, Jarvis shows it up to `recall_examples` (2) earlier requests most like this one, with the answer the leading model wrote or corrected. No training needed.
+2. Fine-tuning, after a few hundred corrections: `python finetune/train_lora.py --check` says when there are `--min-new` (300) new examples; `python finetune/train_lora.py` then trains a LoRA adapter with Unsloth on the PC (4-bit, 8 GB GPU, about 30 to 60 minutes), exports it to GGUF and registers it in Ollama as `jarvis-local`, which Jarvis uses from its next start.
+
 #### Local first: `routing.style`
 
 With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT only suggests ideas: Claude gets them with the request and turns what is correct into the guidance, and Claude does all reviews and edits. ChatGPT reviews only during a Claude outage, and such answers are still marked as not checked by Claude; the local model learns only from Claude's checks. `routing.decider: chatgpt` is the mirror image: ChatGPT decides, guides, reviews and edits, and Claude only suggests ideas (and takes over during a ChatGPT outage). If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.

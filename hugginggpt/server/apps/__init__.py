@@ -9,7 +9,7 @@ and the connector carries it out through the app's API and reports what it did.
 """
 import traceback
 
-from .common import AppError, StateStore, timezone
+from .common import AppError, StateStore, set_language, timezone, tr
 
 TASKS = {
     "music-control": "play, pause, skip, volume, play a song/artist/playlist on Spotify, what is playing",
@@ -33,6 +33,7 @@ class AppHub:
     def __init__(self, settings, logger):
         self.settings = dict(settings or {})
         self.settings.setdefault("data_dir", "data/apps")
+        set_language(self.settings.get("language") or "cs")  # cs (default) or en
         self.logger = logger
         self.tz = timezone(self.settings)
         self.state = StateStore(f"{self.settings['data_dir']}/state.json")
@@ -101,6 +102,9 @@ class AppHub:
             demos += [{"role": "user", "content": "Z tabulky v posledním mailu od Petra udělej události v kalendáři a řekni mi, co mám zítra"},
                       {"role": "assistant", "content": '[{"task": "email-to-calendar", "id": 0, "dep": [-1], "args": {"text": "Z tabulky v posledním mailu od Petra udělej události v kalendáři"}}, '
                                                        '{"task": "calendar", "id": 1, "dep": [0], "args": {"text": "co mám zítra v kalendáři"}}]'}]
+        if "calendar" in self.tasks:
+            demos += [{"role": "user", "content": "what's on my calendar tomorrow?"},
+                      {"role": "assistant", "content": '[{"task": "calendar", "id": 0, "dep": [-1], "args": {"text": "what\'s on my calendar tomorrow?"}}]'}]
         return demos
 
     def quick(self, text):
@@ -115,9 +119,9 @@ class AppHub:
 
     def run(self, task, text, llm):
         if task not in self.tasks:
-            return {"error": f"Aplikace {task} není zapnutá (apps.tasks v configu)."}
+            return {"error": tr(f"Aplikace {task} není zapnutá (apps.tasks v configu).", f"The app {task} is not enabled (apps.tasks in the config).")}
         if not str(text or "").strip():
-            return {"error": "Chybí zadání pro aplikaci."}
+            return {"error": tr("Chybí zadání pro aplikaci.", "The request for the app is empty.")}
         try:
             result = self.part(task).run(text, llm)
             self.logger.info(f"app {task}: {result.get('generated text', '')[:500]}")
@@ -126,10 +130,11 @@ class AppHub:
             self.logger.warning(f"app {task}: {e}")
             return {"error": str(e)}
         except ImportError as e:
-            return {"error": f"Chybí balíček pro {task}: {e}. Spusť: pip install -r requirements.txt"}
+            return {"error": tr(f"Chybí balíček pro {task}: {e}. Spusť: pip install -r requirements.txt",
+                                f"A package for {task} is missing: {e}. Run: pip install -r requirements.txt")}
         except Exception as e:
             self.logger.error(f"app {task} failed: {traceback.format_exc()}")
-            return {"error": f"{task} selhalo: {e}"}
+            return {"error": tr(f"{task} selhalo: {e}", f"{task} failed: {e}")}
 
     def start_background(self, llm_factory):
         if "email-to-calendar" in self.tasks and ((self.settings.get("email_to_calendar") or {}).get("watch") or {}).get("enabled"):

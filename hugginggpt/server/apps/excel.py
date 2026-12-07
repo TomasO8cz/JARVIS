@@ -14,8 +14,9 @@ import shutil
 from urllib.parse import quote
 
 from .calendars import title_matches
-from .common import AppError, ask_json
+from .common import AppError, ask_json, tr
 from .sheets import read_tables
+from .google_workspace import sheet_value  # Excel online parses input like Google Sheets
 
 SYSTEM = """You work with the user's Excel files. Turn the request (Czech or English) into ONLY a JSON object:
 {"action": "read" | "write" | "append",
@@ -53,7 +54,7 @@ def _show(rows, total=None):
     lines = ["\t".join(text(c) for c in row) for row in rows[:MAX_ROWS_SHOWN]]
     total = total if total is not None else len(rows)
     if total > MAX_ROWS_SHOWN:
-        lines.append(f"… a dalších {total - MAX_ROWS_SHOWN} řádků")
+        lines.append(tr(f"… a dalších {total - MAX_ROWS_SHOWN} řádků", f"… and {total - MAX_ROWS_SHOWN} more rows"))
     return "\n".join(lines)
 
 
@@ -106,7 +107,7 @@ class LocalExcel:
             for name, rows in tables:
                 if title_matches(sheet, name):
                     return name, rows
-            raise AppError(f"List „{sheet}“ v souboru není. Listy: " + ", ".join(n for n, _ in tables))
+            raise AppError(tr(f"List „{sheet}“ v souboru není. Listy: ", f"The file has no sheet \"{sheet}\". Sheets: ") + ", ".join(n for n, _ in tables))
         return tables[0]
 
     @staticmethod
@@ -116,17 +117,18 @@ class LocalExcel:
         for ws in book.worksheets:
             if title_matches(sheet, ws.title):
                 return ws
-        raise AppError(f"List „{sheet}“ v souboru není. Listy: " + ", ".join(ws.title for ws in book.worksheets))
+        raise AppError(tr(f"List „{sheet}“ v souboru není. Listy: ", f"The file has no sheet \"{sheet}\". Sheets: ") + ", ".join(ws.title for ws in book.worksheets))
 
     def _open_for_write(self, path):
         if not path.lower().endswith(EXCEL_EXT):
-            raise AppError("Zapisovat umím jen do .xlsx a .xlsm.")
+            raise AppError(tr("Zapisovat umím jen do .xlsx a .xlsm.", "I can only write to .xlsx and .xlsm files."))
         import openpyxl
         book = openpyxl.load_workbook(path, keep_vba=path.lower().endswith(".xlsm"))
         for ws in book.worksheets:
             if getattr(ws, "_charts", None) or getattr(ws, "_images", None) or getattr(ws, "_pivots", None):
-                raise AppError("Tenhle sešit má grafy, obrázky nebo kontingenční tabulky, které by se zápisem na PC ztratily. "
-                               "Nahraj ho na OneDrive a zapíšu do něj tam.")
+                raise AppError(tr("Tenhle sešit má grafy, obrázky nebo kontingenční tabulky, které by se zápisem na PC ztratily. "
+                               "Nahraj ho na OneDrive a zapíšu do něj tam.", "This workbook has charts, pictures or pivot tables that writing on the PC would lose. "
+                               "Upload it to OneDrive and I will write to it there."))
         return book
 
     def _save(self, book, path):
@@ -138,7 +140,7 @@ class LocalExcel:
         try:
             book.save(path)
         except PermissionError:
-            raise AppError(f"Soubor {os.path.basename(path)} je otevřený v Excelu. Zavři ho a zkus to znovu.")
+            raise AppError(tr(f"Soubor {os.path.basename(path)} je otevřený v Excelu. Zavři ho a zkus to znovu.", f"{os.path.basename(path)} is open in Excel. Close it and try again."))
         return backup
 
     def write(self, path, sheet, cell, value):
@@ -183,13 +185,13 @@ class OneDriveExcel:
     def _sheet(self, item, sheet):
         sheets = self.graph("GET", f"/me/drive/items/{item['id']}/workbook/worksheets").get("value", [])
         if not sheets:
-            raise AppError("Sešit nemá žádný list.")
+            raise AppError(tr("Sešit nemá žádný list.", "The workbook has no sheet."))
         if not sheet:
             return sheets[0]["name"]
         for s in sheets:
             if title_matches(sheet, s["name"]):
                 return s["name"]
-        raise AppError(f"List „{sheet}“ v souboru není. Listy: " + ", ".join(s["name"] for s in sheets))
+        raise AppError(tr(f"List „{sheet}“ v souboru není. Listy: ", f"The file has no sheet \"{sheet}\". Sheets: ") + ", ".join(s["name"] for s in sheets))
 
     def _ws(self, item, sheet_name):
         return f"/me/drive/items/{item['id']}/workbook/worksheets('{quote(sheet_name.replace(chr(39), chr(39) * 2))}')"
@@ -206,7 +208,7 @@ class OneDriveExcel:
         rng = self._ws(item, name) + f"/range(address='{cell}')"
         old = (self.graph("GET", rng, params={"$select": "values"}).get("values") or [[None]])[0][0]
         key = "formulas" if isinstance(value, str) and value.startswith("=") else "values"
-        self.graph("PATCH", rng, json={key: [[value]]})
+        self.graph("PATCH", rng, json={key: [[sheet_value(value)]]})
         return name, old, None
 
     def append(self, item, sheet, values):
@@ -216,7 +218,7 @@ class OneDriveExcel:
         next_row = 1 if is_empty else used.get("rowIndex", 0) + used.get("rowCount", 0) + 1
         end_col = _column_name(len(values))
         address = f"A{next_row}:{end_col}{next_row}"
-        self.graph("PATCH", self._ws(item, name) + f"/range(address='{address}')", json={"values": [values]})
+        self.graph("PATCH", self._ws(item, name) + f"/range(address='{address}')", json={"values": [[sheet_value(v) for v in values]]})
         return name, next_row, None
 
 
@@ -236,18 +238,18 @@ class Excel:
     def _resolve(self, command):
         name, location = command.get("file"), command.get("location")
         if not name:
-            raise AppError("Který soubor Excelu?")
+            raise AppError(tr("Který soubor Excelu?", "Which Excel file?"))
         if location != "onedrive":
             path = self.local.find(name)
             if path:
                 return self.local, path, path
             if location == "pc":
-                raise AppError(f"Na PC jsem soubor „{name}“ nenašel (hledám v {', '.join(self.local.folders)}).")
+                raise AppError(tr(f"Na PC jsem soubor „{name}“ nenašel (hledám v {', '.join(self.local.folders)}).", f"I couldn't find \"{name}\" on the PC (looking in {', '.join(self.local.folders)})."))
         if self.onedrive is None:
-            raise AppError(f"Soubor „{name}“ jsem na PC nenašel a OneDrive není připojený.")
+            raise AppError(tr(f"Soubor „{name}“ jsem na PC nenašel a OneDrive není připojený.", f"I couldn't find \"{name}\" on the PC and OneDrive is not connected."))
         item = self.onedrive.find(name)
         if not item:
-            raise AppError(f"Soubor „{name}“ jsem nenašel na PC ani na OneDrivu.")
+            raise AppError(tr(f"Soubor „{name}“ jsem nenašel na PC ani na OneDrivu.", f"I couldn't find \"{name}\" on the PC or on OneDrive."))
         return self.onedrive, item, f"OneDrive: {item['name']}"
 
     def run(self, text, llm):
@@ -257,25 +259,29 @@ class Excel:
         if action == "read":
             cell_range = (command.get("range") or "").upper().replace("$", "") or None
             if cell_range and not RANGE.match(cell_range):
-                raise AppError(f"Neplatná oblast buněk: {cell_range}")
+                raise AppError(tr(f"Neplatná oblast buněk: {cell_range}", f"Invalid cell range: {cell_range}"))
             sheet, rows = backend.read(ref, command.get("sheet"), cell_range)
             if not rows:
-                return {"generated text": f"List {sheet} v {label} je prázdný."}
-            return {"generated text": f"{label}, list {sheet} ({len(rows)} řádků):\n{_show(rows)}"}
+                return {"generated text": tr(f"List {sheet} v {label} je prázdný.", f"Sheet {sheet} in {label} is empty.")}
+            return {"generated text": tr(f"{label}, list {sheet} ({len(rows)} řádků):\n{_show(rows)}", f"{label}, sheet {sheet} ({len(rows)} rows):\n{_show(rows)}")}
         if action == "write":
             cell = str(command.get("cell") or "").upper().replace("$", "")
             if not CELL.match(cell):
-                raise AppError(f"Neplatná buňka: {cell or '(žádná)'}")
+                raise AppError(tr(f"Neplatná buňka: {cell or '(žádná)'}", f"Invalid cell: {cell or '(none)'}"))
             if "value" not in command:
-                raise AppError("Co mám do buňky zapsat?")
+                raise AppError(tr("Co mám do buňky zapsat?", "What should I write into the cell?"))
             sheet, old, backup = backend.write(ref, command.get("sheet"), cell, command["value"])
-            note = f" Záloha: {backup}" if backup else ""
-            return {"generated text": f"Zapsáno do {label}, list {sheet}, {cell}: {command['value']} (předtím: {old if old not in (None, '') else 'prázdné'}).{note}"}
+            note = tr(f" Záloha: {backup}", f" Backup: {backup}") if backup else ""
+            before = old if old not in (None, '') else tr('prázdné', 'empty')
+            return {"generated text": tr(f"Zapsáno do {label}, list {sheet}, {cell}: {command['value']} (předtím: {before}).{note}",
+                                         f"Written to {label}, sheet {sheet}, {cell}: {command['value']} (before: {before}).{note}")}
         if action == "append":
             values = command.get("values")
             if not isinstance(values, list) or not values:
-                raise AppError("Co má být v novém řádku?")
+                raise AppError(tr("Co má být v novém řádku?", "What should the new row contain?"))
             sheet, row, backup = backend.append(ref, command.get("sheet"), values)
-            note = f" Záloha: {backup}" if backup else ""
-            return {"generated text": f"Přidán řádek {row} do {label}, list {sheet}: {', '.join(str(v) for v in values)}.{note}"}
-        raise AppError(f"Neznámá akce Excelu: {action}")
+            note = tr(f" Záloha: {backup}", f" Backup: {backup}") if backup else ""
+            shown = ', '.join(str(v) for v in values)
+            return {"generated text": tr(f"Přidán řádek {row} do {label}, list {sheet}: {shown}.{note}",
+                                         f"Added row {row} to {label}, sheet {sheet}: {shown}.{note}")}
+        raise AppError(tr(f"Neznámá akce Excelu: {action}", f"Unknown Excel action: {action}"))

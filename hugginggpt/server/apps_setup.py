@@ -16,14 +16,15 @@ import sys
 import yaml
 
 import apps
-from apps.common import AppError, now
+from apps.common import AppError, now, set_language, tr
 
 
 def load(path):
     with open(path, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    settings = dict(config.get("apps") or {})
+    settings = {"language": config.get("language", "cs"), **(config.get("apps") or {})}
     settings.setdefault("data_dir", "data/apps")
+    set_language(settings["language"])
     return config, settings
 
 
@@ -33,22 +34,22 @@ def login(name, settings):
     if name == "google":
         from apps import google_auth
         google_auth.credentials(settings, interactive=True)
-        print("Google je připojený.")
+        print(tr("Google je připojený.", "Google is connected."))
     elif name == "microsoft":
         from apps import ms_auth
         ms_auth.access_token(settings, interactive=True)
         me = ms_auth.graph(settings, "GET", "/me", params={"$select": "displayName,userPrincipalName"})
-        print(f"Microsoft 365 je připojený: {me.get('displayName')} ({me.get('userPrincipalName')}).")
+        print(tr(f"Microsoft 365 je připojený: {me.get('displayName')} ({me.get('userPrincipalName')}).", f"Microsoft 365 is connected: {me.get('displayName')} ({me.get('userPrincipalName')})."))
     elif name == "spotify":
         from apps.music import Music
         music = Music(settings, logging.getLogger("apps"))
         if not music.spotify_enabled():
-            raise AppError("Chybí apps.spotify.client_id v configu (návod v README).")
+            raise AppError(tr("Chybí apps.spotify.client_id v configu (návod v README).", "apps.spotify.client_id is missing in the config (see the README)."))
         auth = music.auth_manager(open_browser=True)
         auth.get_access_token()
-        print("Spotify je připojené.")
+        print(tr("Spotify je připojené.", "Spotify is connected."))
     else:
-        raise AppError("Neznámá služba. Použij: google, microsoft nebo spotify.")
+        raise AppError(tr("Neznámá služba. Použij: google, microsoft nebo spotify.", "Unknown service. Use: google, microsoft or spotify."))
 
 
 def check(settings):
@@ -65,26 +66,28 @@ def check(settings):
 
     if "calendar" in hub.tasks:
         for cal_name, calendar in hub.part("calendars").items():
-            step(f"kalendář {cal_name}", lambda c=calendar: f"{len(c.list(start, start + dt.timedelta(days=7)))} událostí v příštích 7 dnech")
+            step(tr(f"kalendář {cal_name}", f"calendar {cal_name}"),
+                 lambda c=calendar: (lambda n: tr(f"{n} událostí v příštích 7 dnech", f"{n} events in the next 7 days"))(len(c.list(start, start + dt.timedelta(days=7)))))
     if "email" in hub.tasks:
         for source_name, source in hub.part("email").sources.items():
-            step(f"pošta {source_name}", lambda s=source: f"{len(s.recent(days=2, limit=5))} e-mailů za 2 dny (čteno jen pro test)")
+            step(tr(f"pošta {source_name}", f"mail {source_name}"),
+                 lambda s=source: (lambda n: tr(f"{n} e-mailů za 2 dny (čteno jen pro test)", f"{n} e-mails in 2 days (read only for the test)"))(len(s.recent(days=2, limit=5))))
     if hub.google:
         def drive():
             files = hub.part("google-drive").api("drive", "v3").files().list(pageSize=1, fields="files(name)").execute()
-            return "Google Disk dostupný" + (f" (např. {files['files'][0]['name']})" if files.get("files") else "")
+            return tr("Google Disk dostupný", "Google Drive available") + (tr(f" (např. {files['files'][0]['name']})", f" (e.g. {files['files'][0]['name']})") if files.get("files") else "")
         step("Google Disk/Dokumenty/Tabulky/Prezentace", drive)
     if hub.microsoft:
         from apps import ms_auth
-        step("OneDrive", lambda: "OneDrive dostupný, " + str(ms_auth.graph(settings, "GET", "/me/drive", params={"$select": "quota"}).get("quota", {}).get("state", "ok")))
-        step("Microsoft To Do", lambda: f"{len(ms_auth.graph(settings, 'GET', '/me/todo/lists').get('value', []))} seznamů úkolů")
+        step("OneDrive", lambda: tr("OneDrive dostupný, ", "OneDrive available, ") + str(ms_auth.graph(settings, "GET", "/me/drive", params={"$select": "quota"}).get("quota", {}).get("state", "ok")))
+        step("Microsoft To Do", lambda: (lambda n: tr(f"{n} seznamů úkolů", f"{n} task lists"))(len(ms_auth.graph(settings, "GET", "/me/todo/lists").get("value", []))))
     music = hub.part("music-control")
     if music.spotify_enabled():
-        step("Spotify", lambda: "zařízení: " + (", ".join(d["name"] for d in music.spotify().devices().get("devices", [])) or "žádné (otevři Spotify)"))
+        step("Spotify", lambda: tr("zařízení: ", "devices: ") + (", ".join(d["name"] for d in music.spotify().devices().get("devices", [])) or tr("žádné (otevři Spotify)", "none (open Spotify)")))
     else:
-        step("Hudba", lambda: "Spotify není nastavené, použijí se mediální klávesy Windows" if sys.platform == "win32" else "mimo Windows")
+        step(tr("Hudba", "Music"), lambda: tr("Spotify není nastavené, použijí se mediální klávesy Windows", "Spotify is not set up, the Windows media keys are used") if sys.platform == "win32" else tr("mimo Windows", "not on Windows"))
     for name, ok, detail in results:
-        print(f"[{'OK' if ok else 'CHYBA'}] {name}: {detail}")
+        print(f"[{'OK' if ok else tr('CHYBA', 'ERROR')}] {name}: {detail}")
     return all(ok for _, ok, _ in results)
 
 
@@ -122,7 +125,7 @@ def main():
         else:
             try_request(config, settings, options.text)
     except AppError as e:
-        print(f"Chyba: {e}")
+        print(tr("Chyba: ", "Error: ") + str(e))
         sys.exit(1)
 
 

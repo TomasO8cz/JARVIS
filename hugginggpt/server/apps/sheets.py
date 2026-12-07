@@ -4,7 +4,7 @@ import csv
 import io
 import os
 
-from .common import AppError
+from .common import AppError, tr
 
 EXTENSIONS = (".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".ods")
 MAX_ROWS = 2000
@@ -22,7 +22,7 @@ def read_tables(filename, data):
         return [(os.path.basename(filename), _read_csv(data, "\t" if ext == ".tsv" else None))]
     if ext in (".xls", ".ods"):
         return _read_pandas(data, ext)
-    raise AppError(f"Soubor {filename} není podporovaná tabulka.")
+    raise AppError(tr(f"Soubor {filename} není podporovaná tabulka.", f"{filename} is not a supported spreadsheet."))
 
 
 def _trim(rows):
@@ -71,7 +71,8 @@ def _read_pandas(data, ext):
         sheets = pd.read_excel(io.BytesIO(data), sheet_name=None, header=None, dtype=object,
                                engine="odf" if ext == ".ods" else "xlrd")
     except ImportError:
-        raise AppError(f"Pro soubory {ext} doinstaluj: pip install pandas " + ("odfpy" if ext == ".ods" else "xlrd"))
+        package = "odfpy" if ext == ".ods" else "xlrd"
+        raise AppError(tr(f"Pro soubory {ext} doinstaluj: pip install pandas {package}", f"For {ext} files install: pip install pandas {package}"))
     tables = []
     for name, frame in sheets.items():
         rows = _trim([[None if (isinstance(v, float) and v != v) else v for v in row] for row in frame.values.tolist()])

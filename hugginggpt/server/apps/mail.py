@@ -9,7 +9,7 @@ import email.utils
 
 from . import google_auth, ms_auth
 from .calendars import _fold
-from .common import AppError
+from .common import AppError, tr
 from .sheets import EXTENSIONS, is_spreadsheet
 
 
@@ -170,7 +170,7 @@ class MailReader:
     def run(self, text, llm):
         from .common import ask_json
         if not self.sources:
-            raise AppError("Žádná pošta není zapnutá (apps.mail.providers).")
+            raise AppError(tr("Žádná pošta není zapnutá (apps.mail.providers).", "No mailbox is enabled (apps.mail.providers)."))
         command = ask_json(llm, READ_SYSTEM.format(mails=list(self.sources)), text)
         names = [command["mail"]] if command.get("mail") in self.sources else list(self.sources)
         limit = min(int(command.get("limit") or 10), 25)
@@ -180,7 +180,7 @@ class MailReader:
                                                days=command.get("days") or 7, limit=limit,
                                                unread_only=bool(command.get("unread_only")), words=command.get("words"))
         if not found:
-            return {"generated text": "Žádné takové e-maily jsem nenašel."}
-        lines = [f"- {'[nepřečtený] ' if m['unread'] else ''}{m['from']}: {m['subject']} ({str(m['date'])[:16]})\n  {m['preview'][:200]}"
+            return {"generated text": tr("Žádné takové e-maily jsem nenašel.", "I found no such e-mails.")}
+        lines = [f"- {tr('[nepřečtený] ', '[unread] ') if m['unread'] else ''}{m['from']}: {m['subject']} ({str(m['date'])[:16]})\n  {m['preview'][:200]}"
                  for m in found[:limit]]
-        return {"generated text": f"E-maily ({len(lines)}):\n" + "\n".join(lines)}
+        return {"generated text": tr(f"E-maily ({len(lines)}):\n", f"E-mails ({len(lines)}):\n") + "\n".join(lines)}

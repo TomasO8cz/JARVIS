@@ -442,27 +442,76 @@ class GoogleWorkspaceTests(unittest.TestCase):
         self.assertIn("A5:C5", result["generated text"])
         self.assertIn("mimeType = 'application/vnd.google-apps.spreadsheet'", drive_api.named("list")[0]["q"])
 
-    def test_docs_create(self):
-        docs_api = Chain({"create": {"documentId": "D1"}})
+    def test_sheet_values_stay_as_given(self):
+        sv = google_workspace.sheet_value
+        self.assertEqual([sv("00123"), sv("1/2"), sv("7.12."), sv("Jan 2027"), sv("+420 777 123 456")],
+                         ["'00123", "'1/2", "'7.12.", "'Jan 2027", "'+420 777 123 456"])
+        self.assertEqual([sv("=SUM(A1:A3)"), sv("2026-12-05"), sv("450"), sv("12.5"), sv(7), sv("Nákup"), sv("Jan")],
+                         ["=SUM(A1:A3)", "2026-12-05", 450, 12.5, 7, "Nákup", "Jan"])
+
+    def test_sheets_write_reports_what_cell_shows(self):
+        sheets_api = Chain({"get": [{"sheets": [{"properties": {"title": "A"}}]}, {"values": [["5"]]}],
+                            "update": {"updatedData": {"values": [["00123"]]}}})
+        drive_api = Chain({"list": {"files": [{"id": "S1", "name": "Kódy", "mimeType": google_workspace.SHEET}]}})
+        gs = google_workspace.GoogleSheets({})
+        with mock.patch.object(gs, "api", side_effect=lambda n, v: drive_api if n == "drive" else sheets_api):
+            result = gs.run("", FakeLLM({"action": "write", "file": "Kódy", "cell": "b2", "value": "00123"}))
+        self.assertEqual(sheets_api.named("update")[0]["body"], {"values": [["'00123"]]})
+        self.assertIn("B2: 00123 (předtím: 5)", result["generated text"])
+
+    def test_doc_requests_styles_and_utf16(self):
+        reqs = google_workspace.doc_requests("# Pozvánka 🎉\nPřijď v sobotu.\n\n- jídlo\n- pití\nTěším se.", 1, new_doc=True)
+        self.assertEqual(reqs[0]["insertText"], {"location": {"index": 1}, "text": "Pozvánka 🎉\nPřijď v sobotu.\njídlo\npití\nTěším se."})
+        styles = [(r["updateParagraphStyle"]["range"]["startIndex"], r["updateParagraphStyle"]["range"]["endIndex"],
+                   r["updateParagraphStyle"]["paragraphStyle"].get("namedStyleType")) for r in reqs if "updateParagraphStyle" in r
+                  and "namedStyleType" in r["updateParagraphStyle"]["paragraphStyle"]]
+        # "Pozvánka 🎉" is 11 UTF-16 units (the emoji counts 2) + newline = [1, 13)
+        self.assertEqual(styles, [(1, 13, "HEADING_1"), (13, 29, "NORMAL_TEXT"), (29, 35, "NORMAL_TEXT"),
+                                  (35, 40, "NORMAL_TEXT"), (40, 50, "NORMAL_TEXT")])
+        bullets = [r["createParagraphBullets"]["range"] for r in reqs if "createParagraphBullets" in r]
+        self.assertEqual(bullets, [{"startIndex": 29, "endIndex": 40}])
+        spaced = [r["updateParagraphStyle"]["range"]["startIndex"] for r in reqs
+                  if "spaceBelow" in r.get("updateParagraphStyle", {}).get("paragraphStyle", {})]
+        self.assertEqual(spaced, [13, 35, 40])  # body paragraphs and the last list item, not the heading
+        self.assertEqual(list(reqs[-1]), ["updateParagraphStyle"])  # spacing is set last
+
+    def test_docs_create_and_append_guarded(self):
+        docs_api = Chain({"create": {"documentId": "D1", "revisionId": "r1"},
+                          "get": {"revisionId": "r7", "body": {"content": [{"endIndex": 1}, {"endIndex": 42}]}}})
+        drive_api = Chain({"list": {"files": [{"id": "D1", "name": "Dopis", "mimeType": google_workspace.DOC, "webViewLink": "u"}]}})
         gd = google_workspace.GoogleDocs({})
-        with mock.patch.object(gd, "api", return_value=docs_api):
+        with mock.patch.object(gd, "api", side_effect=lambda n, v: drive_api if n == "drive" else docs_api):
             result = gd.run("", FakeLLM({"action": "create", "file": "Dopis", "content": "Dobrý den,\n\nděkuji."}))
-        self.assertEqual(docs_api.named("batchUpdate")[0]["body"]["requests"][0]["insertText"]["text"], "Dobrý den,\n\nděkuji.")
+            gd.run("", FakeLLM({"action": "append", "file": "Dopis", "content": "S pozdravem"}))
+        create_batch, append_batch = docs_api.named("batchUpdate")
+        self.assertEqual(create_batch["body"]["writeControl"], {"requiredRevisionId": "r1"})
+        self.assertEqual(create_batch["body"]["requests"][0]["insertText"]["text"], "Dobrý den,\nděkuji.")
+        self.assertEqual(append_batch["body"]["writeControl"], {"requiredRevisionId": "r7"})
+        self.assertEqual(append_batch["body"]["requests"][0]["insertText"], {"location": {"index": 41}, "text": "\nS pozdravem"})
         self.assertIn("docs.google.com/document/d/D1", result["generated text"])
 
     def test_slides_create(self):
-        slides_api = Chain({"create": {"presentationId": "P1", "slides": [{"pageElements": [
+        slides_api = Chain({"create": {"presentationId": "P1", "revisionId": "r1", "slides": [{"pageElements": [
             {"objectId": "t", "shape": {"placeholder": {"type": "CENTERED_TITLE"}}},
             {"objectId": "s", "shape": {"placeholder": {"type": "SUBTITLE"}}}]}]}})
         gsl = google_workspace.GoogleSlides({})
         with mock.patch.object(gsl, "api", return_value=slides_api):
-            gsl.run("", FakeLLM({"action": "create", "file": "Výlet", "subtitle": "Plán", "slides": [
-                {"title": "Program", "bullets": ["Sobota", "Neděle"]}, {"title": "Cena", "bullets": []}]}))
-        requests = slides_api.named("batchUpdate")[0]["body"]["requests"]
-        kinds = [list(r)[0] for r in requests]
-        self.assertEqual(kinds, ["insertText", "insertText", "createSlide", "insertText", "insertText", "createSlide", "insertText"])
-        self.assertEqual(requests[4]["insertText"]["text"], "Sobota\nNeděle")
-        self.assertEqual(requests[3]["insertText"]["objectId"], requests[2]["createSlide"]["placeholderIdMappings"][0]["objectId"])
+            gsl.run("", FakeLLM({"action": "create", "file": "Výlet", "subtitle": "", "slides": [
+                {"title": "Program", "bullets": ["Sobota", "Neděle"]}, {"title": "Cena", "bullets": []},
+                {"title": "Seznam", "bullets": [str(i) for i in range(8)]}]}))
+        body = slides_api.named("batchUpdate")[0]["body"]
+        self.assertEqual(body["writeControl"], {"requiredRevisionId": "r1"})
+        requests = body["requests"]
+        self.assertEqual(requests[1], {"deleteObject": {"objectId": "s"}})  # no empty subtitle box
+        layouts = [r["createSlide"]["slideLayoutReference"]["predefinedLayout"] for r in requests if "createSlide" in r]
+        self.assertEqual(layouts, ["TITLE_AND_BODY", "TITLE_ONLY", "TITLE_AND_BODY", "TITLE_AND_BODY"])
+        texts = [r["insertText"]["text"] for r in requests if "insertText" in r]
+        self.assertIn("Sobota\nNeděle", texts)
+        self.assertIn("Seznam (pokračování)", texts)  # 8 bullets: 6 + 2 on the next slide
+        self.assertIn("6\n7", texts)
+        first = next(r["createSlide"] for r in requests if "createSlide" in r)
+        title_id = first["placeholderIdMappings"][0]["objectId"]
+        self.assertEqual(requests[requests.index({"createSlide": first}) + 1]["insertText"]["objectId"], title_id)
 
 
 class MicrosoftTests(unittest.TestCase):
@@ -520,6 +569,57 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(launcher.resolve("spotify"), "spotify:")
         with self.assertRaises(AppError):
             launcher.resolve("neexistující appka xyz")
+
+
+class EnglishTests(unittest.TestCase):
+    """language: en -> everything the apps say is English; commands work in both languages."""
+    def setUp(self):
+        apps.common.set_language("en")
+
+    def tearDown(self):
+        apps.common.set_language("cs")
+
+    def test_calendar_in_english(self):
+        google = FakeCalendar("google", TZ)
+        actions = calendar_actions.CalendarActions({"calendar": {}}, {"google": google}, TZ)
+        result = actions.execute({"action": "create", "title": "Dentist", "start": "2026-12-11T08:15", "end": None})
+        self.assertEqual(result["generated text"], "Added to the calendar (Fake google): Dentist, Friday 2026-12-11 08:15–09:15.")
+        result = actions.execute({"action": "list", "start": "2026-12-12T00:00", "end": "2026-12-12T23:59"})
+        self.assertTrue(result["generated text"].startswith("Nothing in the calendar"))
+        self.assertEqual(calendars.GoogleCalendar({}, TZ).label, "Google Calendar")
+
+    def test_email_report_in_english(self):
+        data = xlsx_bytes([["Date", "Start", "Title"], ["12/9/2026", "10:00", "Meeting"], ["nope", "10:00", "Bad"]])
+        flow = email_calendar.EmailToCalendar({}, {"google": FakeCalendar("google", TZ)}, StateStore(os.path.join(tempfile.mkdtemp(), "s.json")), TZ, LOG)
+        report = flow.process_message({"id": "m", "subject": "Plan", "from": "Ann", "attachments": [{"filename": "p.xlsx", "data": data}]},
+                                      flow.calendars["google"], None)
+        self.assertIn('E-mail "Plan" from Ann:', report["text"])
+        self.assertIn("Created in the calendar", report["text"])
+        self.assertIn('row 3: unreadable date "nope"', report["text"])
+        self.assertIn("Wednesday 2026-12-09 10:00", report["text"])  # 12/9 is US month/day in English
+
+    def test_slash_dates_decided_by_values(self):
+        self.assertFalse(table_events.slash_dates_month_first(["3/4/2027", "13/4/2027"]))  # 13 can only be a day
+        self.assertTrue(table_events.slash_dates_month_first(["3/4/2027", "4/13/2027"]))
+        apps.common.set_language("cs")
+        self.assertFalse(table_events.slash_dates_month_first(["3/4/2027"]))
+        self.assertEqual(table_events.parse_day("3/4/2027", TODAY, True), dt.date(2027, 3, 4))
+        self.assertEqual(table_events.parse_day("3.4.2027", TODAY, True), dt.date(2027, 4, 3))  # dots stay day-first
+
+    def test_music_in_english(self):
+        for text, action in {"next song": "next", "skip this song": "next", "pause it": "pause", "turn it up": "volume_up",
+                             "Jarvis, play please": "play", "go back": "previous"}.items():
+            self.assertEqual(music.quick_action(text), action, text)
+        m = music.Music({}, LOG)
+        with mock.patch("apps.music.media_session", return_value=None), mock.patch("apps.music.press_media_key"):
+            self.assertEqual(m.execute({"action": "next"}), "Next track.")
+
+    def test_errors_in_english(self):
+        hub = apps.AppHub({"data_dir": tempfile.mkdtemp(), "language": "en"}, LOG)
+        self.assertEqual(hub.run("onedrive", "x", None)["error"], "The app onedrive is not enabled (apps.tasks in the config).")
+        with self.assertRaises(AppError) as error:
+            excel.Excel({"excel": {"folders": [tempfile.mkdtemp()]}}, False).run("", FakeLLM({"action": "read", "file": "x", "location": "pc"}))
+        self.assertIn("I couldn't find", str(error.exception))
 
 
 class HubTests(unittest.TestCase):

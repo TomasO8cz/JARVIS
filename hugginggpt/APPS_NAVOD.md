@@ -1,10 +1,14 @@
 # Jarvis a tvoje aplikace: návod k nastavení
 
+*English version: [APPS_GUIDE.md](APPS_GUIDE.md)*
+
 Jarvis umí ovládat hudbu, kalendář (Google i Outlook), číst poštu, dělat z tabulek v přílohách e-mailů události v kalendáři, pracovat s Microsoft 365 (OneDrive, To Do, Excel), s Google Workspace (Disk, Dokumenty, Tabulky, Prezentace) a otevírat aplikace ve Windows.
 
 Všechno se nastavuje v `server/configs/config.pc.yaml` v sekci `apps`. Přihlášení dělá každý jen jednou, na svém PC, a tokeny zůstávají ve složce `server/data/apps` (ta se nikdy nenahrává na GitHub).
 
 Všechny příkazy níže spouštěj ve složce `hugginggpt/server`.
+
+**Jazyk:** Jarvis odpovídá česky (`language: cs` na začátku configu). Pro angličtinu nastav `language: en`. Příkazy rozumí oběma jazykům vždy, takže můžeš říct „další písnička“ i „next song“.
 
 ## 0. Instalace
 
@@ -73,4 +77,6 @@ python apps_setup.py try "co mám zítra v kalendáři"
 - Tabulka s víc než 100 událostmi se neimportuje (`apps.email_to_calendar.max_events`).
 - Automatické hlídání pošty (`apps.email_to_calendar.watch`) je vypnuté. Po zapnutí zpracuje jen e-maily od odesílatelů v `allowed_senders`.
 - Před zápisem do Excelu na disku se uloží záloha do složky `.jarvis-backup` vedle souboru. Sešit s grafy nebo obrázky Jarvis na disku neupravuje (knihovna by je ztratila), na OneDrivu ano.
+- Text, který vypadá jako číslo nebo datum (např. `00123`, `1/2`), se do Google Tabulek a Excelu online zapíše jako text, přesně jak je.
+- Data jako 3/4/2027 v tabulce: v češtině den/měsíc, v angličtině měsíc/den, pokud hodnota jako 13/4 pořadí neurčí. Data s tečkami (3.4.2027) jsou vždy den.měsíc.
 - Smazanou událost najdeš v koši Google Kalendáře, resp. ve složce Odstraněná pošta v Outlooku. Změny v Google souborech jdou vrátit přes Historii verzí.

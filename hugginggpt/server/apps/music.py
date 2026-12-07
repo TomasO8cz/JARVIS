@@ -18,7 +18,7 @@ import sys
 import time
 from urllib.parse import quote
 
-from .common import AppError, ask_json
+from .common import AppError, ask_json, tr
 
 SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing"
 
@@ -37,12 +37,12 @@ SYSTEM = """You control music on the user's PC. Turn the request (Czech or Engli
 
 # Fast path without the LLM for the commands people say most.
 QUICK = [
-    (r"(dalsi|další|next|preskoc|přeskoč|skip)( (pisnicka|písnička|pisnicku|písničku|song|track|skladba|skladbu))?", "next"),
-    (r"(predchozi|předchozí|previous|zpet|zpět|back)( (pisnicka|písnička|pisnicku|písničku|song|track|skladba|skladbu))?", "previous"),
-    (r"(pauza|pauzni|pauzni to|pozastav|pozastav hudbu|zastav hudbu|stop music|pause|pause music|stopni (to|hudbu))", "pause"),
-    (r"(pokracuj|pokračuj|resume|play|hraj|pust hudbu|pusť hudbu|pust to|pusť to)", "play"),
-    (r"(hlasit[eě]ji|zesil|zesil to|volume up|louder)", "volume_up"),
-    (r"(ti[sš]eji|ztlum|ztlum to|volume down|quieter)", "volume_down"),
+    (r"(dalsi|další|next|preskoc|přeskoč|skip)( (pisnicka|písnička|pisnicku|písničku|song|track|skladba|skladbu|this song|this track))?", "next"),
+    (r"(predchozi|předchozí|previous|zpet|zpět|back|go back)( (pisnicka|písnička|pisnicku|písničku|song|track|skladba|skladbu))?", "previous"),
+    (r"(pauza|pauzni|pauzni to|pozastav|pozastav hudbu|zastav hudbu|stop music|pause|pause music|pause it|stop|stop it|stopni (to|hudbu))", "pause"),
+    (r"(pokracuj|pokračuj|resume|play|play music|hraj|pust hudbu|pusť hudbu|pust to|pusť to|continue)", "play"),
+    (r"(hlasit[eě]ji|zesil|zesil to|volume up|louder|turn it up)", "volume_up"),
+    (r"(ti[sš]eji|ztlum|ztlum to|volume down|quieter|turn it down)", "volume_down"),
     (r"(ztlumit|mute|vypni zvuk)", "mute"),
 ]
 
@@ -59,7 +59,7 @@ def quick_action(text):
 
 def press_media_key(action, times=1):
     if sys.platform != "win32":
-        raise AppError("Mediální klávesy fungují jen ve Windows.")
+        raise AppError(tr("Mediální klávesy fungují jen ve Windows.", "Media keys work on Windows only."))
     import ctypes
     user32 = ctypes.windll.user32
     for _ in range(max(1, times)):
@@ -72,7 +72,7 @@ def open_uri(uri):
     if sys.platform == "win32":
         os.startfile(uri)  # opens the Spotify app at this URI
     else:
-        raise AppError("Otevření Spotify funguje jen ve Windows.")
+        raise AppError(tr("Otevření Spotify funguje jen ve Windows.", "Opening Spotify works on Windows only."))
 
 
 def media_session(action):
@@ -91,19 +91,19 @@ def media_session(action):
         session = (await Manager.request_async()).get_current_session()
         if session is None:
             return None
-        app = session.source_app_user_model_id or "přehrávač"
+        app = session.source_app_user_model_id or tr("přehrávač", "player")
         if action == "now_playing":
             info = await session.try_get_media_properties_async()
             if not info or not info.title:
                 return None
-            return f"Hraje ({app}): {info.title}" + (f" – {info.artist}" if info.artist else "") + "."
+            return tr(f"Hraje ({app}): ", f"Playing ({app}): ") + info.title + (f" – {info.artist}" if info.artist else "") + "."
         ok = await {"play": session.try_play_async, "pause": session.try_pause_async,
                     "toggle": session.try_toggle_play_pause_async, "next": session.try_skip_next_async,
                     "previous": session.try_skip_previous_async}[action]()
         if not ok:
             return None
-        return {"play": "Přehrávám", "pause": "Pozastaveno", "toggle": "Play/Pause", "next": "Další skladba",
-                "previous": "Předchozí skladba"}[action] + f" ({app})."
+        return {"play": tr("Přehrávám", "Playing"), "pause": tr("Pozastaveno", "Paused"), "toggle": "Play/Pause",
+                "next": tr("Další skladba", "Next track"), "previous": tr("Předchozí skladba", "Previous track")}[action] + f" ({app})."
 
     try:
         return asyncio.run(run())
@@ -135,7 +135,8 @@ class Music:
             import spotipy
             auth = self.auth_manager()
             if not auth.validate_token(auth.cache_handler.get_cached_token()):
-                raise AppError("Spotify není připojené. Spusť na PC: python apps_setup.py login spotify")
+                raise AppError(tr("Spotify není připojené. Spusť na PC: python apps_setup.py login spotify",
+                                  "Spotify is not connected. On the PC run: python apps_setup.py login spotify"))
             self._client = spotipy.Spotify(auth_manager=auth, requests_timeout=15, retries=1)
         return self._client
 
@@ -150,7 +151,8 @@ class Music:
                 if devices:
                     break
         if not devices:
-            raise AppError("Spotify neběží na žádném zařízení. Otevři Spotify na PC nebo v telefonu.")
+            raise AppError(tr("Spotify neběží na žádném zařízení. Otevři Spotify na PC nebo v telefonu.",
+                              "Spotify is not running on any device. Open Spotify on the PC or the phone."))
         wanted = (self.settings.get("device_name") or "").lower()
         for d in devices:
             if wanted and wanted in d["name"].lower():
@@ -166,7 +168,7 @@ class Music:
         items = sp.search(q=query, type=kind, limit=5).get(kind + "s", {}).get("items", [])
         items = [i for i in items if i]
         if not items:
-            raise AppError(f"Na Spotify jsem nenašel „{query}“.")
+            raise AppError(tr(f"Na Spotify jsem nenašel „{query}“.", f"I found nothing for \"{query}\" on Spotify."))
         item = items[0]
         artists = ", ".join(a["name"] for a in item.get("artists", [])) if kind in ("track", "album") else ""
         return item, kind, (f"{item['name']} – {artists}" if artists else item["name"])
@@ -179,11 +181,13 @@ class Music:
             if action == "now_playing":
                 current = sp.current_playback()
                 if not current or not current.get("item"):
-                    return "Na Spotify teď nic nehraje."
+                    return tr("Na Spotify teď nic nehraje.", "Nothing is playing on Spotify.")
                 item = current["item"]
                 artists = ", ".join(a["name"] for a in item.get("artists", []))
-                state = "Hraje" if current.get("is_playing") else "Pozastaveno"
-                return f"{state}: {item['name']} – {artists} (zařízení {current['device']['name']}, hlasitost {current['device'].get('volume_percent')} %)."
+                state = tr("Hraje", "Playing") if current.get("is_playing") else tr("Pozastaveno", "Paused")
+                device, volume = current['device']['name'], current['device'].get('volume_percent')
+                return tr(f"{state}: {item['name']} – {artists} (zařízení {device}, hlasitost {volume} %).",
+                          f"{state}: {item['name']} – {artists} (device {device}, volume {volume}%).")
             device = self._device(sp)
             device_id = device["id"]
             if action == "play_query":
@@ -192,30 +196,30 @@ class Music:
                     sp.start_playback(device_id=device_id, uris=[item["uri"]])
                 else:
                     sp.start_playback(device_id=device_id, context_uri=item["uri"])
-                return f"Pouštím na Spotify: {label} ({device['name']})."
+                return tr(f"Pouštím na Spotify: {label} ({device['name']}).", f"Playing on Spotify: {label} ({device['name']}).")
             if action == "queue":
                 item, kind, label = self._search(sp, command["query"], "track")
                 sp.add_to_queue(item["uri"], device_id=device_id)
-                return f"Přidáno do fronty: {label}."
+                return tr(f"Přidáno do fronty: {label}.", f"Added to the queue: {label}.")
             if action == "play":
                 sp.start_playback(device_id=device_id)
-                return "Pokračuju v přehrávání."
+                return tr("Pokračuju v přehrávání.", "Resuming playback.")
             if action == "pause":
                 sp.pause_playback(device_id=device_id)
-                return "Pozastaveno."
+                return tr("Pozastaveno.", "Paused.")
             if action == "toggle":
                 current = sp.current_playback()
                 if current and current.get("is_playing"):
                     sp.pause_playback(device_id=device_id)
-                    return "Pozastaveno."
+                    return tr("Pozastaveno.", "Paused.")
                 sp.start_playback(device_id=device_id)
-                return "Pokračuju v přehrávání."
+                return tr("Pokračuju v přehrávání.", "Resuming playback.")
             if action == "next":
                 sp.next_track(device_id=device_id)
-                return "Další skladba."
+                return tr("Další skladba.", "Next track.")
             if action == "previous":
                 sp.previous_track(device_id=device_id)
-                return "Předchozí skladba."
+                return tr("Předchozí skladba.", "Previous track.")
             if action in ("set_volume", "volume_up", "volume_down"):
                 volume = device.get("volume_percent")
                 if action == "set_volume":
@@ -227,20 +231,23 @@ class Music:
                     return None  # this device does not report its volume: use the media keys
                 volume = int(max(0, min(100, volume)))
                 sp.volume(volume, device_id=device_id)
-                return f"Hlasitost Spotify: {volume} %."
+                return tr(f"Hlasitost Spotify: {volume} %.", f"Spotify volume: {volume}%.")
             if action == "shuffle":
                 sp.shuffle(bool(command.get("state", True)), device_id=device_id)
-                return "Náhodné pořadí zapnuto." if command.get("state", True) else "Náhodné pořadí vypnuto."
+                return tr("Náhodné pořadí zapnuto.", "Shuffle on.") if command.get("state", True) else tr("Náhodné pořadí vypnuto.", "Shuffle off.")
             if action == "repeat":
                 state = command.get("state") if command.get("state") in ("off", "track", "context") else "context"
                 sp.repeat(state, device_id=device_id)
-                return {"off": "Opakování vypnuto.", "track": "Opakuju tuto skladbu.", "context": "Opakuju playlist/album."}[state]
+                return {"off": tr("Opakování vypnuto.", "Repeat off."), "track": tr("Opakuju tuto skladbu.", "Repeating this track."),
+                        "context": tr("Opakuju playlist/album.", "Repeating the playlist/album.")}[state]
         except spotipy.SpotifyException as e:
             if e.http_status == 403 or "PREMIUM_REQUIRED" in str(e):
                 return None  # not Premium: fall back to the media keys / opening the app
             if e.http_status == 404 and "NO_ACTIVE_DEVICE" in str(e):
-                raise AppError("Spotify nemá aktivní zařízení. Pusť ve Spotify cokoliv a zkus to znovu.")
-            raise AppError(f"Spotify vrátilo chybu: {e.msg if hasattr(e, 'msg') else e}")
+                raise AppError(tr("Spotify nemá aktivní zařízení. Pusť ve Spotify cokoliv a zkus to znovu.",
+                                  "Spotify has no active device. Play anything in Spotify and try again."))
+            detail = e.msg if hasattr(e, 'msg') else e
+            raise AppError(tr(f"Spotify vrátilo chybu: {detail}", f"Spotify returned an error: {detail}"))
         return None
 
     # --- entry points --------------------------------------------------------------
@@ -248,7 +255,7 @@ class Music:
         action = quick_action(text)
         command = {"action": action} if action else ask_json(llm, SYSTEM, text)
         if not isinstance(command, dict) or not command.get("action"):
-            raise AppError("Nerozuměl jsem, co mám s hudbou udělat.")
+            raise AppError(tr("Nerozuměl jsem, co mám s hudbou udělat.", "I didn't understand what to do with the music."))
         return {"generated text": self.execute(command), "command": command}
 
     def execute(self, command):
@@ -271,22 +278,28 @@ class Music:
         action = command["action"]
         if action == "play_query":
             open_uri("spotify:search:" + quote(command["query"]))
-            return (f"Otevřel jsem ve Spotify hledání „{command['query']}“. Přehrávání konkrétní skladby přes Jarvise "
-                    "potřebuje Spotify Premium a připojené Spotify (python apps_setup.py login spotify).")
+            return tr(f"Otevřel jsem ve Spotify hledání „{command['query']}“. Přehrávání konkrétní skladby přes Jarvise "
+                      "potřebuje Spotify Premium a připojené Spotify (python apps_setup.py login spotify).",
+                      f"I opened a Spotify search for \"{command['query']}\". Playing a specific song through Jarvis "
+                      "needs Spotify Premium and a connected Spotify (python apps_setup.py login spotify).")
         if action in ("play", "pause", "toggle", "next", "previous", "now_playing"):
             answer = media_session(action)  # any player that shows in the Windows media overlay
             if answer:
                 return answer
         if action in ("queue", "now_playing", "shuffle", "repeat"):
-            raise AppError("Tohle umím jen přes Spotify s Premium účtem (apps.spotify v configu).")
+            raise AppError(tr("Tohle umím jen přes Spotify s Premium účtem (apps.spotify v configu).",
+                              "I can do this only through Spotify with a Premium account (apps.spotify in the config)."))
         if action == "set_volume":
-            raise AppError("Přesnou hlasitost umím nastavit jen přes Spotify. Řekni „hlasitěji“ nebo „tišeji“.")
+            raise AppError(tr("Přesnou hlasitost umím nastavit jen přes Spotify. Řekni „hlasitěji“ nebo „tišeji“.",
+                              "I can set an exact volume only through Spotify. Say \"louder\" or \"quieter\"."))
         key = {"play": "toggle", "pause": "toggle", "toggle": "toggle", "next": "next", "previous": "previous",
                "volume_up": "volume_up", "volume_down": "volume_down", "mute": "mute"}.get(action)
         if not key:
-            raise AppError(f"Neznámý příkaz pro hudbu: {action}")
+            raise AppError(tr(f"Neznámý příkaz pro hudbu: {action}", f"Unknown music command: {action}"))
         steps = int(command.get("steps") or 2) * (2 if key.startswith("volume") else 0) or 1
         press_media_key(key, steps)
-        return {"play": "Přehrávání (mediální klávesa Play/Pause).", "pause": "Pauza (mediální klávesa Play/Pause).",
-                "toggle": "Play/Pause.", "next": "Další skladba.", "previous": "Předchozí skladba.",
-                "volume_up": "Hlasitěji.", "volume_down": "Tišeji.", "mute": "Zvuk ztlumen/zapnut."}[action]
+        return {"play": tr("Přehrávání (mediální klávesa Play/Pause).", "Playing (Play/Pause media key)."),
+                "pause": tr("Pauza (mediální klávesa Play/Pause).", "Paused (Play/Pause media key)."),
+                "toggle": "Play/Pause.", "next": tr("Další skladba.", "Next track."),
+                "previous": tr("Předchozí skladba.", "Previous track."), "volume_up": tr("Hlasitěji.", "Louder."),
+                "volume_down": tr("Tišeji.", "Quieter."), "mute": tr("Zvuk ztlumen/zapnut.", "Sound muted/unmuted.")}[action]

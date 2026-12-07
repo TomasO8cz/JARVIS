@@ -8,7 +8,7 @@ import datetime as dt
 import json
 
 from .calendars import title_matches
-from .common import AppError, ask_json, describe_when, now, parse_date, parse_datetime
+from .common import AppError, ask_json, describe_when, now, parse_date, parse_datetime, tr
 
 SYSTEM = """You turn a user's request about their calendar into one JSON command. The user speaks Czech or English.
 Now is {now} ({weekday}), time zone {tz}. Calendars available: {providers}; the default is {default}.
@@ -22,7 +22,7 @@ Rules: ISO means "YYYY-MM-DDTHH:MM" local time. Resolve relative dates ("zítra"
 For "list" without a range use today 00:00 to the end of today; "tento týden" is now until Sunday 23:59.
 For "create" without an end, use null (the default length is applied). All-day events: "all_day": true, "start" is the first day and "end" the last day (inclusive, "YYYY-MM-DD") or null for one day.
 "match.start"/"match.end" is the window where the existing event is (the whole day if only a day is known; today until 60 days ahead if nothing is said).
-Keep titles in the user's language and wording."""
+Keep titles in the user's language and wording. Relative dates may be in Czech ("zítra", "v pátek") or English ("tomorrow", "on Friday")."""
 
 
 class CalendarActions:
@@ -35,7 +35,7 @@ class CalendarActions:
     def _calendar(self, name=None):
         if name:
             if name not in self.calendars:
-                raise AppError(f"Kalendář {name} není zapnutý (apps.calendar.providers).")
+                raise AppError(tr(f"Kalendář {name} není zapnutý (apps.calendar.providers).", f"The {name} calendar is not enabled (apps.calendar.providers)."))
             return self.calendars[name]
         return next(iter(self.calendars.values()))
 
@@ -45,7 +45,7 @@ class CalendarActions:
                                providers=", ".join(self.calendars), default=next(iter(self.calendars)))
         command = ask_json(llm, system, text)
         if not isinstance(command, dict):
-            raise AppError("Nerozuměl jsem, co mám s kalendářem udělat.")
+            raise AppError(tr("Nerozuměl jsem, co mám s kalendářem udělat.", "I didn't understand what to do with the calendar."))
         return self.execute(command)
 
     def execute(self, command):
@@ -57,37 +57,38 @@ class CalendarActions:
             return self.create(command, provider)
         if action in ("update", "delete"):
             return self.change(command, provider, action)
-        raise AppError(f"Neznámá akce kalendáře: {action}")
+        raise AppError(tr(f"Neznámá akce kalendáře: {action}", f"Unknown calendar action: {action}"))
 
     # --- actions -------------------------------------------------------------------
     def list(self, command, provider):
         start = parse_datetime(command.get("start") or now(self.tz).replace(hour=0, minute=0), self.tz)
         end = parse_datetime(command["end"], self.tz) if command.get("end") else start.replace(hour=23, minute=59)
         if end <= start:
-            raise AppError("Konec období je před začátkem.")
+            raise AppError(tr("Konec období je před začátkem.", "The end of the period is before its start."))
         names = [provider] if provider else list(self.calendars)
         events = []
         for name in names:
             events += self._calendar(name).list(start, end, command.get("query") or None)
         events.sort(key=lambda e: e["start"])
         if not events:
-            text = f"V kalendáři nic není ({describe_when(start)} – {describe_when(end)})."
+            text = tr(f"V kalendáři nic není ({describe_when(start)} – {describe_when(end)}).",
+                      f"Nothing in the calendar ({describe_when(start)} – {describe_when(end)}).")
         else:
             lines = [f"- {describe_when(e['start'], e['end'], e['all_day'])}: {e['title']}" + (f" ({e['location']})" if e['location'] else "")
                      + (f" [{self.calendars[e['provider']].label}]" if len(names) > 1 else "") for e in events]
-            text = f"Události ({len(events)}):\n" + "\n".join(lines)
+            text = tr(f"Události ({len(events)}):\n", f"Events ({len(events)}):\n") + "\n".join(lines)
         return {"generated text": text, "events": [_public(e) for e in events]}
 
     def build_event(self, command):
         title = str(command.get("title") or "").strip()
         if not title:
-            raise AppError("Chybí název události.")
+            raise AppError(tr("Chybí název události.", "The event has no title."))
         all_day = bool(command.get("all_day"))
         if all_day:
             first = parse_date(command.get("start"))
             last = parse_date(command["end"]) if command.get("end") else first
             if last < first:
-                raise AppError("Konec události je před začátkem.")
+                raise AppError(tr("Konec události je před začátkem.", "The event ends before it starts."))
             start = dt.datetime.combine(first, dt.time(0), self.tz)
             # "end" is the last day (inclusive); the calendars store the day after it.
             end = dt.datetime.combine(last + dt.timedelta(days=1), dt.time(0), self.tz)
@@ -95,7 +96,8 @@ class CalendarActions:
             start = parse_datetime(command.get("start"), self.tz)
             end = parse_datetime(command["end"], self.tz) if command.get("end") else start + dt.timedelta(minutes=self.default_minutes)
             if end <= start:
-                raise AppError(f"Konec události ({end:%H:%M}) je před začátkem ({start:%H:%M}).")
+                raise AppError(tr(f"Konec události ({end:%H:%M}) je před začátkem ({start:%H:%M}).",
+                                  f"The event ends ({end:%H:%M}) before it starts ({start:%H:%M})."))
         event = {"title": title, "start": start, "end": end, "all_day": all_day,
                  "location": str(command.get("location") or ""), "description": str(command.get("description") or "")}
         if command.get("reminder_minutes") is not None:
@@ -107,7 +109,8 @@ class CalendarActions:
         calendar = self._calendar(provider)
         created = calendar.create(event)
         when = describe_when(created["start"], created["end"], created["all_day"])
-        return {"generated text": f"Přidáno do kalendáře ({calendar.label}): {created['title']}, {when}.", "event": _public(created)}
+        return {"generated text": tr(f"Přidáno do kalendáře ({calendar.label}): {created['title']}, {when}.",
+                                     f"Added to the calendar ({calendar.label}): {created['title']}, {when}."), "event": _public(created)}
 
     def _find(self, match, provider):
         match = match or {}
@@ -124,22 +127,25 @@ class CalendarActions:
     def change(self, command, provider, action):
         found = self._find(command.get("match"), provider)
         if not found:
-            raise AppError("Takovou událost jsem v kalendáři nenašel.")
+            raise AppError(tr("Takovou událost jsem v kalendáři nenašel.", "I couldn't find that event in the calendar."))
         if len(found) > 1:
             # Never guess which one: ask the user to be more specific.
             lines = "\n".join(f"- {describe_when(e['start'], e['end'], e['all_day'])}: {e['title']}" for e in found[:10])
-            verb = "smazat" if action == "delete" else "změnit"
-            return {"generated text": f"Našel jsem víc událostí, nevím kterou {verb}. Upřesni prosím datum nebo název:\n{lines}",
+            verb = tr("smazat" if action == "delete" else "změnit", "delete" if action == "delete" else "change")
+            return {"generated text": tr(f"Našel jsem víc událostí, nevím kterou {verb}. Upřesni prosím datum nebo název:\n{lines}",
+                                         f"I found several events and don't know which one to {verb}. Please give the date or the title:\n{lines}"),
                     "needs clarification": True}
         event = found[0]
         calendar = self.calendars[event["provider"]]
         if action == "delete":
             calendar.delete(event)
-            return {"generated text": f"Zrušeno: {event['title']}, {describe_when(event['start'], event['end'], event['all_day'])} ({calendar.label}).",
+            when = describe_when(event['start'], event['end'], event['all_day'])
+            return {"generated text": tr(f"Zrušeno: {event['title']}, {when} ({calendar.label}).", f"Cancelled: {event['title']}, {when} ({calendar.label})."),
                     "event": _public(event)}
         changes = self._changes(event, command.get("changes") or {})
         updated = calendar.update(event, changes)
-        return {"generated text": f"Upraveno: {updated['title']}, nově {describe_when(updated['start'], updated['end'], updated['all_day'])} ({calendar.label}).",
+        when = describe_when(updated['start'], updated['end'], updated['all_day'])
+        return {"generated text": tr(f"Upraveno: {updated['title']}, nově {when} ({calendar.label}).", f"Changed: {updated['title']}, now {when} ({calendar.label})."),
                 "event": _public(updated)}
 
     def _changes(self, event, changes):
@@ -162,7 +168,7 @@ class CalendarActions:
             built = self.build_event(command)
             result.update(start=built["start"], end=built["end"], all_day=built["all_day"])
         if not result:
-            raise AppError("Nevím, co mám na události změnit.")
+            raise AppError(tr("Nevím, co mám na události změnit.", "I don't know what to change on the event."))
         return result
 
 

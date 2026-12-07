@@ -17,7 +17,7 @@ import threading
 
 import requests
 
-from .common import AppError
+from .common import AppError, tr
 
 # offline_access (refresh tokens) is added by MSAL itself.
 SCOPES = ["User.Read", "Mail.Read", "Calendars.ReadWrite", "Files.ReadWrite", "Tasks.ReadWrite"]
@@ -33,7 +33,7 @@ def _app(settings):
     outlook = settings.get("microsoft") or {}
     client_id = outlook.get("client_id")
     if not client_id:
-        raise AppError("Microsoft 365 není nastavený: chybí apps.microsoft.client_id (návod v README).")
+        raise AppError(tr("Microsoft 365 není nastavený: chybí apps.microsoft.client_id (návod v README).", "Microsoft 365 is not set up: apps.microsoft.client_id is missing (see the README)."))
     token_file = outlook.get("token_file") or os.path.join(settings.get("data_dir", "data/apps"), "ms_token.json")
     key = (client_id, token_file)
     if key not in _apps:
@@ -64,9 +64,9 @@ def access_token(settings, interactive=False):
             result = app.acquire_token_interactive(SCOPES, prompt="select_account")
         _save(cache, token_file)
         if not result:
-            raise AppError("Microsoft účet není připojený. Spusť na PC: python apps_setup.py login microsoft")
+            raise AppError(tr("Microsoft účet není připojený. Spusť na PC: python apps_setup.py login microsoft", "The Microsoft account is not connected. On the PC run: python apps_setup.py login microsoft"))
         if "access_token" not in result:
-            raise AppError(f"Přihlášení k Microsoftu selhalo: {result.get('error_description') or result.get('error')}")
+            raise AppError(tr(f"Přihlášení k Microsoftu selhalo: {result.get('error_description') or result.get('error')}", f"Microsoft sign-in failed: {result.get('error_description') or result.get('error')}"))
         return result["access_token"]
 
 
@@ -77,13 +77,13 @@ def graph(settings, method, path, **kwargs):
     url = path if path.startswith("http") else GRAPH + path
     response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
     if response.status_code == 401:
-        raise AppError("Microsoft odmítl přihlášení. Spusť na PC: python apps_setup.py login microsoft")
+        raise AppError(tr("Microsoft odmítl přihlášení. Spusť na PC: python apps_setup.py login microsoft", "Microsoft refused the sign-in. On the PC run: python apps_setup.py login microsoft"))
     if response.status_code >= 400:
         try:
             message = response.json()["error"]["message"]
         except Exception:
             message = response.text[:300]
-        raise AppError(f"Outlook (Microsoft Graph) vrátil chybu {response.status_code}: {message}")
+        raise AppError(tr(f"Outlook (Microsoft Graph) vrátil chybu {response.status_code}: {message}", f"Microsoft Graph returned error {response.status_code}: {message}"))
     if response.status_code == 204 or not response.content:
         return None
     return response.json()

@@ -12,7 +12,7 @@ import threading
 import time
 
 from .calendars import title_matches
-from .common import AppError, ask_json, describe_when, now
+from .common import AppError, ask_json, describe_when, now, tr
 from .mail import SOURCES
 from .sheets import read_tables
 from .table_events import ask_columns, event_key, guess_columns, rows_to_events
@@ -42,12 +42,12 @@ class EmailToCalendar:
         command = ask_json(llm, SYSTEM.format(mails=list(self.sources), calendars=list(self.calendars),
                                                now=now(self.tz).strftime("%Y-%m-%d %H:%M")), text)
         if not isinstance(command, dict):
-            raise AppError("Nerozuměl jsem, ze kterého e-mailu mám události udělat.")
+            raise AppError(tr("Nerozuměl jsem, ze kterého e-mailu mám události udělat.", "I didn't understand which e-mail to make the events from."))
         return self.process(command, llm)
 
     def process(self, command, llm):
         if not self.sources:
-            raise AppError("Žádná pošta není zapnutá (apps.mail.providers).")
+            raise AppError(tr("Žádná pošta není zapnutá (apps.mail.providers).", "No mailbox is enabled (apps.mail.providers)."))
         names = [command["mail"]] if command.get("mail") in self.sources else list(self.sources)
         which = command.get("which") or "latest"
         messages = []
@@ -55,8 +55,12 @@ class EmailToCalendar:
             messages += self.sources[name].find(sender=command.get("from"), subject=command.get("subject"),
                                                 days=command.get("days") or 14, limit=1 if which == "latest" else 10)
         if not messages:
-            who = f" od „{command['from']}“" if command.get("from") else ""
-            raise AppError(f"Nenašel jsem e-mail{who} s tabulkou v příloze (za posledních {command.get('days') or 14} dní).")
+            days = command.get('days') or 14
+            if command.get("from"):
+                raise AppError(tr(f"Nenašel jsem e-mail od „{command['from']}“ s tabulkou v příloze (za posledních {days} dní).",
+                                  f"I found no e-mail from \"{command['from']}\" with a spreadsheet attached (in the last {days} days)."))
+            raise AppError(tr(f"Nenašel jsem e-mail s tabulkou v příloze (za posledních {days} dní).",
+                              f"I found no e-mail with a spreadsheet attached (in the last {days} days)."))
         messages.sort(key=lambda m: str(m.get("date") or ""), reverse=True)
         if which == "latest":
             messages = messages[:1]
@@ -76,7 +80,7 @@ class EmailToCalendar:
                 notes.append(str(e))
                 continue
             except Exception as e:  # damaged or password-protected file
-                notes.append(f"{attachment['filename']}: soubor nejde přečíst ({e})")
+                notes.append(tr(f"{attachment['filename']}: soubor nejde přečíst ({e})", f"{attachment['filename']}: the file cannot be read ({e})"))
                 continue
             for sheet, rows in tables:
                 where = attachment["filename"] + (f" / {sheet}" if len(tables) > 1 else "")
@@ -88,16 +92,18 @@ class EmailToCalendar:
                         notes.append(f"{where}: {e}")
                         continue
                 if mapping is None:
-                    notes.append(f"{where}: žádné události s datem")
+                    notes.append(tr(f"{where}: žádné události s datem", f"{where}: no dated events"))
                     continue
                 found, bad = rows_to_events(rows, mapping, self.tz, today, self.default_minutes)
                 events += [dict(e, source=where) for e in found]
                 skipped += [(where, n, reason) for n, reason in bad]
 
-        header = f"E-mail „{message['subject']}“ od {message['from']}:"
+        header = tr(f"E-mail „{message['subject']}“ od {message['from']}:", f"E-mail \"{message['subject']}\" from {message['from']}:")
         if len(events) > self.max_events:
-            return self._report(message, header + f" tabulka má {len(events)} událostí, víc než limit {self.max_events} "
-                                "(apps.email_to_calendar.max_events). Nic jsem nevytvořil.", [], [], skipped, notes)
+            return self._report(message, header + tr(
+                f" tabulka má {len(events)} událostí, víc než limit {self.max_events} (apps.email_to_calendar.max_events). Nic jsem nevytvořil.",
+                f" the table has {len(events)} events, more than the limit of {self.max_events} (apps.email_to_calendar.max_events). I created nothing."),
+                [], [], skipped, notes)
         created, existing = [], []
         for event in events:
             if dry_run:
@@ -111,20 +117,23 @@ class EmailToCalendar:
             self.state.put("created_events", key, {"id": result["id"], "provider": calendar.name, "mail": message["id"],
                                                    "title": event["title"], "start": event["start"].isoformat()})
             created.append(event)
-        verb = "Náhled, nic jsem zatím nevytvořil" if dry_run else f"Vytvořeno v kalendáři ({calendar.label})"
+        if dry_run:
+            verb = tr("Náhled, nic jsem zatím nevytvořil", "Preview, nothing created yet")
+        else:
+            verb = tr(f"Vytvořeno v kalendáři ({calendar.label})", f"Created in the calendar ({calendar.label})")
         lines = [header]
         if created:
             lines.append(f"{verb}: {len(created)}")
             lines += [f"- {describe_when(e['start'], e['end'], e['all_day'])}: {e['title']}" + (f" ({e['location']})" if e["location"] else "") for e in created]
         if existing:
-            lines.append(f"Už v kalendáři bylo (nepřidal jsem znovu): {len(existing)}")
+            lines.append(tr(f"Už v kalendáři bylo (nepřidal jsem znovu): {len(existing)}", f"Already in the calendar (not added again): {len(existing)}"))
         if skipped:
-            lines.append(f"Přeskočené řádky: {len(skipped)}")
-            lines += [f"- {where}, řádek {n}: {reason}" for where, n, reason in skipped[:20]]
+            lines.append(tr(f"Přeskočené řádky: {len(skipped)}", f"Skipped rows: {len(skipped)}"))
+            lines += [tr(f"- {where}, řádek {n}: {reason}", f"- {where}, row {n}: {reason}") for where, n, reason in skipped[:20]]
         if notes:
-            lines += [f"Pozor: {n}" for n in notes]
+            lines += [tr(f"Pozor: {n}", f"Note: {n}") for n in notes]
         if not (created or existing or skipped):
-            lines.append("V příloze jsem nenašel žádné události.")
+            lines.append(tr("V příloze jsem nenašel žádné události.", "I found no events in the attachment."))
         return self._report(message, "\n".join(lines), created, existing, skipped, notes)
 
     def _already_there(self, calendar, event):

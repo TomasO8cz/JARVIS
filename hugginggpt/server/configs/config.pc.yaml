@@ -15,6 +15,7 @@
 #   of `local_deployment: full`) runs online instead, as long as the PC is connected.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
+language: cs # cs = Czech (default), en = English: the language JARVIS answers in
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
   # Claude Code and run `claude` once to sign in. For personal use on this PC only.
@@ -88,6 +89,7 @@ online: # run tasks without a local model online
     voice_default: en-US-EmmaMultilingualNeural
 apps: # connected apps; sign in once on the PC: python apps_setup.py login google|microsoft|spotify
   enabled: true
+  # language: en # the apps answer in the top-level `language`; set this only to override it
   timezone: Europe/Prague
   data_dir: data/apps # sign-in tokens and what JARVIS remembers (never commit this folder)
   direct_answers: true # when only apps were used, answer with what they did (no extra Claude call)

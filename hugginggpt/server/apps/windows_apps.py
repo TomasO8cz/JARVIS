@@ -12,7 +12,7 @@ import sys
 import webbrowser
 
 from .calendars import _fold
-from .common import AppError, ask_json
+from .common import AppError, ask_json, tr
 
 BUILT_IN = {
     "spotify": "spotify:", "kalkulacka": "calc", "calculator": "calc", "poznamkovy blok": "notepad", "notepad": "notepad",
@@ -63,11 +63,11 @@ class Launcher:
         close = difflib.get_close_matches(key, list(shortcuts) + list(self.aliases) + list(BUILT_IN), n=1, cutoff=0.75)
         if close:
             return self.aliases.get(close[0]) or BUILT_IN.get(close[0]) or shortcuts[close[0]]
-        raise AppError(f"Aplikaci „{name}“ jsem nenašel. Přidej ji do apps.launcher.aliases v configu.")
+        raise AppError(tr(f"Aplikaci „{name}“ jsem nenašel. Přidej ji do apps.launcher.aliases v configu.", f"I couldn't find the app \"{name}\". Add it to apps.launcher.aliases in the config."))
 
     def open(self, target):
         if sys.platform != "win32":
-            raise AppError("Spouštění aplikací funguje jen ve Windows.")
+            raise AppError(tr("Spouštění aplikací funguje jen ve Windows.", "Opening apps works on Windows only."))
         target = os.path.expandvars(target)
         try:
             os.startfile(target)  # URIs (spotify:, ms-settings:), shortcuts, folders, files
@@ -96,5 +96,5 @@ class Launcher:
                 self.open(self.resolve(name))
                 done.append(name)
         if not done:
-            raise AppError("Nevím, co mám otevřít.")
-        return {"generated text": "Otevírám: " + ", ".join(done) + "."}
+            raise AppError(tr("Nevím, co mám otevřít.", "I don't know what to open."))
+        return {"generated text": tr("Otevírám: ", "Opening: ") + ", ".join(done) + "."}

@@ -11,6 +11,29 @@ except ImportError:  # Python < 3.9
     from backports.zoneinfo import ZoneInfo  # type: ignore
 
 
+# Language of everything the apps say: "cs" (default) or "en". Set from `language` in the
+# config (or `apps.language`); commands are understood in both languages either way.
+_language = {"value": "cs"}
+
+
+def set_language(language):
+    _language["value"] = "en" if str(language or "").lower().startswith("en") else "cs"
+
+
+def language():
+    return _language["value"]
+
+
+def tr(cs, en):
+    """The Czech or the English text, by the configured language."""
+    return en if _language["value"] == "en" else cs
+
+
+def reply_language():
+    """For LLM prompts: the language the user-facing text must be written in."""
+    return tr("Czech", "English")
+
+
 class AppError(Exception):
     """An error the user should read, e.g. a missing sign-in or an unknown event."""
 
@@ -31,14 +54,14 @@ def parse_datetime(value, tz):
     else:
         text = str(value or "").strip().replace("Z", "+00:00")
         if not text:
-            raise AppError("Chybí datum a čas.")
+            raise AppError(tr("Chybí datum a čas.", "The date and time are missing."))
         try:
             result = dt.datetime.fromisoformat(text)
         except ValueError:
             try:
                 result = dt.datetime.combine(dt.date.fromisoformat(text), dt.time(0, 0))
             except ValueError:
-                raise AppError(f"Nerozumím datu „{value}“.")
+                raise AppError(tr(f"Nerozumím datu „{value}“.", f"I don't understand the date \"{value}\"."))
     if result.tzinfo is None:
         result = result.replace(tzinfo=tz)
     return result.astimezone(tz)
@@ -52,20 +75,28 @@ def parse_date(value):
     try:
         return dt.date.fromisoformat(str(value).strip()[:10])
     except ValueError:
-        raise AppError(f"Nerozumím datu „{value}“.")
+        raise AppError(tr(f"Nerozumím datu „{value}“.", f"I don't understand the date \"{value}\"."))
 
 
 CZ_WEEKDAYS = ["pondělí", "úterý", "středa", "čtvrtek", "pátek", "sobota", "neděle"]
+EN_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 def describe_when(start, end=None, all_day=False):
-    """Short Czech description of an event time, e.g. 'pá 11. 12. 2026 15:00–16:00'."""
-    day = f"{CZ_WEEKDAYS[start.weekday()]} {start.day}. {start.month}. {start.year}"
+    """Short description of an event time: 'pátek 11. 12. 2026 15:00–16:00' in Czech,
+    'Friday 2026-12-11 15:00–16:00' in English."""
+    if language() == "en":
+        day = f"{EN_WEEKDAYS[start.weekday()]} {start:%Y-%m-%d}"
+    else:
+        day = f"{CZ_WEEKDAYS[start.weekday()]} {start.day}. {start.month}. {start.year}"
     if all_day:
-        return f"{day} (celý den)"
+        return day + tr(" (celý den)", " (all day)")
     text = f"{day} {start:%H:%M}"
     if end is not None:
-        text += f"–{end:%H:%M}" if end.date() == start.date() else f" – {end.day}. {end.month}. {end:%H:%M}"
+        if end.date() == start.date():
+            text += f"–{end:%H:%M}"
+        else:
+            text += tr(f" – {end.day}. {end.month}. {end:%H:%M}", f" – {end:%Y-%m-%d %H:%M}")
     return text
 
 
@@ -89,7 +120,7 @@ def extract_json(text):
                 return json.loads(text[start:end + 1])
             except ValueError:
                 continue
-    raise AppError("Jazykový model nevrátil platný příkaz (JSON).")
+    raise AppError(tr("Jazykový model nevrátil platný příkaz (JSON).", "The language model did not return a valid command (JSON)."))
 
 
 def ask_json(llm, system, user):
@@ -98,7 +129,7 @@ def ask_json(llm, system, user):
     try:
         return extract_json(answer)
     except AppError:
-        answer = llm(system, user + "\n\nOdpověz pouze platným JSON objektem, bez dalšího textu.")
+        answer = llm(system, user + "\n\nReply with only a valid JSON object, no other text.")
         return extract_json(answer)
 
 

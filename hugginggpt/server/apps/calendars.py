@@ -9,7 +9,7 @@ import difflib
 import unicodedata
 
 from . import google_auth, ms_auth
-from .common import AppError
+from .common import AppError, tr
 
 
 def _fold(text):
@@ -28,7 +28,9 @@ def title_matches(query, title):
 
 class GoogleCalendar:
     name = "google"
-    label = "Google Kalendář"
+    @property
+    def label(self):
+        return tr("Google Kalendář", "Google Calendar")
 
     def __init__(self, settings, tz):
         self.settings = settings
@@ -47,7 +49,7 @@ class GoogleCalendar:
         else:
             s = dt.datetime.fromisoformat(start["dateTime"].replace("Z", "+00:00")).astimezone(self.tz)
             e = dt.datetime.fromisoformat(end["dateTime"].replace("Z", "+00:00")).astimezone(self.tz)
-        return {"id": item["id"], "provider": self.name, "title": item.get("summary", "(bez názvu)"),
+        return {"id": item["id"], "provider": self.name, "title": item.get("summary") or tr("(bez názvu)", "(no title)"),
                 "start": s, "end": e, "all_day": all_day, "location": item.get("location", ""),
                 "description": item.get("description", "")}
 
@@ -96,7 +98,9 @@ class GoogleCalendar:
 
 class OutlookCalendar:
     name = "microsoft"
-    label = "Outlook kalendář"
+    @property
+    def label(self):
+        return tr("Outlook kalendář", "Outlook calendar")
 
     def __init__(self, settings, tz):
         self.settings = settings
@@ -122,7 +126,7 @@ class OutlookCalendar:
         if all_day:  # an all-day event is a calendar date, not a moment
             s = dt.datetime.combine(dt.date.fromisoformat(item["start"]["dateTime"][:10]), dt.time(0), self.tz)
             e = dt.datetime.combine(dt.date.fromisoformat(item["end"]["dateTime"][:10]), dt.time(0), self.tz)
-        return {"id": item["id"], "provider": self.name, "title": item.get("subject") or "(bez názvu)",
+        return {"id": item["id"], "provider": self.name, "title": item.get("subject") or tr("(bez názvu)", "(no title)"),
                 "start": s, "end": e, "all_day": all_day,
                 "location": (item.get("location") or {}).get("displayName", ""),
                 "description": item.get("bodyPreview", "")}
@@ -180,5 +184,6 @@ def make_calendars(settings, tz):
     names = (settings.get("calendar") or {}).get("providers") or ["google"]
     unknown = [n for n in names if n not in PROVIDERS]
     if unknown:
-        raise AppError(f"Neznámý kalendář v apps.calendar.providers: {unknown} (povoleno: google, microsoft)")
+        raise AppError(tr(f"Neznámý kalendář v apps.calendar.providers: {unknown} (povoleno: google, microsoft)",
+                          f"Unknown calendar in apps.calendar.providers: {unknown} (allowed: google, microsoft)"))
     return {n: PROVIDERS[n](settings, tz) for n in names}

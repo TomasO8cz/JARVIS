@@ -15,7 +15,7 @@ JARVIS never sends, deletes or changes e-mails, and never deletes or shares file
 import os
 import threading
 
-from .common import AppError
+from .common import AppError, tr
 
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
@@ -50,15 +50,15 @@ def credentials(settings, interactive=False):
                 creds.refresh(Request())
             except Exception as e:  # revoked or expired refresh token
                 if not interactive:
-                    raise AppError(f"Přihlášení ke Googlu vypršelo ({e}). Spusť na PC: python apps_setup.py login google")
+                    raise AppError(tr(f"Přihlášení ke Googlu vypršelo ({e}). Spusť na PC: python apps_setup.py login google", f"The Google sign-in expired ({e}). On the PC run: python apps_setup.py login google"))
                 creds = None
             else:
                 _save(creds, token_file)
                 return creds
         if not interactive:
-            raise AppError("Google účet není připojený. Spusť na PC: python apps_setup.py login google")
+            raise AppError(tr("Google účet není připojený. Spusť na PC: python apps_setup.py login google", "The Google account is not connected. On the PC run: python apps_setup.py login google"))
         if not os.path.exists(client_file):
-            raise AppError(f"Chybí soubor OAuth klienta Googlu: {client_file} (návod v README).")
+            raise AppError(tr(f"Chybí soubor OAuth klienta Googlu: {client_file} (návod v README).", f"The Google OAuth client file is missing: {client_file} (see the README)."))
         from google_auth_oauthlib.flow import InstalledAppFlow
         flow = InstalledAppFlow.from_client_secrets_file(client_file, SCOPES)
         creds = flow.run_local_server(port=0, prompt="consent")

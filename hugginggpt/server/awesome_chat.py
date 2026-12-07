@@ -173,7 +173,8 @@ response_results_prompt = config["prompt"]["response_results"]
 
 parse_task_tprompt = config["tprompt"]["parse_task"]
 # App connectors (music, calendar, e-mail, Microsoft 365, Google Workspace, opening apps): see apps/.
-APPS = app_connectors.AppHub(config["apps"], logger) if (config.get("apps") or {}).get("enabled") else None
+# Language of the apps' replies: `apps.language`, else the top-level `language` (cs by default, or en).
+APPS = app_connectors.AppHub({"language": config.get("language", "cs"), **config["apps"]}, logger) if (config.get("apps") or {}).get("enabled") else None
 if APPS is not None:
     parse_task_tprompt += APPS.planner_note()
     _demos = json.loads(parse_task_demos_or_presteps)
@@ -1119,7 +1120,7 @@ def app_llm(api_key, api_type, api_endpoint):
         answer = send_request(data)
         if isinstance(answer, dict):
             message = answer["error"]["message"] if isinstance(answer.get("error"), dict) else str(answer)
-            raise app_connectors.AppError(f"Jazykový model neodpověděl: {message}")
+            raise app_connectors.AppError(app_connectors.tr(f"Jazykový model neodpověděl: {message}", f"The language model did not answer: {message}"))
         return answer
     return ask
 
@@ -1135,7 +1136,7 @@ def app_answer(results):
     lines = []
     for _, r in sorted(results.items()):
         out = r["inference result"]
-        lines.append(out.get("generated text") or (f"Nepodařilo se: {out['error']}" if "error" in out else json.dumps(out, ensure_ascii=False)))
+        lines.append(out.get("generated text") or (app_connectors.tr("Nepodařilo se: ", "Failed: ") + out["error"] if "error" in out else json.dumps(out, ensure_ascii=False)))
     return "\n\n".join(lines)
 
 def run_task(input, command, results, api_key, api_type, api_endpoint):
@@ -1331,7 +1332,7 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     if APPS is not None and isinstance(input, str):
         quick = APPS.quick(input)  # "další", "pauza", ... without any LLM call
         if quick is not None:
-            message = quick.get("generated text") or f"Nepodařilo se: {quick.get('error')}"
+            message = quick.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(quick.get("error"))
             record_case(success="error" not in quick, **{"input": input, "task": "music-control (quick)", "response": message, "op": "app"})
             return {"message": message}
 

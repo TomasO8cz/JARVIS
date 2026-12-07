@@ -12,7 +12,7 @@ import json
 import re
 import unicodedata
 
-from .common import AppError, ask_json
+from .common import AppError, ask_json, language, tr
 
 FIELDS = ("title", "date", "start", "end", "end_date", "location", "description", "duration")
 
@@ -36,8 +36,9 @@ def fold(text):
 
 
 # --- cell parsing ---------------------------------------------------------------------
-def parse_day(value, today):
-    """A date from a cell, or None. Day-first (Czech) order for text like 1.2.2027."""
+def parse_day(value, today, month_first=False):
+    """A date from a cell, or None. Dots are always day-first (Czech 1.2.2027 = 1 February);
+    slashes are day-first too unless `month_first` (US 2/1/2027 = 1 February)."""
     if isinstance(value, dt.datetime):
         return value.date()
     if isinstance(value, dt.date):
@@ -52,11 +53,13 @@ def parse_day(value, today):
     if m:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
     else:
-        m = re.match(r"^(\d{1,2})\s*[./]\s*(\d{1,2})\s*[./]?\s*(\d{2,4})?(?!\d)", text)
+        m = re.match(r"^(\d{1,2})\s*([./])\s*(\d{1,2})\s*[./]?\s*(\d{2,4})?(?!\d)", text)
         if not m:
             return None
-        d, mo = int(m.group(1)), int(m.group(2))
-        y = int(m.group(3)) if m.group(3) else None
+        d, mo = int(m.group(1)), int(m.group(3))
+        if m.group(2) == "/" and month_first:
+            d, mo = mo, d
+        y = int(m.group(4)) if m.group(4) else None
         if y is not None and y < 100:
             y += 2000
     try:
@@ -69,6 +72,20 @@ def parse_day(value, today):
         return dt.date(y, mo, d)
     except ValueError:
         return None
+
+
+def slash_dates_month_first(values):
+    """Whether dates like 3/4/2027 in this column are month/day (US) or day/month: decided by
+    a value that only fits one way (13/4 or 4/13); otherwise by the language (en = US order)."""
+    for value in values:
+        m = re.match(r"^\s*(\d{1,2})\s*/\s*(\d{1,2})", str(value or ""))
+        if m:
+            first, second = int(m.group(1)), int(m.group(2))
+            if first > 12:
+                return False
+            if second > 12:
+                return True
+    return language() == "en"
 
 
 TIME_RE = re.compile(r"(\d{1,2})(?:\s*[:.]\s*(\d{2}))?\s*(?:h|hod|hodin)?")
@@ -180,7 +197,7 @@ def ask_columns(rows, llm, instructions=""):
         user += "\n\nUser's instructions: " + instructions
     answer = ask_json(llm, MAPPING_SYSTEM, user)
     if not isinstance(answer, dict):
-        raise AppError("Nepodařilo se zjistit, co je ve kterém sloupci tabulky.")
+        raise AppError(tr("Nepodařilo se zjistit, co je ve kterém sloupci tabulky.", "I couldn't work out what each column of the table holds."))
     if answer.get("no_events"):
         return None
     width = max(len(r) for r in rows)
@@ -189,7 +206,7 @@ def ask_columns(rows, llm, instructions=""):
         if value is None or value == "":
             return None
         if not isinstance(value, int) or not 0 <= value < width:
-            raise AppError(f"Model označil neexistující sloupec {value}.")
+            raise AppError(tr(f"Model označil neexistující sloupec {value}.", f"The model named a column that does not exist: {value}."))
         return value
 
     mapping = {"header_row": answer.get("header_row"), "first_data_row": answer.get("first_data_row")}
@@ -199,7 +216,7 @@ def ask_columns(rows, llm, instructions=""):
         value = answer.get(field) or []
         mapping[field] = [column(v) for v in (value if isinstance(value, list) else [value]) if column(v) is not None]
     if mapping["date"] is None or not mapping["title"]:
-        raise AppError("V tabulce jsem nenašel sloupec s datem nebo s názvem události.")
+        raise AppError(tr("V tabulce jsem nenašel sloupec s datem nebo s názvem události.", "The table has no column with a date or with an event title."))
     for key in ("title_prefix", "default_start", "default_duration_minutes"):
         if answer.get(key):
             mapping[key] = answer[key]
@@ -214,6 +231,7 @@ def rows_to_events(rows, mapping, tz, today, default_minutes=60):
     if first is None:
         first = (mapping["header_row"] + 1) if mapping.get("header_row") is not None else 0
     default_start = parse_time(mapping["default_start"]) if mapping.get("default_start") else None
+    month_first = slash_dates_month_first([r[mapping["date"]] for r in rows[first:] if mapping["date"] < len(r)])
     default_minutes = int(mapping.get("default_duration_minutes") or default_minutes)
 
     def get(row, field):
@@ -226,19 +244,19 @@ def rows_to_events(rows, mapping, tz, today, default_minutes=60):
         raw_date = get(row, "date")
         if not title and raw_date in (None, ""):
             continue
-        day = parse_day(raw_date, today)
+        day = parse_day(raw_date, today, month_first)
         if day is None:
-            skipped.append((number, f"nečitelné datum „{cell_text(raw_date)}“"))
+            skipped.append((number, tr(f"nečitelné datum „{cell_text(raw_date)}“", f"unreadable date \"{cell_text(raw_date)}\"")))
             continue
         if not title:
-            skipped.append((number, "chybí název"))
+            skipped.append((number, tr("chybí název", "no title")))
             continue
         if mapping.get("title_prefix"):
             title = f"{mapping['title_prefix']} {title}".strip()
         raw_start = get(row, "start")
         start_time, range_end = parse_time_range(raw_start)
         if raw_start not in (None, "") and start_time is None:
-            skipped.append((number, f"nečitelný čas „{cell_text(raw_start)}“"))
+            skipped.append((number, tr(f"nečitelný čas „{cell_text(raw_start)}“", f"unreadable time \"{cell_text(raw_start)}\"")))
             continue
         if start_time is None and isinstance(raw_date, dt.datetime) and raw_date.time() != dt.time(0):
             start_time = raw_date.time()
@@ -246,15 +264,15 @@ def rows_to_events(rows, mapping, tz, today, default_minutes=60):
         raw_end = get(row, "end")
         end_time = parse_time(raw_end) if raw_end not in (None, "") else range_end
         if raw_end not in (None, "") and end_time is None:
-            skipped.append((number, f"nečitelný čas konce „{cell_text(raw_end)}“"))
+            skipped.append((number, tr(f"nečitelný čas konce „{cell_text(raw_end)}“", f"unreadable end time \"{cell_text(raw_end)}\"")))
             continue
-        end_day = parse_day(get(row, "end_date"), today) if get(row, "end_date") not in (None, "") else None
+        end_day = parse_day(get(row, "end_date"), today, month_first) if get(row, "end_date") not in (None, "") else None
         duration = parse_duration(get(row, "duration")) if get(row, "duration") not in (None, "") else None
 
         if start_time is None:  # all-day event; end is exclusive
             last = end_day or day
             if last < day:
-                skipped.append((number, "konec je před začátkem"))
+                skipped.append((number, tr("konec je před začátkem", "ends before it starts")))
                 continue
             start = dt.datetime.combine(day, dt.time(0), tz)
             end = dt.datetime.combine(last + dt.timedelta(days=1), dt.time(0), tz)
@@ -268,7 +286,7 @@ def rows_to_events(rows, mapping, tz, today, default_minutes=60):
             else:
                 end = start + dt.timedelta(minutes=duration or default_minutes)
             if end <= start:
-                skipped.append((number, "konec je před začátkem"))
+                skipped.append((number, tr("konec je před začátkem", "ends before it starts")))
                 continue
             all_day = False
         description = " | ".join(cell_text(row[c]) for c in mapping.get("description") or [] if c < len(row) and cell_text(row[c]))

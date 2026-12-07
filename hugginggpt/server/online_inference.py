@@ -8,8 +8,8 @@ out the large models), or the local model fails, the task runs online instead:
   already set up for the controller. Called from awesome_chat.py, which owns the client.
 - `edge_tts`: text-to-speech with Microsoft Edge's online voices. Free, no key.
 - `huggingface`: Hugging Face Inference Providers with the HuggingFace token from the
-  config. This needs Inference Providers credit on the Hugging Face account; without
-  credit the request fails with HTTP 402 and the task reports an error.
+  config. This is paid (Inference Providers credit on the Hugging Face account), so it
+  only runs with `online.allow_paid: true`.
 
 Each result uses the same keys as local inference ("generated image", "generated audio",
 "generated video", "generated text"), so the rest of JARVIS does not see a difference.
@@ -68,11 +68,15 @@ def read_resource(path_or_url):
         return f.read()
 
 
-def edge_tts_speech(text, settings):
+def edge_tts_speech(text, settings, language="cs"):
     import edge_tts
     voice = settings.get("voice")
     if not voice:
-        voice = settings.get("voice_cs", "cs-CZ-VlastaNeural") if CZECH_LETTERS.search(text) else settings.get("voice_default", "en-US-EmmaMultilingualNeural")
+        # Czech voice for Czech text; with language cs also for text without Czech letters
+        # unless it is clearly English. Otherwise the multilingual voice.
+        looks_english = re.search(r"\b(the|and|is|are|you|of|with)\b", text, re.IGNORECASE)
+        is_czech = CZECH_LETTERS.search(text) or (language == "cs" and not looks_english)
+        voice = settings.get("voice_cs", "cs-CZ-VlastaNeural") if is_czech else settings.get("voice_default", "en-US-EmmaMultilingualNeural")
     name = new_name()
     path = f"public/audios/{name}.mp3"
     asyncio.run(edge_tts.Communicate(text, voice).save(path))

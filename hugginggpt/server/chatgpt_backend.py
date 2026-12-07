@@ -62,8 +62,9 @@ def _render(content, folder, images):
     return "\n".join(parts)
 
 
-def complete(system, messages, settings, timeout=300):
+def complete(system, messages, settings, timeout=None):
     """Send one request through `codex exec`. Returns the reply text."""
+    timeout = timeout or settings.get("timeout", 180)
     codex = shutil.which("codex")
     if not codex:
         raise ChatGPTError("The Codex CLI (`codex`) is not installed or not on PATH.", unavailable=True)
@@ -81,7 +82,7 @@ def complete(system, messages, settings, timeout=300):
         if settings.get("model"):
             command += ["--model", settings["model"]]
         for image in images:
-            command += ["--image", image]
+            command.append(f"--image={image}")  # = form: --image takes several values and would swallow "-"
         command.append("-")  # prompt from stdin
         try:
             run = subprocess.run(command, input=prompt, capture_output=True, text=True, encoding="utf-8",

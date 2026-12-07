@@ -6,7 +6,7 @@ import { hugginggpt } from "@/api/hugginggpt";
 import { chatgpt } from "@/api/chatgpt";
 import Loading from "@/components/Loading.vue";
 import promptCollection from "@/prompt";
-import { HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY } from "@/config";
+import { HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY, TEXTS } from "@/config";
 
 let isChatgpt = ref(false);
 let isTalking = ref(false);
@@ -248,7 +248,7 @@ const switchChatGPT = () => {
 
 function saveConfig(apiKey: string) {
   if (CHAT_GPT_NEEDS_KEY && (apiKey.slice(0, 3) !== "sk-" || apiKey.length !== 51)) {
-    alert("Illegal API Key");
+    alert(TEXTS.illegalKey);
     return false;
   }
   localStorage.setItem("apiKey", apiKey);
@@ -375,7 +375,7 @@ watch(messageListMM, () => nextTick(() => {
           style="resize:none"
           class="input"
           type="text"
-          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : 'Input your message'"
+          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : TEXTS.inputPlaceholder"
           v-model="messageContent"
           @keydown.enter.prevent="isTalking || sendOrSave()"
         >
@@ -383,7 +383,7 @@ watch(messageListMM, () => nextTick(() => {
         <!-- <input
           class="input"
           type="text"
-          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : 'Input your message'"
+          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : TEXTS.inputPlaceholder"
           v-model="messageContent"
           @keydown.enter="isTalking || sendOrSave()"
         /> -->

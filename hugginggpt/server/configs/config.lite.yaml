@@ -24,6 +24,7 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
     min_reviews: 50 # ... over at least this many checks
     spot_check_rate: 0.1 # share of local answers Claude still checks once a stage is reliable
     dataset_dir: data/distill # Claude's answers and corrections, saved as fine-tuning data
+language: cs # language of JARVIS: cs (default) or en
 huggingface:
   token: REPLACE_WITH_YOUR_HUGGINGFACE_TOKEN_HERE # required: huggingface token @ https://huggingface.co/settings/tokens
 dev: false

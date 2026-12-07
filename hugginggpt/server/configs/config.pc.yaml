@@ -15,7 +15,7 @@
 #   of `local_deployment: full`) runs online instead, as long as the PC is connected.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
-language: cs # cs = Czech (default), en = English: the language JARVIS answers in
+language: cs # language of JARVIS: cs (default) or en
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
   # Claude Code and run `claude` once to sign in. For personal use on this PC only.
@@ -74,6 +74,7 @@ huggingface:
   token: REPLACE_WITH_YOUR_HUGGINGFACE_TOKEN_HERE # for online Hugging Face models; needs Inference Providers credit @ https://huggingface.co/settings/billing
 online: # run tasks without a local model online
   enabled: true
+  allow_paid: false # true allows paid services (Hugging Face Inference Providers credit); free ones (Claude, Edge TTS) always run
   # Services per task, tried in order: claude (images, OCR, documents, text tasks; uses the
   # Claude credentials above), edge_tts (free speech), huggingface (needs HF credit).
   # Defaults are in online_inference.py; entries here replace them.
@@ -141,7 +142,7 @@ num_candidate_models: 3 # shorter prompts for the 8k local context
 max_description_length: 100
 proxy: # optional: your proxy server "http://ip:port"
 http_listen:
-  host: 0.0.0.0 # if you use web as the client, please set `http://{LAN_IP_of_the_server}:{port}/` to `BASE_URL` of `web/src/config/index.ts`.
+  host: 127.0.0.1 # only this PC; the iPhone connector (remote/) reaches JARVIS from here
   port: 8004
 local_inference_endpoint:
   host: localhost

@@ -67,6 +67,20 @@ def resolve_base(config_path):
     return config["local"]["model"]
 
 
+def wait_while_gaming():
+    """Training takes the whole GPU, so it does not start while Jarvis' game mode is on
+    (modes/signal.py). A training already running is paused by game mode and resumed after."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        from modes.signal import game_active
+    except ImportError:
+        return
+    if game_active():
+        print("game mode is on: training waits until the game ends")
+        while game_active():
+            time.sleep(60)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default="configs/config.pc.yaml")
@@ -101,6 +115,7 @@ def main():
         print(f"training set written to {DISTILL}/train_preview.jsonl")
         return 0
 
+    wait_while_gaming()
     from unsloth import FastLanguageModel  # imported here: only needed for training
     from datasets import Dataset
     from trl import SFTConfig, SFTTrainer

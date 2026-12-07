@@ -1,4 +1,5 @@
 import base64
+import sys
 import copy
 from io import BytesIO
 import io
@@ -33,6 +34,7 @@ import online_inference
 import apps as app_connectors
 import modes as jarvis_modes
 import comms as jarvis_comms
+import pc_control
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", type=str, default="configs/config.default.yaml")
@@ -195,6 +197,25 @@ if APPS is not None:
     parse_task_tprompt += APPS.planner_note()
     _demos = json.loads(parse_task_demos_or_presteps)
     parse_task_demos_or_presteps = json.dumps(_demos + APPS.planner_demos(), ensure_ascii=False)
+# Control of the PC itself (files, programs, settings, screen, commands), with safety rules: see pc_control/.
+PC = pc_control.PCControl({"language": config.get("language", "cs"),
+                           "ollama_url": (config.get("local") or {}).get("endpoint"), **config["pc_control"]}, logger,
+                          os.path.dirname(os.path.abspath(__file__))) if (config.get("pc_control") or {}).get("enabled") else None
+
+def _pc_notify(title, text, priority="default"):
+    """Performance alerts: through the modes' notifications (PC toast or iPhone, by the current mode)
+    when they are on, else a Windows notification and the log."""
+    modes = globals().get("MODES")
+    if modes is not None and hasattr(modes, "notify"):
+        return modes.notify("system", title, text, priority)
+    logger.warning(f"{title}: {text}")
+    return pc_control.toast(title, text)
+
+if PC is not None:
+    # Game mode is read from the shared signal data/modes/game_mode.json (written by the modes).
+    PC.monitor.notify = _pc_notify
+    parse_task_tprompt += PC.planner_note()
+    parse_task_demos_or_presteps = json.dumps(json.loads(parse_task_demos_or_presteps) + PC.planner_demos(), ensure_ascii=False)
 
 def _mode_calendar_source():
     """Events for the calendar-driven modes (e.g. work shifts), from the connected calendars."""
@@ -399,7 +420,13 @@ DEFAULT_STAGE_BACKENDS = {
     "response_results": "claude",  # the final answer the user reads
     "chitchat": "local",           # plain conversation stays on the PC
     "app_command": "claude",       # turning a request for an app into a command that changes things
+    "pc_command": "claude",        # turning a request into steps on the PC (files, programs, settings)
 }
+# Stages where Claude checks every answer of the local model or ChatGPT, whatever the learning
+# settings say: these answers change things on the PC.
+ALWAYS_REVIEW_STAGES = {"pc_command"}
+# Which backend answered the last request in this thread and whether Claude wrote or checked it.
+ROUTE_INFO = threading.local()
 BACKEND_COOLDOWN_SECONDS = 300
 _backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
 
@@ -597,8 +624,9 @@ def outage_mark(stage, reviewer, answer):
 def review_local_answer(stage, data, answer, api_key, backend="local"):
     """The leading model (Claude or ChatGPT) checks an answer of another model. Returns the answer to use."""
     stats_key = stage if backend == "local" else f"{backend}:{stage}"
+    ROUTE_INFO.verified = False
     # Large requests are reviewed too: the budget decides whether Claude can afford it.
-    if PRIMARY_PROVIDER == "local" or not LEARNING.should_review(stats_key):
+    if PRIMARY_PROVIDER == "local" or (stage not in ALWAYS_REVIEW_STAGES and not LEARNING.should_review(stats_key)):
         return answer
     review = dict(data)
     review["messages"] = list(data["messages"]) + [{"role": "user", "content": REVIEW_INSTRUCTION.format(answer=answer)}]
@@ -617,6 +645,7 @@ def review_local_answer(stage, data, answer, api_key, backend="local"):
         retry_at = verdict.pop("retry_at", None)
         if verdict.pop("unavailable", False):
             mark_backend_down(reviewer, verdict["error"]["message"], retry_at)
+    ROUTE_INFO.verified = reviewer == LEAD  # the leading model approved it or wrote the corrected answer
     if verdict.strip().strip(".").upper() == "APPROVED":
         if reviewer == LEAD:  # the local model learns only from the leading model's checks
             LEARNING.record_review(stats_key, approved=True)
@@ -706,6 +735,7 @@ def with_advice(data, advice):
 
 def route_request(data, api_key):
     stage = data.pop("stage", "chitchat")
+    ROUTE_INFO.backend, ROUTE_INFO.verified = None, False
     result = None
     for backend in choose_backends(stage, data):
         if not backend_enabled(backend):
@@ -721,6 +751,8 @@ def route_request(data, api_key):
             result = send_local_request(with_advice(with_examples(stage, data), get_advice(stage, data, api_key)))
         if not isinstance(result, dict):
             logger.info(f"stage {stage} answered by {backend}")
+            ROUTE_INFO.backend = backend
+            ROUTE_INFO.verified = backend == LEAD
             if backend == LEAD:
                 LEARNING.save_example(stage, data["messages"], result, backend)
             else:
@@ -1461,6 +1493,51 @@ def app_llm(api_key, api_type, api_endpoint):
         return answer
     return ask
 
+def pc_llm(api_key, api_type, api_endpoint):
+    """LLM for PC control (stage `pc_command`). After each call `ask.verified` says whether Claude
+    wrote or checked the steps; if not, PC control asks Tomáš before changing anything."""
+    def ask(system, user):
+        data = {"model": LLM, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "temperature": 0, "api_key": api_key, "api_type": api_type, "api_endpoint": api_endpoint, "stage": "pc_command"}
+        ROUTE_INFO.verified = False
+        answer = send_request(data)
+        if isinstance(answer, dict):
+            message = answer["error"]["message"] if isinstance(answer.get("error"), dict) else str(answer)
+            raise app_connectors.AppError(app_connectors.tr(f"Jazykový model neodpověděl: {message}", f"The language model did not answer: {message}"))
+        ask.verified = bool(getattr(ROUTE_INFO, "verified", False)) if api_type == "auto" else api_type == "anthropic"
+        return answer
+    ask.verified = False
+    return ask
+
+def pc_vision(api_key):
+    """Claude with a screenshot: (system, text, image path) -> text. Only Claude looks at the screen."""
+    def look(system, text, image_path):
+        if not is_backend_available("claude"):
+            raise app_connectors.AppError(app_connectors.tr("Claude teď není k dispozici, obrazovku bez něj neovládám.",
+                                                            "Claude is not available now; I don't operate the screen without it."))
+        if BUDGET is not None and not BUDGET.allow("primary"):
+            raise app_connectors.AppError(app_connectors.tr("Claude má pro teď vyčerpaný týdenní rozpočet, obrazovku teď neovládám.",
+                                                            "Claude's budget for now is used up; I don't operate the screen now."))
+        with open(image_path, "rb") as f:
+            image = base64.b64encode(f.read()).decode()
+        data = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image}},
+            {"type": "text", "text": text}]}]}
+        answer = send_anthropic_request(data, api_key)
+        if isinstance(answer, dict):
+            retry_at = answer.pop("retry_at", None)
+            if answer.pop("unavailable", False):
+                mark_backend_down("claude", answer["error"]["message"], retry_at)
+            raise app_connectors.AppError(app_connectors.tr("Claude neodpověděl: ", "Claude did not answer: ") + answer["error"]["message"])
+        return answer
+    return look
+
+def run_pc_task(command, results, api_key, api_type, api_endpoint):
+    text = command["args"].get("text", "")
+    result = PC.run(text, pc_llm(api_key, api_type, api_endpoint), pc_vision(api_key))
+    results[command["id"]] = collect_result(command, {"id": "pc-control", "reason": "Control of this PC."}, result)
+    return "error" not in result
+
 def run_app_task(command, results, api_key, api_type, api_endpoint):
     task = command["task"]
     text = command["args"].get("text", "")
@@ -1560,6 +1637,8 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
         result = MODES.run(args.get("text", ""), app_llm(api_key, api_type, api_endpoint))
         results[id] = collect_result(command, {"id": "jarvis-mode", "reason": "JARVIS modes."}, result)
         return "error" not in result
+    if PC is not None and task == pc_control.TASK:
+        return run_pc_task(command, results, api_key, api_type, api_endpoint)
 
     if task.endswith("-text-to-image") or task.endswith("-control"):
         if inference_mode != "huggingface":
@@ -1706,6 +1785,13 @@ def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning
     logger.info("*"*80)
     logger.info(f"input: {input}")
 
+    if PC is not None and isinstance(input, str):
+        # "ano 1234" (confirm), "ne", "vrať to" (undo), "stop", "co jsi dělal" without planning
+        quick = PC.quick(input, pc_vision(api_key))
+        if quick is not None:
+            record_case(success=True, **{"input": input, "task": "pc-control (quick)", "response": quick["generated text"], "op": "pc"})
+            return {"message": quick["generated text"]}
+
     if MODES is not None and isinstance(input, str):
         quick = MODES.quick(input)  # "herní režim", "jsem ve škole do 14:30", "tohle je hra" without any LLM call
         if quick is not None:
@@ -1801,9 +1887,13 @@ def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning
     if return_results:
         return results
 
-    direct_tasks = set(APPS.tasks if APPS is not None and config["apps"].get("direct_answers", True) else []) | (
+    direct_tasks = set(APPS.tasks if APPS is not None else []) | ({pc_control.TASK} if PC is not None else set()) | (
         {jarvis_modes.TASK} if MODES is not None else set())
-    if results and all(r["task"]["task"] in direct_tasks for r in results.values()):
+    # PC results are always passed on word for word when they hold a confirmation code.
+    pc_waits = PC is not None and any(r["task"]["task"] == pc_control.TASK and r["inference result"].get("waiting")
+                                      for r in results.values())
+    if results and (pc_waits or ((config.get("apps") or {}).get("direct_answers", True) and all(
+            r["task"]["task"] in direct_tasks for r in results.values()))):
         response = app_answer(results)
         record_case(success=True, **{"input": input, "task": task_str, "results": results, "response": response, "during": time.time() - start, "op": "app"})
         return {"message": response}
@@ -1949,6 +2039,8 @@ def server():
 if __name__ == "__main__":
     if MODES is not None and args.mode in ["server", "cli"]:
         MODES.start()  # watches for games, the schedule and work shifts
+    if PC is not None and args.mode in ["server", "cli"] and sys.platform == "win32":
+        PC.monitor.start()  # performance monitor (pc_control.monitor)
     if APPS is not None and args.mode in ["server", "cli"]:
         # e.g. the e-mail watcher that makes calendar events from new spreadsheets (if enabled)
         APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT),

@@ -31,6 +31,8 @@ profile: # Jarvis learns your preferences and habits from conversations (the loc
   file: data/profile.json # everything it learned; you can read, edit or delete it. Say "zapomeň, že ..." to remove a fact
   max_facts: 60
   min_habit_count: 3 # a topic counts as a habit after this many requests at that time of day
+  memory: true # keep every conversation (data/memory.jsonl) and recall related ones
+  lessons: true # learn lessons from mistakes and follow them
 primary_provider: auto # who leads: auto (from subscriptions), claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
@@ -202,8 +204,78 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
     power_plan: high # high, ultimate (if you enabled it), keep, or a powercfg GUID; the old plan comes back after
     game_priority: high # normal, above_normal or high (never realtime)
     lower_priority: [ollama.exe, "ollama app.exe"] # JARVIS itself and models_server.py always get below normal
-    close_apps: [] # closed politely like clicking X, e.g. [OneDrive.exe]; system processes are never closed
-    reopen_closed_apps: true
+    apply_delay_seconds: 5 # the shared signal goes out first, so PC control's monitor can step back before these changes
+    minimize_other_windows: true # browsers, chat and other windows go to the taskbar (nothing is closed)
+    # Saved and closed for the game. Word/Excel/PowerPoint save every open document first (a new one goes to
+    # Documents\Jarvis\Uloženo před hrou) and close only when all are saved; other apps close like clicking X,
+    # and one with unsaved work stays open. restore: ask (offer after the game: "obnov"), auto, or never.
+    close_apps:
+      - {name: WINWORD.EXE, restore: ask}
+      - {name: EXCEL.EXE, restore: ask}
+      - {name: POWERPNT.EXE, restore: ask}
+    # - {name: OneDrive.exe, restore: auto}
+    close_wait_seconds: 10
+    save_folder: # empty = Documents\Jarvis\Uloženo před hrou
+    # Paused (not closed) for the whole game and resumed after: process names or a part of the
+    # command line. LoRA training (finetune/train_lora.py) by default; add e.g. "backup.exe".
+    suspend_while_gaming: [train_lora.py]
+    stop_services_while_gaming: [] # Windows services, e.g. [WSearch]; needs JARVIS run as administrator, started again after
+    # Other parts of JARVIS (models_server.py, train_lora.py, PC control) read the shared signal
+    # data/modes/game_mode.json (modes/signal.py) and keep the GPU free while it says game_active.
+pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, screen, commands (see PC_NAVOD.md / PC_GUIDE.md)
+  enabled: true
+  # standard = decides on its own whatever can be undone ("vrať to") and asks only before steps that
+  #   cannot be undone (delete, close a program, shutdown, install, commands that change things,
+  #   send/pay/buy/sign in apps); read_only = only looks; careful = asks before every change;
+  # full = like standard, and also ignores ask_outside_allowed_folders.
+  # Forbidden steps (Windows and program folders, disk formatting, ...) never run at any level.
+  permission_level: standard
+  # full = complete access to Windows: system folders, HKLM registry, services, drivers, power and GPU limits
+  #   (a restore point is made before such a change; deep or irreversible ones still ask; start Jarvis as
+  #   administrator once with start_jarvis_admin.ps1). standard = those stay off limits.
+  system_access: full
+  data_dir: data/pc # log of actions (actions.jsonl), undo history, JARVIS' trash; never commit this folder
+  always_confirm: [] # actions that always ask first, e.g. [move, organize_folder, ui_task]
+  never_confirm: [] # only for permission_level careful: low-risk actions that do not ask, e.g. [set_volume]
+  confirmation:
+    timeout_minutes: 10 # "ano <kód>" must come within this time
+    max_attempts: 3 # three wrong codes cancel everything that waits
+    code_digits: 4
+  files:
+    allowed_folders: [] # your folders; empty = your user folder (C:\Users\<you>)
+    ask_outside_allowed_folders: false # true = also ask before changing files outside allowed_folders
+    protected_folders: [] # more folders JARVIS never changes (Windows, Program Files and JARVIS itself always are)
+    private_folders: [] # more folders whose files JARVIS reads only after asking (.ssh, browser profiles... always are)
+    bulk_confirm_count: 0 # >0 = sorting/moving more files than this asks first (0 = never; it can be undone)
+    trash_max_mb: 2048 # deleted files up to this size go to JARVIS' trash (undo works); bigger ones to the Recycle Bin
+    trash_days: 30 # JARVIS' trash is emptied after this many days
+  commands:
+    enabled: true # PowerShell/cmd commands; read-only ones run, others ask first, dangerous ones never run
+    timeout_seconds: 120
+  monitor: # watches performance and keeps the PC stable (see PC_NAVOD.md); in game mode the game always wins
+    enabled: true
+    interval_seconds: 15
+    sustain_seconds: 120 # how long a value must stay bad before Jarvis acts
+    recover_seconds: 600 # how long it must be fine before temporary changes are put back
+    auto_actions: true # false = only notify, never change anything
+    cpu_process_percent: 50 # a background program using this share of the CPU gets a lower priority
+    cpu_process_percent_game: 20 # ... during game mode
+    ram_percent: 90
+    vram_percent: 95
+    gpu_temp: 83 # °C: unload the local model, then Balanced plan and a lower GPU power limit (not during games)
+    gpu_temp_critical: 90
+    gpu_power_limit_percent: 85 # of the card's default power limit, while it is hot
+    cpu_temp: 90 # °C; CPU temperature needs LibreHardwareMonitor running (free)
+    disk_free_percent: 10
+    disk_free_gb: 15
+    hung_seconds: 60 # a frozen app: Jarvis asks whether to close it
+    alert_cooldown_minutes: 30
+    ignore_processes: [] # e.g. [obs64.exe, HandBrake.exe]
+  screen: # operating any app by looking at the screen (Claude with screenshots)
+    enabled: true
+    max_steps: 15 # mouse/keyboard steps per task (each one is a Claude request with a screenshot)
+    max_image_width: 1280 # screenshots are scaled down to this width to save Claude usage
+    settle_seconds: 0.8 # wait after each step so the app can redraw
 comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up with: python comms_setup.py telegram|call
   enabled: true
   owner_name: Tomáši # how the morning briefing greets you (vocative); empty = no name

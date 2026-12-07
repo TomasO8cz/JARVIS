@@ -41,6 +41,12 @@ class FakeSystem:
         self.toasts, self.closed, self.started, self.log = [], [], [], []
         self.foreground = None
         self.toast_fails = False
+        self.suspended = set()
+        self.unsaved = set()
+        self.office_files = {}
+        self.reopened = []
+        self.minimized_except = None
+        self.services = {}
 
     def add(self, pid, name, exe=None, cmdline=None):
         self.procs.append({"pid": pid, "name": name, "exe": exe or f"C:\\Apps\\{name}", "cmdline": cmdline or [name]})
@@ -61,10 +67,43 @@ class FakeSystem:
         self.log.append(("priority", pid, level))
         self.priorities[pid] = level
 
+    def suspend(self, pid):
+        self.log.append(("suspend", pid))
+        self.suspended.add(pid)
+
+    def resume(self, pid):
+        self.log.append(("resume", pid))
+        self.suspended.discard(pid)
+
+    def service_running(self, name):
+        return self.services.get(name)
+
+    def stop_service(self, name):
+        self.log.append(("stop", name))
+        self.services[name] = False
+
+    def start_service(self, name):
+        self.log.append(("start", name))
+        self.services[name] = True
+
     def close_app(self, name):
         self.closed.append(name)
         self.kill(name)
         return True
+
+    def save_and_close(self, proc, save_folder=None, wait_seconds=10):
+        if proc["name"] in self.unsaved:
+            return {"closed": False, "files": [], "problem": "unsaved"}
+        self.closed.append(proc["name"])
+        self.kill(proc["name"])
+        return {"closed": True, "files": self.office_files.get(proc["name"], []), "problem": None}
+
+    def reopen(self, entry):
+        self.reopened.append(entry)
+
+    def minimize_windows(self, except_pids=()):
+        self.minimized_except = set(except_pids)
+        return 3
 
     def start(self, path):
         self.started.append(path)
@@ -125,8 +164,9 @@ class Clock:
 
 def manager(tmp, system=None, clock=None, settings=None, calendar_source=None, phone=True):
     clock = clock or Clock(at(2026, 12, 7, 16, 0))  # Monday afternoon
-    s = {"data_dir": tmp, "language": "cs", "game": {"games": ["hra.exe"], "power_plan": "high", "close_apps": [],
-                                                       "unload_local_llm": False}}
+    s = {"data_dir": tmp, "signal_file": os.path.join(tmp, "game_mode.json"), "language": "cs",
+         "game": {"games": ["hra.exe"], "power_plan": "high", "close_apps": [], "unload_local_llm": False,
+                  "apply_delay_seconds": 0}}
     for key, value in (settings or {}).items():
         if isinstance(value, dict) and isinstance(s.get(key), dict):
             s[key] = {**s[key], **value}
@@ -312,8 +352,8 @@ class OptimizerTests(unittest.TestCase):
         self.system.add(40, "explorer.exe")
         self.system.add(50, "python.exe", cmdline=["python", "models_server.py", "--config", "x"])
         self.game = {"pid": 10, "name": "hra.exe", "exe": r"C:\Apps\hra.exe", "started": 1}
-        self.settings = {"power_plan": "high", "game_priority": "high", "close_apps": ["OneDrive.exe", "explorer.exe", "svchost.exe"],
-                         "unload_local_llm": False}
+        self.settings = {"power_plan": "high", "game_priority": "high", "unload_local_llm": False,
+                         "close_apps": [{"name": "OneDrive.exe", "restore": "auto"}, "explorer.exe", "svchost.exe"]}
 
     def test_apply_and_restore(self):
         o = Optimizer(self.settings, self.system, self.journal, LOG)
@@ -332,8 +372,43 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(o.restore(), [])
         self.assertEqual(self.system.plan, BALANCED)
         self.assertEqual(self.system.priorities[20], "normal")
-        self.assertEqual(self.system.started, [r"C:\Users\T\AppData\Local\Microsoft\OneDrive\OneDrive.exe"])
+        self.assertEqual([e["exe"] for e in self.system.reopened], [r"C:\Users\T\AppData\Local\Microsoft\OneDrive\OneDrive.exe"])
+        self.assertEqual(self.system.minimized_except, {10})  # everything but the game to the taskbar
         self.assertFalse(os.path.exists(self.journal))
+
+    def test_save_close_keep_and_offer(self):
+        self.system.add(70, "WINWORD.EXE", r"C:\Office\WINWORD.EXE")
+        self.system.add(71, "notepad.exe", r"C:\Windows\notepad.exe")
+        self.system.add(72, "chrome.exe", r"C:\Chrome\chrome.exe")
+        self.system.office_files = {"WINWORD.EXE": [r"C:\Users\T\Documents\Referát.docx"]}
+        self.system.unsaved = {"notepad.exe"}
+        settings = {**self.settings, "close_apps": [{"name": "WINWORD.EXE"}, {"name": "notepad.exe"},
+                                                    {"name": "chrome.exe", "restore": "never"}]}
+        o = Optimizer(settings, self.system, self.journal, LOG)
+        notes = o.apply(self.game)
+        self.assertIn("closed:WINWORD.EXE,chrome.exe", notes)
+        self.assertIn("kept:notepad.exe", notes)  # it asks "Save?" so it stays open, nothing is lost
+        o.restore()
+        self.assertEqual(self.system.reopened, [])  # ask: offered, not opened
+        self.assertEqual([(e["name"], e["files"]) for e in o.offer], [("WINWORD.EXE", [r"C:\Users\T\Documents\Referát.docx"])])
+
+    def test_pause_training_and_services(self):
+        self.system.add(60, "python.exe", r"C:\Python\python.exe", ["python", "finetune/train_lora.py"])
+        self.system.add(61, "svchost.exe")
+        self.system.add(62, "backup.exe")
+        self.system.services = {"WSearch": True, "Spooler": False}
+        settings = {**self.settings, "close_apps": [], "suspend_while_gaming": ["train_lora.py", "backup.exe", "svchost.exe"],
+                    "stop_services_while_gaming": ["WSearch", "Spooler", "Missing"]}
+        o = Optimizer(settings, self.system, self.journal, LOG)
+        notes = o.apply(self.game)
+        self.assertEqual(self.system.suspended, {60, 62})  # never svchost, never the game
+        self.assertIn("paused:backup.exe,train_lora.py", notes)
+        self.assertIn("services:WSearch", notes)  # Spooler was not running, Missing does not exist
+        self.assertFalse(self.system.services["WSearch"])
+        o.restore()
+        self.assertEqual(self.system.suspended, set())
+        self.assertTrue(self.system.services["WSearch"])
+        self.assertFalse(self.system.services["Spooler"])
 
     def test_restore_after_crash_from_file(self):
         Optimizer(self.settings, self.system, self.journal, LOG).apply(self.game)
@@ -488,6 +563,7 @@ class ManagerTests(unittest.TestCase):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "config.pc.yaml"), encoding="utf-8") as f:
             config = yaml.safe_load(f)["modes"]
         config["data_dir"] = self.tmp
+        config["signal_file"] = os.path.join(self.tmp, "game_mode.json")
         clock = Clock(at(2026, 12, 7, 23, 30))
         m = ModeManager(config, LOG, system=FakeSystem(), now=clock, monotonic=clock.monotonic)
         m.phone = FakePhone()
@@ -565,6 +641,181 @@ class ManagerTests(unittest.TestCase):
     def test_bad_destination_in_config(self):
         with self.assertRaises(ValueError):
             manager(self.tmp, settings={"modes": {"school": {"notifications": {"email": "telefon"}}}})
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        set_language("cs")
+        self.tmp = tempfile.mkdtemp()
+
+    def test_offer_after_game_and_restore_command(self):
+        system = FakeSystem()
+        system.add(70, "WINWORD.EXE", r"C:\Office\WINWORD.EXE")
+        system.office_files = {"WINWORD.EXE": [r"C:\Docs\Referát.docx", r"C:\Docs\Úkol.docx"]}
+        m, clock = manager(self.tmp, system, settings={"game": {"close_apps": [{"name": "WINWORD.EXE"}]}})
+        m.tick()
+        system.add(10, "hra.exe")
+        m.tick()
+        self.assertIn("WINWORD.EXE", system.closed)
+        self.assertIn("uloženo a zavřeno: WINWORD.EXE", m.status_text())
+        self.assertIn("nabídnu obnovení", m.phone.sent[0][1])
+        self.assertIn("Nic čekajícího", m.quick("obnov")["error"])  # the offer comes after the game
+        system.kill("hra.exe")
+        m.tick()
+        clock.advance(seconds=20)
+        m.tick()
+        title, text = system.toasts[-1]  # normal mode: on the PC
+        self.assertEqual(title, "Jarvis: Hra skončila")
+        self.assertIn("WINWORD: Referát.docx, Úkol.docx", text)
+        r = m.quick("ano, obnov")
+        self.assertIn("Otevírám znovu: WINWORD", r["generated text"])
+        self.assertEqual(system.reopened[0]["files"], [r"C:\Docs\Referát.docx", r"C:\Docs\Úkol.docx"])
+        self.assertIn("Nic čekajícího", m.quick("obnov")["error"])
+
+    def test_dont_restore(self):
+        m, clock = manager(self.tmp)
+        m.state.put("modes", "offer", {"apps": [{"name": "chrome.exe", "exe": "c.exe"}], "at": "x"})
+        self.assertIn("nechávám to zavřené", m.quick("neobnovuj")["generated text"])
+        self.assertIsNone(m.state.get("modes", "offer"))
+
+    def test_signal_first_changes_after_delay(self):
+        system = FakeSystem()
+        m, clock = manager(self.tmp, system, settings={"game": {"apply_delay_seconds": 5}})
+        m.tick()
+        system.add(10, "hra.exe")
+        m.tick()
+        from modes.signal import game_active
+        self.assertTrue(game_active(m.signal_path))
+        self.assertEqual(system.plan, BALANCED)  # the monitor gets time to step back first
+        clock.advance(seconds=5)
+        m.tick()
+        self.assertEqual(system.plan, HIGH)
+        self.assertEqual(m.phone.sent[0][0], "Jarvis: herní režim zapnut")
+
+    def test_game_ends_before_delay(self):
+        system = FakeSystem()
+        m, clock = manager(self.tmp, system, settings={"game": {"apply_delay_seconds": 5, "exit_grace_seconds": 0}})
+        system.add(10, "hra.exe")
+        m.tick()
+        system.kill("hra.exe")
+        m.tick()
+        clock.advance(seconds=10)
+        m.tick()
+        self.assertEqual(m.current, "normal")
+        self.assertEqual(system.log, [])  # nothing was changed at all
+
+    def test_commands(self):
+        p = lambda t: commands.parse(t, ["normal", "game"], at(2026, 12, 7, 10))  # noqa: E731
+        self.assertEqual(p("obnov"), {"action": "restore_session"})
+        self.assertEqual(p("Ano, obnov to"), {"action": "restore_session"})
+        self.assertEqual(p("restore"), {"action": "restore_session"})
+        self.assertEqual(p("neobnovuj"), {"action": "discard_session"})
+        self.assertEqual(p("nech to zavřené"), {"action": "discard_session"})
+        self.assertNotEqual((p("obnov soubor z koše") or {}).get("action"), "restore_session")
+
+    def test_save_office_with_fake_com(self):
+        from modes import sessions
+
+        class Doc:
+            def __init__(self, name, path, saved=True, read_only=False):
+                self.Name, self.Path, self.Saved, self.ReadOnly = name, path, saved, read_only
+                self.FullName = os.path.join(path, name) if path else name
+                self.calls = []
+
+            def Save(self):
+                self.calls.append("save")
+                self.Saved = True
+
+            def SaveAs2(self, path):
+                self.calls.append(("saveas", path))
+                self.FullName, self.Path = path, os.path.dirname(path)
+
+        class Collection:
+            def __init__(self, docs):
+                self.docs = docs
+                self.Count = len(docs)
+
+            def Item(self, i):
+                return self.docs[i - 1]
+
+        class App:
+            def __init__(self, docs):
+                self.Documents = Collection(docs)
+                self.quit = False
+
+            def Quit(self):
+                self.quit = True
+
+        saved = Doc("Referát.docx", r"C:\Docs", saved=False)
+        new = Doc("Dokument1", "", saved=False)
+        app = App([saved, new])
+        fake = mock.MagicMock()
+        fake.client.GetActiveObject.return_value = app
+        with mock.patch.dict(sys.modules, {"comtypes": fake, "comtypes.client": fake.client}):
+            result = sessions.save_office("WINWORD.EXE", self.tmp)
+        self.assertTrue(result["closed"] and app.quit)
+        self.assertEqual(saved.calls, ["save"])
+        self.assertTrue(new.calls[0][1].startswith(os.path.join(self.tmp, "Dokument1 ")) and new.calls[0][1].endswith(".docx"))
+        self.assertEqual(len(result["files"]), 2)
+        # a read-only document with changes keeps Word open
+        app2 = App([Doc("Smlouva.docx", r"C:\Docs", saved=False, read_only=True)])
+        fake.client.GetActiveObject.return_value = app2
+        with mock.patch.dict(sys.modules, {"comtypes": fake, "comtypes.client": fake.client}):
+            result = sessions.save_office("WINWORD.EXE", self.tmp)
+        self.assertFalse(result["closed"] or app2.quit)
+        self.assertIn("read only", result["problem"])
+
+    def test_reopen(self):
+        from modes import sessions
+        started = []
+        sessions.reopen({"name": "chrome.exe", "exe": r"C:\Chrome\chrome.exe", "cmdline": ["chrome.exe"]},
+                        start=lambda args, shell_open=False: started.append(args))
+        existing = os.path.join(self.tmp, "poznamky.txt")
+        open(existing, "w").close()
+        sessions.reopen({"name": "notepad.exe", "exe": "notepad.exe", "cmdline": ["notepad.exe", existing, "--x"]},
+                        start=lambda args, shell_open=False: started.append(args))
+        sessions.reopen({"name": "WINWORD.EXE", "exe": "w.exe", "files": [existing, r"C:\gone.docx"]},
+                        start=lambda args, shell_open=False: started.append((args, shell_open)))
+        self.assertEqual(started, [[r"C:\Chrome\chrome.exe", "--restore-last-session"], ["notepad.exe", existing],
+                                   ([existing], True)])
+
+
+class SignalTests(unittest.TestCase):
+    def test_shared_signal(self):
+        from modes import signal
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "game_mode.json")
+            self.assertFalse(signal.game_active(path))
+            system = FakeSystem()
+            m, clock = manager(tmp, system, settings={"signal_file": path})
+            m.tick()
+            self.assertEqual(signal.read_signal(path)["mode"], "normal")
+            system.add(10, "hra.exe", r"C:\Games\hra.exe")
+            m.tick()
+            body = signal.read_signal(path)
+            self.assertTrue(body["game_active"])
+            self.assertEqual(body["game"], {"pid": 10, "name": "hra.exe", "exe": r"C:\Games\hra.exe"})
+            self.assertTrue(signal.game_active(path))
+            # a stale signal (server stopped) counts as off
+            body["updated"] = "2020-01-01T00:00:00+00:00"
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(body, f)
+            self.assertFalse(signal.game_active(path))
+            system.kill("hra.exe")
+            m.tick()
+            clock.advance(seconds=20)
+            m.tick()
+            self.assertFalse(signal.game_active(path))
+            self.assertEqual(signal.read_signal(path)["mode"], "normal")
+
+    def test_train_lora_waits_for_the_game(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "finetune"))
+        import train_lora
+        states = iter([True, True, False])
+        with mock.patch("modes.signal.game_active", side_effect=lambda *a: next(states)), \
+                mock.patch.object(train_lora.time, "sleep") as sleep:
+            train_lora.wait_while_gaming()
+        self.assertEqual(sleep.call_count, 1)
 
 
 class NtfyTests(unittest.TestCase):

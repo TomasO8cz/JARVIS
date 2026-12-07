@@ -1,8 +1,10 @@
 # Tuned for: Windows 11, AMD Ryzen 5 5600X/5600G, 16 GB RAM, GeForce RTX 4060 (8 GB VRAM).
 #
 # Limits of this PC and how this config handles them:
-# - 16 GB RAM: `local_deployment: standard` keeps the expert models in RAM (about 16 GB
-#   according to the README). `full` needs about 80 GB and does not fit.
+# - 16 GB RAM: all expert models are installed (`local_deployment: full`, about 30 GB on
+#   disk), but each one is loaded only when a task needs it (`lazy_loading`). At most
+#   `max_ram_gb` of them stay in RAM; the least recently used one is unloaded for a new
+#   one, and idle ones are unloaded after `idle_unload_minutes`.
 # - 8 GB VRAM: expert models are moved to the GPU only while they run. The local LLM
 #   (llama3.1:8b, about 5 GB in Q4) is unloaded from the GPU before an expert model runs
 #   (`free_vram_for_experts`), so the two never share the 8 GB.
@@ -11,12 +13,17 @@
 #     OLLAMA_FLASH_ATTENTION=1     less VRAM for the context
 #     OLLAMA_KV_CACHE_TYPE=q8_0    halves the VRAM of the context cache
 #     OLLAMA_MAX_LOADED_MODELS=1   never keep two LLMs on the GPU
-# - Online fallbacks (`online`): every task without a local model here (the big models
-#   of `local_deployment: full`) runs online instead, as long as the PC is connected.
+# - Online fallbacks (`online`): a task without a downloaded local model, or whose model
+#   fails to load or run, runs online instead, as long as the PC is connected.
+# - SSD and HDD: `models_dirs` lists model folders, searched in order. Put the models you
+#   use most (and Ollama's models) on the SSD and the rest on the HDD. First load of a
+#   model takes about 2 to 5 s from an NVMe SSD, 5 to 10 s from a SATA SSD and 20 to 40 s
+#   from an HDD; after that it stays in RAM until it is unloaded.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
 assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
 language: cs # language of JARVIS: cs (default) or en
+primary_provider: both # who leads: claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
   # Claude Code and run `claude` once to sign in. For personal use on this PC only.
@@ -37,7 +44,7 @@ local: # local OpenAI-compatible server (Ollama by default)
   context_length: 8192 # keep equal to OLLAMA_CONTEXT_LENGTH
   free_vram_for_experts: true # unload the LLM from the 8 GB GPU before an expert model runs
 chatgpt: # ChatGPT through the OpenAI Codex CLI with your ChatGPT plan (`codex login`)
-  enabled: true # if your plan cannot use Codex, JARVIS sets ChatGPT aside and goes on without it
+  enabled: true # used when primary_provider is not set; if your plan cannot use Codex, JARVIS sets ChatGPT aside and goes on without it
   model: # empty = Codex default for your plan
 routing: # Claude plans and answers, the local model does the repetitive and token-heavy work; remove this section to use Claude only
   mode: auto # auto, claude or local
@@ -241,7 +248,15 @@ log_file: logs/debug.log
 model: claude-opus-5-5 # used for token counting; the backends are set in `anthropic`, `local` and `routing`
 use_completion: false # Claude only supports chat
 inference_mode: local # expert models run locally; what is missing runs online (see `online`)
-local_deployment: standard # 16 GB RAM; full needs about 80 GB
+local_deployment: full # every expert model is installed and loaded only on demand (lazy_loading)
+models_dirs: # model folders, searched in order: fast drive first, e.g. [D:/jarvis-models, E:/jarvis-models]
+  - models
+lazy_loading:
+  enabled: true # false = load every downloaded model at start (needs far more RAM)
+  max_ram_gb: 6 # RAM for loaded expert models; the rest is for Windows, Ollama and the apps
+  idle_unload_minutes: 10 # unload a model nobody used for this long; 0 = keep until RAM is needed
+  min_free_ram_gb: 1.5 # also unload models when Windows has less free RAM than this
+  preload: [] # models to load at start, e.g. [openai/whisper-base]
 device: cuda:0 # RTX 4060
 num_candidate_models: 3 # shorter prompts for the 8k local context
 max_description_length: 100

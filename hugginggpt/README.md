@@ -94,15 +94,23 @@ conda activate jarvis
 conda install pytorch torchvision torchaudio pytorch-cuda=11.7 -c pytorch -c nvidia
 pip install -r requirements.txt
 
-# download models. Make sure that `git-lfs` is installed.
+# download models: only the files that are loaded (about 30 GB for the full tier, not 100+ GB)
 cd models
-bash download.sh # required when `inference_mode` is `local` or `hybrid`. 
+bash download.sh --tier full # Windows: .\download.ps1 --tier full; --dir D:/jarvis-models to pick a drive; --dry-run lists sizes
 
 # run server
 cd ..
 python models_server.py --config configs/config.default.yaml # required when `inference_mode` is `local` or `hybrid`
 python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
+
+#### Which AI leads: `primary_provider`
+
+`primary_provider` in the config picks the subscription that plans, writes the answers and checks the local model: `claude` (Claude Pro + local), `chatgpt` (ChatGPT through the Codex CLI + local, Claude not used), `both` (Claude leads, ChatGPT takes over and reviews when Claude is unavailable or out of its weekly budget) or `local` (offline, local model only).
+
+#### Expert models on demand
+
+With `lazy_loading` (in `configs/config.pc.yaml`), every expert model can be installed but none is loaded at start: a model is loaded when a task needs it, kept in RAM up to `max_ram_gb`, and unloaded when it is the least recently used one and room is needed, or after `idle_unload_minutes`. So `local_deployment: full` runs on 16 GB RAM and 8 GB VRAM. `models_dirs` can split the models over an SSD and an HDD (searched in order). `GET /loaded` on the model server shows what is in RAM. If a model is not downloaded or fails to load, the task runs online.
 
 #### Controller LLM: Claude + a local model
 

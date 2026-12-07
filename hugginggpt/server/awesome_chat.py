@@ -236,7 +236,7 @@ if (config.get("modes") or {}).get("enabled"):
     _local_endpoint = (config.get("local") or {}).get("endpoint") or ""
     MODES = jarvis_modes.ModeManager({
         "language": config.get("language", "cs"),
-        "assistant_name": config.get("assistant_name") or "Jarvis",
+        "assistant_name": config.get("assistant_name") or "ORION",
         "timezone": (config.get("apps") or {}).get("timezone") or "Europe/Prague",
         "ollama_url": _local_endpoint.rstrip("/").removesuffix("/v1"),  # Ollama's own API, to unload models for games
         **config["modes"]}, logger, calendar_source=_mode_calendar_source())

@@ -2,7 +2,7 @@
 
 Nothing is ever lost:
 - Word, Excel and PowerPoint are driven through their own COM interface: every open
-  document is saved (a new, never saved one goes to Documents\\Jarvis\\Uloženo před hrou),
+  document is saved (a new, never saved one goes to Documents\\<assistant name>\\Uloženo před hrou),
   and the app quits only when all of them were saved. A read-only or failed document
   keeps the app open.
 - Any other app is asked to close like clicking X (no force). If it has unsaved work it
@@ -26,8 +26,8 @@ RESTORE_SESSION_FLAG = {"chrome.exe": "--restore-last-session", "msedge.exe": "-
 SAFE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
 
-def default_save_folder():
-    return os.path.join(os.path.expanduser("~"), "Documents", "Jarvis", "Uloženo před hrou")
+def default_save_folder(assistant_name="ORION"):
+    return os.path.join(os.path.expanduser("~"), "Documents", assistant_name, "Uloženo před hrou")
 
 
 def _is_true(value):

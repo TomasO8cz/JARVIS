@@ -10,6 +10,7 @@ import time
 
 import requests
 
+from .sessions import default_save_folder
 from .system import POWER_PLANS, PRIORITIES, PROTECTED
 
 
@@ -329,7 +330,8 @@ class Optimizer:
             proc = running.get(str(rule["name"]).lower())
             if not proc or (game and proc["pid"] == game.get("pid")):
                 continue
-            result = self.system.save_and_close(proc, self.s.get("save_folder"), float(self.s.get("close_wait_seconds", 10)))
+            folder = self.s.get("save_folder") or default_save_folder(self.s.get("assistant_name") or "ORION")
+            result = self.system.save_and_close(proc, folder, float(self.s.get("close_wait_seconds", 10)))
             if result.get("closed"):
                 self._step("closed", name=proc["name"], exe=proc["exe"], cmdline=proc.get("cmdline") or [],
                            files=result.get("files") or [], restore=str(rule.get("restore", "ask")))

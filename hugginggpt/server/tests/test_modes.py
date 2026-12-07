@@ -471,12 +471,12 @@ class ManagerTests(unittest.TestCase):
         m, clock = manager(self.tmp, system)
         self.assertEqual(m.tick(), "normal")
         self.assertEqual(m.notify("jarvis", "Hotovo", "Obrázek je hotový"), "pc")
-        self.assertEqual(system.toasts, [("Jarvis: Hotovo", "Obrázek je hotový")])
+        self.assertEqual(system.toasts, [("ORION: Hotovo", "Obrázek je hotový")])
         system.add(10, "hra.exe")
         self.assertEqual(m.tick(), "game")
         self.assertEqual(system.plan, HIGH)
         self.assertEqual(system.priorities[10], "high")
-        self.assertEqual(m.phone.sent[0][0], "Jarvis: herní režim zapnut")  # announce
+        self.assertEqual(m.phone.sent[0][0], "ORION: herní režim zapnut")  # announce
         self.assertEqual(m.notify("calendar", "Za 15 min", "Trénink"), "phone")
         self.assertEqual(len(system.toasts), 1)  # nothing new on the PC
         self.assertEqual(m.local_llm_policy(), "last_resort")
@@ -503,7 +503,7 @@ class ManagerTests(unittest.TestCase):
         clock.now = at(2026, 12, 7, 14, 31)
         self.assertEqual(m.tick(), "normal")
         title, text, _ = m.phone.sent[-1]
-        self.assertIn("Jarvis: co přišlo během režimu školní (1)", title)
+        self.assertIn("ORION: co přišlo během režimu školní (1)", title)
         self.assertIn("Prezentace je hotová", text)
         self.assertEqual(m.state.get("modes", "held"), [])
 
@@ -665,7 +665,7 @@ class SessionTests(unittest.TestCase):
         clock.advance(seconds=20)
         m.tick()
         title, text = system.toasts[-1]  # normal mode: on the PC
-        self.assertEqual(title, "Jarvis: Hra skončila")
+        self.assertEqual(title, "ORION: Hra skončila")
         self.assertIn("WINWORD: Referát.docx, Úkol.docx", text)
         r = m.quick("ano, obnov")
         self.assertIn("Otevírám znovu: WINWORD", r["generated text"])
@@ -690,7 +690,7 @@ class SessionTests(unittest.TestCase):
         clock.advance(seconds=5)
         m.tick()
         self.assertEqual(system.plan, HIGH)
-        self.assertEqual(m.phone.sent[0][0], "Jarvis: herní režim zapnut")
+        self.assertEqual(m.phone.sent[0][0], "ORION: herní režim zapnut")
 
     def test_game_ends_before_delay(self):
         system = FakeSystem()

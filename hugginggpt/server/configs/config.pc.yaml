@@ -202,11 +202,11 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
     pause_background: true # e.g. the e-mail watcher waits until the game ends
     power_plan: high # high, ultimate (if you enabled it), keep, or a powercfg GUID; the old plan comes back after
     game_priority: high # normal, above_normal or high (never realtime)
-    lower_priority: [ollama.exe, "ollama app.exe"] # JARVIS itself and models_server.py always get below normal
+    lower_priority: [ollama.exe, "ollama app.exe"] # ORION itself and models_server.py always get below normal
     apply_delay_seconds: 5 # the shared signal goes out first, so PC control's monitor can step back before these changes
     minimize_other_windows: true # browsers, chat and other windows go to the taskbar (nothing is closed)
     # Saved and closed for the game. Word/Excel/PowerPoint save every open document first (a new one goes to
-    # Documents\Jarvis\Uloženo před hrou) and close only when all are saved; other apps close like clicking X,
+    # Documents\<assistant_name>\Uloženo před hrou) and close only when all are saved; other apps close like clicking X,
     # and one with unsaved work stays open. restore: ask (offer after the game: "obnov"), auto, or never.
     close_apps:
       - {name: WINWORD.EXE, restore: ask}
@@ -214,7 +214,7 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
       - {name: POWERPNT.EXE, restore: ask}
     # - {name: OneDrive.exe, restore: auto}
     close_wait_seconds: 10
-    save_folder: # empty = Documents\Jarvis\Uloženo před hrou
+    save_folder: # empty = Documents\<assistant_name>\Uloženo před hrou
     # Paused (not closed) for the whole game and resumed after: process names or a part of the
     # command line. LoRA training (finetune/train_lora.py) by default; add e.g. "backup.exe".
     suspend_while_gaming: [train_lora.py]

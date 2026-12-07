@@ -8,6 +8,7 @@ local:
   model: llama3.1:8b # as listed by `ollama list`
   api_key: # optional, Ollama ignores it
   context_length: 8192 # context window of the local model, used to trim the chat history
+language: cs # language of JARVIS: cs (default) or en
 huggingface:
   token: # optional in inference_mode: local
 dev: true # true = use the `local` endpoint above instead of OpenAI/Azure

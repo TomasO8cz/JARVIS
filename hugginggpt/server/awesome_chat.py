@@ -172,7 +172,14 @@ response_results_prompt = config["prompt"]["response_results"]
 
 parse_task_tprompt = config["tprompt"]["parse_task"]
 choose_model_tprompt = config["tprompt"]["choose_model"]
-response_results_tprompt = config["tprompt"]["response_results"]
+# Language of everything JARVIS says to the user: cs (default) or en.
+LANGUAGE = config.get("language", "cs")
+LANGUAGE_INSTRUCTION = {
+    "cs": "Always answer the user in Czech (čeština), whatever language the request or the inference results are in.",
+    "en": "Always answer the user in English.",
+}.get(LANGUAGE, f"Always answer the user in the language with code {LANGUAGE}.")
+
+response_results_tprompt = config["tprompt"]["response_results"] + " " + LANGUAGE_INSTRUCTION
 
 MODELS = [json.loads(line) for line in open("data/p0_models.jsonl", "r").readlines()]
 MODELS_MAP = {}
@@ -383,7 +390,10 @@ REVIEW_INSTRUCTION = (
     "in exactly the format the request asks for, with no explanation."
 )
 
-UNVERIFIED_NOTE = "\n\n(Tuto odpověď napsal lokální model a Claude ji zatím nezkontroloval.)"
+UNVERIFIED_NOTE = {
+    "cs": "\n\n(Tuto odpověď napsal lokální model nebo ChatGPT a Claude ji zatím nezkontroloval.)",
+    "en": "\n\n(This answer was written by the local model or ChatGPT and has not been checked by Claude yet.)",
+}.get(LANGUAGE, "\n\n(This answer has not been checked by Claude yet.)")
 
 def unverified(stage, answer):
     """Mark a final answer Claude could not check, if the config asks for it."""
@@ -581,7 +591,7 @@ def unfold(tasks):
 def chitchat(messages, api_key, api_type, api_endpoint):
     data = {
         "model": LLM,
-        "messages": messages,
+        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION}] + [m for m in messages if m["role"] != "system"],
         "api_key": api_key,
         "api_type": api_type,
         "api_endpoint": api_endpoint,
@@ -844,7 +854,7 @@ def claude_task_inference(task, data):
     content = []
     if task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]:
         content.append(image_block(data["image"]))
-    content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields)})
+    content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields) + " " + LANGUAGE_INSTRUCTION.replace("the user ", "")})
     answer = send_anthropic_request({"messages": [{"role": "user", "content": content}]}, API_KEY)
     if isinstance(answer, dict):
         raise RuntimeError(answer["error"]["message"])
@@ -862,8 +872,8 @@ def online_model_inference(task, data):
             if service == "claude" and task in CLAUDE_TASK_PROMPTS and "anthropic" in config:
                 result = claude_task_inference(task, data)
             elif service == "edge_tts" and task == "text-to-speech":
-                result = online_inference.edge_tts_speech(data["text"], ONLINE_SETTINGS.get("edge_tts") or {})
-            elif service == "huggingface":
+                result = online_inference.edge_tts_speech(data["text"], ONLINE_SETTINGS.get("edge_tts") or {}, LANGUAGE)
+            elif service == "huggingface" and ONLINE_SETTINGS.get("allow_paid"):
                 token = config["huggingface"].get("token") or os.getenv("HUGGINGFACE_ACCESS_TOKEN")
                 result = online_inference.huggingface_inference(task, data, ONLINE_SETTINGS, token, logger)
             else:

@@ -123,7 +123,7 @@ Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.de
 
 For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.yaml`: `local_deployment: standard`, fewer candidate models, and the local LLM is unloaded from the GPU before an expert model runs. The comments at its top list the Ollama settings to use.
 
-**Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers handle the rest (text-to-image, ASR, segmentation, ...) with the HuggingFace token, which needs Inference Providers credit on the account. Text-to-video is paid per video and off until enabled in `online.tasks`. On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
+**Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers can handle the rest (ASR, segmentation, ...), but they are paid, so they run only with `online.allow_paid: true`. Text-to-video is paid per video and also needs an entry in `online.tasks`. The language is set by `language: cs` (default) or `en`, for answers, speech and the web client (`VITE_LANGUAGE`). On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
 
 **Subscriptions instead of API keys** (`config.pc.yaml`, personal use on your own PC):
 

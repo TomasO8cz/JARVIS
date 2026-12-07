@@ -240,7 +240,7 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
     stop_services_while_gaming: [] # Windows services, e.g. [WSearch]; needs JARVIS run as administrator, started again after
     # Other parts of JARVIS (models_server.py, train_lora.py, PC control) read the shared signal
     # data/modes/game_mode.json (modes/signal.py) and keep the GPU free while it says game_active.
-pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, screen, commands (see PC_NAVOD.md / PC_GUIDE.md)
+pc_control: # ORION controls this PC: files, programs, settings, clipboard, screen, commands (see PC_NAVOD.md / PC_GUIDE.md)
   enabled: true
   # standard = decides on its own whatever can be undone ("vrať to") and asks only before steps that
   #   cannot be undone (delete, close a program, shutdown, install, commands that change things,
@@ -249,10 +249,10 @@ pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, scr
   # Forbidden steps (Windows and program folders, disk formatting, ...) never run at any level.
   permission_level: standard
   # full = complete access to Windows: system folders, HKLM registry, services, drivers, power and GPU limits
-  #   (a restore point is made before such a change; deep or irreversible ones still ask; start Jarvis as
-  #   administrator once with start_jarvis_admin.ps1). standard = those stay off limits.
+  #   (a restore point is made before such a change; deep or irreversible ones still ask; start it as
+  #   administrator once with start_as_admin.ps1). standard = those stay off limits.
   system_access: full
-  data_dir: data/pc # log of actions (actions.jsonl), undo history, JARVIS' trash; never commit this folder
+  data_dir: data/pc # log of actions (actions.jsonl), undo history, the assistant's trash; never commit this folder
   always_confirm: [] # actions that always ask first, e.g. [move, organize_folder, ui_task]
   never_confirm: [] # only for permission_level careful: low-risk actions that do not ask, e.g. [set_volume]
   confirmation:
@@ -262,18 +262,18 @@ pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, scr
   files:
     allowed_folders: [] # your folders; empty = your user folder (C:\Users\<you>)
     ask_outside_allowed_folders: false # true = also ask before changing files outside allowed_folders
-    protected_folders: [] # more folders JARVIS never changes (Windows, Program Files and JARVIS itself always are)
-    private_folders: [] # more folders whose files JARVIS reads only after asking (.ssh, browser profiles... always are)
+    protected_folders: [] # more folders ORION never changes (Windows, Program Files and the assistant itself always are)
+    private_folders: [] # more folders whose files ORION reads only after asking (.ssh, browser profiles... always are)
     bulk_confirm_count: 0 # >0 = sorting/moving more files than this asks first (0 = never; it can be undone)
-    trash_max_mb: 2048 # deleted files up to this size go to JARVIS' trash (undo works); bigger ones to the Recycle Bin
-    trash_days: 30 # JARVIS' trash is emptied after this many days
+    trash_max_mb: 2048 # deleted files up to this size go to ORION's trash (undo works); bigger ones to the Recycle Bin
+    trash_days: 30 # ORION's trash is emptied after this many days
   commands:
     enabled: true # PowerShell/cmd commands; read-only ones run, others ask first, dangerous ones never run
     timeout_seconds: 120
   monitor: # watches performance and keeps the PC stable (see PC_NAVOD.md); in game mode the game always wins
     enabled: true
     interval_seconds: 15
-    sustain_seconds: 120 # how long a value must stay bad before Jarvis acts
+    sustain_seconds: 120 # how long a value must stay bad before ORION acts
     recover_seconds: 600 # how long it must be fine before temporary changes are put back
     auto_actions: true # false = only notify, never change anything
     cpu_process_percent: 50 # a background program using this share of the CPU gets a lower priority
@@ -286,9 +286,13 @@ pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, scr
     cpu_temp: 90 # °C; CPU temperature needs LibreHardwareMonitor running (free)
     disk_free_percent: 10
     disk_free_gb: 15
-    hung_seconds: 60 # a frozen app: Jarvis asks whether to close it
+    hung_seconds: 60 # a frozen app: ORION asks whether to close it
     alert_cooldown_minutes: 30
     ignore_processes: [] # e.g. [obs64.exe, HandBrake.exe]
+    overload_cpu: 90 # PC overloaded (CPU or RAM this high for sustain_seconds): ORION offers, by voice, on the phone
+    overload_ram: 92 #   and in the chat, to save and close the heaviest apps one by one ("ano <kód>"); you can also do it yourself
+    overload_apps: 3
+    voice: true # say the overload proposal aloud on the PC (never during game mode; the code is never said)
   screen: # operating any app by looking at the screen (Claude with screenshots)
     enabled: true
     max_steps: 15 # mouse/keyboard steps per task (each one is a Claude request with a screenshot)

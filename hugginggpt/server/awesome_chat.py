@@ -199,7 +199,7 @@ if APPS is not None:
     _demos = json.loads(parse_task_demos_or_presteps)
     parse_task_demos_or_presteps = json.dumps(_demos + APPS.planner_demos(), ensure_ascii=False)
 # Control of the PC itself (files, programs, settings, screen, commands), with safety rules: see pc_control/.
-PC = pc_control.PCControl({"language": config.get("language", "cs"),
+PC = pc_control.PCControl({"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "ORION",
                            "ollama_url": (config.get("local") or {}).get("endpoint"), **config["pc_control"]}, logger,
                           os.path.dirname(os.path.abspath(__file__))) if (config.get("pc_control") or {}).get("enabled") else None
 

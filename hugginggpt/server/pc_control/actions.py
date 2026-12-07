@@ -24,12 +24,13 @@ CATALOG = {
     "move": '{"source", "destination": folder or new path}',
     "rename": '{"path", "new_name": the new file name only}',
     "organize_folder": '{"folder", "by": "type" | "extension" | "month"}: sort the files of a folder into subfolders',
-    "delete": '{"paths": [..]}: delete files or folders (JARVIS keeps them in its trash so they can be restored)',
+    "delete": '{"paths": [..]}: delete files or folders (kept in a trash so they can be restored)',
     "open_file": '{"path"}: open a file or folder in its app',
     # apps and processes
     "start_app": '{"name"}: start an app (also Start menu apps)',
     "list_processes": '{"name"?, "sort": "memory" | "cpu"}: running programs',
     "stop_process": '{"name" or "pid", "force"?: false}: close a running program',
+    "save_and_close_app": '{"name" or "pid"}: save the open documents (Ctrl+S) and close the app properly',
     "list_windows": "{}: open windows",
     "window": '{"title": part of the window title, "action": "focus" | "minimize" | "maximize" | "restore" | "close"}',
     "install_app": '{"name": app name or winget id}: install an app with winget',
@@ -53,7 +54,7 @@ CATALOG = {
     "ui_task": '{"goal": what to do in an app, step by step, by looking at the screen and using mouse and keyboard}',
     # commands and history
     "run_command": '{"command", "shell": "powershell" | "cmd"}: only when no other action fits',
-    "show_log": '{"count"?: 10}: what JARVIS did on the PC',
+    "show_log": '{"count"?: 10}: what the assistant did on the PC',
     # performance
     "performance_status": "{}: current load, temperatures, disks and what the performance monitor did",
     "set_priority": '{"name" or "pid", "priority": "below_normal" | "normal" | "above_normal" | "high"}',
@@ -96,6 +97,10 @@ TYPE_FOLDERS = [  # organize_folder by="type"
 ]
 SKIP_DIRS = {"appdata", "node_modules", ".git", "$recycle.bin", "__pycache__", ".cache", "venv", ".venv", "windows",
              "program files", "program files (x86)", "programdata"}
+# Apps where Ctrl+S makes no sense (browsers keep their tabs, players and chats have nothing to save).
+NO_SAVE_APPS = {"chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "spotify", "discord", "steam", "teams", "ms-teams",
+                "slack", "telegram", "whatsapp", "vlc", "explorer", "epicgameslauncher", "battle.net", "obs64"}
+SAVE_DIALOG_WORDS = ["ulozit jako", "save as", "ulozit soubor", "save file"]
 RISKY_KEYS = {"alt+f4": "zavře okno", "shift+delete": "trvale smaže", "delete": "maže", "ctrl+shift+delete": "maže data prohlížeče",
               "ctrl+alt+delete": "", "win+l": ""}
 
@@ -296,6 +301,12 @@ class Actions:
                 return FORBIDDEN, tr(f"{name} je součást Windows nebo mě samotného", f"{name} is part of Windows or of the assistant itself")
         return HIGH, tr("neuložená práce v programu se může ztratit", "unsaved work in the program can be lost")
 
+    def assess_save_and_close_app(self, step):
+        risk = self.assess_stop_process(step)
+        if risk[0] == FORBIDDEN:
+            return risk
+        return HIGH, tr("zavře aplikaci (předtím uloží, co jde)", "closes the app (saves what it can first)")
+
     def assess_window(self, step):
         action = self.arg(step, "action")
         self.arg(step, "title")
@@ -430,6 +441,7 @@ class Actions:
         cs = {
             "delete": lambda: "smazat " + ", ".join(args["paths"] if isinstance(args.get("paths"), list) else [str(args.get("paths"))]),
             "stop_process": lambda: f"zavřít program {args.get('name') or args.get('pid')}" + (" (násilně)" if args.get("force") else ""),
+            "save_and_close_app": lambda: f"uložit a zavřít {args.get('name') or args.get('pid')}",
             "power": lambda: {"sleep": "uspat PC", "hibernate": "hibernovat PC", "shutdown": "vypnout PC (za 60 s, jde zrušit)",
                               "restart": "restartovat PC (za 60 s, jde zrušit)", "sign_out": "odhlásit tě z Windows", "lock": "zamknout PC"}.get(args.get("action"), "napájení"),
             "run_command": lambda: f"spustit příkaz ({args.get('shell') or 'powershell'}): {args.get('command')}",
@@ -727,6 +739,45 @@ class Actions:
             text += tr(" Některé ještě běží (možná se ptají na uložení) – můžeš říct „zavři násilně“.",
                        " Some are still running (maybe asking to save) – you can say \"force close\".")
         return {"text": text, "undo": undo}
+
+    def do_save_and_close_app(self, args, batch, ctx):
+        """App by app: focus its window, Ctrl+S (not for browsers and players), close it gently.
+        Stops at a "Save as" or "Do you want to save" question: that one is for Tomáš."""
+        procs = self.find_processes({"args": args})
+        pids = {p.pid for p in procs if (p.info.get("name") or "").lower() not in PROTECTED_PROCESSES and p.pid not in self.own_pids()}
+        name = procs[0].info.get("name") or str(args.get("name") or args.get("pid"))
+        windows = [w for w in self.system.list_windows() if w.get("pid") in pids]
+        saves = fold(name).replace(".exe", "") not in NO_SAVE_APPS
+        undo, report = [], []
+        exe = procs[0].info.get("exe")
+        for w in windows:
+            title = w["title"]
+            try:
+                self.system.window_action(title, "focus")
+            except AppError:
+                continue
+            time.sleep(0.4)
+            if saves:
+                self.system.press_keys("ctrl+s")
+                time.sleep(1.5)
+                now = self.system.foreground_title()
+                if now != title and any(k in fold(now) for k in SAVE_DIALOG_WORDS):
+                    self.system.press_keys("esc")
+                    report.append(tr(f"„{title}“ ještě nemá kam se uložit – nechávám ho otevřené pro tebe",
+                                     f"\"{title}\" has nowhere to be saved yet – left open for you"))
+                    continue
+            self.system.window_action(title, "close")
+            time.sleep(1.0)
+            now = self.system.foreground_title()
+            if any(k in fold(now) for k in SAVE_DIALOG_WORDS + ["chcete", "do you want", "neulozen", "unsaved"]):
+                report.append(tr(f"„{title}“ se ptá na uložení – rozhodni prosím ty", f"\"{title}\" asks about saving – please decide"))
+                continue
+            report.append(tr(f"„{title}“ uloženo a zavřeno" if saves else f"„{title}“ zavřeno", f"\"{title}\" saved and closed" if saves else f"\"{title}\" closed"))
+        if not windows:
+            report.append(tr(f"{name} nemá otevřené okno, nic nezavírám.", f"{name} has no open window; not closing it."))
+        elif exe:
+            undo.append({"type": "start", "exe": exe})
+        return {"text": "\n".join(report), "undo": undo}
 
     def do_list_windows(self, args, batch, ctx):
         return {"text": "\n".join(w["title"] for w in self.system.list_windows()) or tr("Žádná okna.", "No windows.")}
@@ -1054,7 +1105,7 @@ class Actions:
                 "undo": [{"type": "service_startup", "name": s["name"], "startup": old}]}
 
     def do_create_restore_point(self, args, batch, ctx):
-        self.system.create_restore_point(str(args.get("description") or "Jarvis"))
+        self.system.create_restore_point(str(args.get("description") or "ORION"))
         return {"text": tr("Bod obnovení vytvořen.", "Restore point created.")}
 
     def do_drivers_list(self, args, batch, ctx):

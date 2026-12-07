@@ -105,6 +105,7 @@ def known_folders():
 class PCControl:
     def __init__(self, settings, logger, jarvis_dir, public_dir="public", system=None, launcher=None):
         self.settings = dict(settings or {})
+        self.name = self.settings.get("assistant_name") or "ORION"
         set_language(self.settings.get("language") or "cs")
         self.logger = logger
         data_dir = self.settings.get("data_dir") or os.path.join(jarvis_dir, "data", "pc")
@@ -126,6 +127,8 @@ class PCControl:
         self.monitor = Monitor({"jarvis_dir": jarvis_dir, **(self.settings.get("monitor") or {})}, self.get_system, self, logger,
                                ollama_url=self.settings.get("ollama_url"))
         self.restore_points = set()  # batches that already have one
+        voice = self.settings.get("voice")
+        self.monitor.speak = lambda text: self.get_system().speak(text, voice)
 
     def get_system(self):
         with self._system_lock:
@@ -134,9 +137,9 @@ class PCControl:
                 self._system = WindowsSystem()
                 admin = self._system.is_admin()
                 if admin and not self.policy.full_access:
-                    self.logger.warning("Jarvis runs as administrator without system_access: full. Run it as a normal user, or set full access.")
+                    self.logger.warning("The assistant runs as administrator without system_access: full. Run it as a normal user, or set full access.")
                 if self.policy.full_access and not admin:
-                    self.logger.info("system_access is full, but Jarvis is not administrator: run start_jarvis_admin.ps1 once for system changes.")
+                    self.logger.info("system_access is full, but the assistant is not administrator: run start_as_admin.ps1 once for system changes.")
             return self._system
 
     # --- planner --------------------------------------------------------------------------------
@@ -275,8 +278,8 @@ class PCControl:
             try:
                 result = self.actions.execute(step, batch, ctx)
             except PermissionError:
-                msg = tr("Na tohle potřebuju práva správce. Spusť jednou start_jarvis_admin.ps1 (Jarvis se pak spouští jako správce bez dotazů).",
-                         "This needs administrator rights. Run start_jarvis_admin.ps1 once (Jarvis then starts as administrator without prompts).")
+                msg = tr("Na tohle potřebuju práva správce. Spusť jednou start_as_admin.ps1 (pak se spouštím jako správce bez dotazů).",
+                         "This needs administrator rights. Run start_as_admin.ps1 once (I then start as administrator without prompts).")
                 self.journal.log(batch=batch, action=step["action"], args=step["args"], risk=P.RISK_NAMES[risk], status="failed",
                                  error="needs administrator", summary=summary, verified=verified, confirmed=confirmed)
                 texts.append(msg)
@@ -320,7 +323,7 @@ class PCControl:
             return None
         self.restore_points.add(batch)
         try:
-            self.get_system().create_restore_point("Jarvis: " + self.describe(step)[:50])
+            self.get_system().create_restore_point(self.name + ": " + self.describe(step)[:50])
             self.journal.log(batch=batch, action="create_restore_point", status="done", summary="before a system change")
             return None
         except Exception as e:  # e.g. System Protection off, or one already made in the last 24 h

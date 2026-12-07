@@ -36,7 +36,7 @@ def main():
     from pc_control import known_folders
     from pc_control.policy import Policy, READ, FORBIDDEN, classify_command
     s = WindowsSystem()
-    print(f"Spuštěno jako správce: {'ANO – doporučuji spouštět JARVIS jako běžný uživatel' if s.is_admin() else 'ne (správně)'}")
+    print(f"Spuštěno jako správce: {'ANO – bez system_access: full doporučuji běžného uživatele' if s.is_admin() else 'ne (správně)'}")
 
     check("Známé složky", lambda: ", ".join(f"{k}={v}" for k, v in known_folders().items()))
 
@@ -51,8 +51,8 @@ def main():
 
     def clipboard():
         old = s.get_clipboard()
-        s.set_clipboard("JARVIS selftest ěščřžýáíé")
-        ok = s.get_clipboard() == "JARVIS selftest ěščřžýáíé"
+        s.set_clipboard("ORION selftest ěščřžýáíé")
+        ok = s.get_clipboard() == "ORION selftest ěščřžýáíé"
         s.set_clipboard(old or "")
         if not ok:
             raise RuntimeError("schránka nevrátila zapsaný text")
@@ -91,11 +91,11 @@ def main():
         assert p.change_risk(os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "x.yaml"))[0] == FORBIDDEN
         assert classify_command("format C:")[0] == FORBIDDEN
         assert classify_command("Get-Process")[0] == READ
-        return "Windows, programy i JARVIS jsou chráněné"
+        return "disky, hesla Windows i vlastní config jsou chráněné"
     check("Bezpečnostní pravidla", safety)
 
     print(f"\n{sum(RESULTS)} z {len(RESULTS)} v pořádku.")
-    print("Pro ovládání myší můžeš kdykoli zastavit JARVIS přesunutím myši do rohu obrazovky.")
+    print("Ovládání myší kdykoli zastavíš přesunutím myši do rohu obrazovky.")
 
 
 if __name__ == "__main__":

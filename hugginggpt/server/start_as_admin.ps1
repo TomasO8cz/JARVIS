@@ -1,14 +1,14 @@
-# Full system access for Jarvis: starts Jarvis as administrator at every sign-in, without UAC prompts.
+# Full system access for the assistant (ORION): starts it as administrator at every sign-in, without UAC prompts.
 # Run once in PowerShell "as administrator" from hugginggpt\server:
-#     powershell -ExecutionPolicy Bypass -File start_jarvis_admin.ps1
-# Remove it again:   powershell -ExecutionPolicy Bypass -File start_jarvis_admin.ps1 -Remove
+#     powershell -ExecutionPolicy Bypass -File start_as_admin.ps1
+# Remove it again:   powershell -ExecutionPolicy Bypass -File start_as_admin.ps1 -Remove
 param(
     [string]$Config = "configs\config.pc.yaml",
     [string]$Python = "",
     [switch]$Remove
 )
 $ErrorActionPreference = "Stop"
-$TaskName = "Jarvis (spravce)"
+$TaskName = "ORION (spravce)"
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host "Spust PowerShell jako spravce (pravy klik > Spustit jako spravce) a skript znovu." -ForegroundColor Yellow
@@ -16,7 +16,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 if ($Remove) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Write-Host "Hotovo: Jarvis se uz nespousti jako spravce."
+    Write-Host "Hotovo: asistent se uz nespousti jako spravce."
     exit 0
 }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -32,4 +32,4 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $who -Settings $settings -Force | Out-Null
 # Restore points before system changes: turn on System Protection for C: if it is off.
 try { Enable-ComputerRestore -Drive "$env:SystemDrive\" } catch { Write-Host "Ochranu systemu se nepodarilo zapnout: $_" }
-Write-Host "Hotovo: Jarvis se po prihlaseni spusti jako spravce. Ted ho muzes spustit: Start-ScheduledTask -TaskName '$TaskName'"
+Write-Host "Hotovo: asistent se po prihlaseni spusti jako spravce. Ted ho muzes spustit: Start-ScheduledTask -TaskName '$TaskName'"

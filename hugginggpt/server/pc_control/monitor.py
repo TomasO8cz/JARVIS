@@ -70,6 +70,10 @@ DEFAULTS = {
     "hung_seconds": 60,
     "gpu_power_limit_percent": 85,  # when the GPU stays hot: this share of its default power limit
     "ignore_processes": [],
+    "overload_cpu": 90,  # PC overloaded: CPU this high ...
+    "overload_ram": 92,  # ... or memory this full, for sustain_seconds
+    "overload_apps": 3,  # how many of the heaviest apps to offer to save and close
+    "voice": True,  # say the overload proposal aloud on the PC (not during game mode)
     "auto_actions": True,  # false = only report, never change anything
 }
 
@@ -95,6 +99,7 @@ class Monitor:
         self.stop_event = threading.Event()
         self.thread = None
         self.cpu_seen = {}  # pid -> previous cpu_times total, for per-process load
+        self.speak = None  # set by PCControl: say a text aloud on the PC
 
     @property
     def system(self):
@@ -317,7 +322,12 @@ class Monitor:
                              tr(f"Na {d['mount']} zbývá {d['free_gb']} GB ({d['free_percent']} %). Můžu smazat dočasné soubory starší než 2 dny.",
                                 f"{d['mount']} has {d['free_gb']} GB left ({d['free_percent']} %). I can delete temp files older than 2 days."))
 
-        # 6. frozen windows
+        # 6. overloaded PC: offer (voice, phone, chat) to save and close the heaviest apps one by one
+        over = sample["cpu"] >= self.s["overload_cpu"] or sample["ram"] >= self.s["overload_ram"]
+        if not game and self.bad_for("overload", over, now) >= self.s["sustain_seconds"]:
+            self.offer_relief(sample, now)
+
+        # 7. frozen windows
         hung_now = {} if game else {pid: title for pid, title in (sample.get("hung") or [])}
         for pid, title in hung_now.items():
             if self.bad_for(f"hung:{pid}", True, now) >= self.s["hung_seconds"] and pid not in (game.get("pids") or []):
@@ -327,6 +337,51 @@ class Monitor:
                                 f"\"{title}\" has not responded for {int(self.s['hung_seconds'])} s. Closing it loses unsaved work."))
         for key in [k for k in self.since if k.startswith("hung:") and int(k[5:]) not in hung_now]:
             self.bad_for(key, False, now)
+
+    def heavy_apps(self, sample):
+        """The heaviest programs that have a window (what Tomáš can save and close), heaviest first."""
+        try:
+            windows = self.system.list_windows()
+        except Exception:
+            return []
+        with_window = {w.get("pid") for w in windows}
+        by_name = {}
+        for p in self.candidates(sample, {}):
+            if p["pid"] not in with_window:
+                continue
+            app = by_name.setdefault(p["name"].lower(), {"name": p["name"], "pid": p["pid"], "ram_mb": 0, "cpu": 0.0})
+            app["ram_mb"] += p["ram_mb"]
+            app["cpu"] += p["cpu"]
+        # memory in GB and CPU in % weigh about the same
+        return sorted(by_name.values(), key=lambda a: -(a["ram_mb"] / 1024 * 10 + a["cpu"]))[: self.s["overload_apps"]]
+
+    def offer_relief(self, sample, now):
+        now = self.clock()
+        if now - self.alerted.get("overload", -1e12) < self.s["alert_cooldown_minutes"] * 60:
+            return None
+        apps = self.heavy_apps(sample)
+        if not apps:
+            return None
+        frozen = bool(sample.get("hung"))
+        names = ", ".join(f"{a['name'].replace('.exe', '')} ({a['ram_mb'] / 1024:.1f} GB, {a['cpu']:.0f} % CPU)" for a in apps)
+        why = tr(f"PC je přetížené (CPU {sample['cpu']:.0f} %, RAM {sample['ram']:.0f} %). Navrhuju postupně uložit a zavřít: {names}.",
+                 f"The PC is overloaded (CPU {sample['cpu']:.0f} %, RAM {sample['ram']:.0f} %). I suggest saving and closing, one by one: {names}.")
+        why += " " + (tr("PC nereaguje, takže to můžu udělat za tebe.", "The PC is not responding, so I can do it for you.") if frozen else
+                      tr("Můžeš to udělat i sám na PC, nebo to potvrď a udělám to já.", "You can also do it yourself on the PC, or confirm and I'll do it."))
+        steps = [{"action": "save_and_close_app", "args": {"pid": a["pid"]}} for a in apps]
+        text = self.propose("overload", steps, tr("PC je přetížené", "The PC is overloaded"), why)
+        if text and self.s["voice"] and self.speak:
+            first = " a ".join(a["name"].replace(".exe", "") for a in apps[:2])
+            said = tr(f"Počítač je přetížený. Navrhuju uložit a zavřít {first}. Potvrď to na telefonu nebo v chatu, nebo to udělej sám.",
+                      f"The computer is overloaded. I suggest saving and closing {first}. Confirm on your phone or in the chat, or do it yourself.")
+            threading.Thread(target=self._say, args=(said,), daemon=True).start()
+        return text
+
+    def _say(self, text):
+        try:
+            self.speak(text)
+        except Exception as e:
+            self.logger.info(f"monitor voice: {e}")
 
     def game_started(self):
         """Game mode just switched on: put back everything the monitor still has applied, before game

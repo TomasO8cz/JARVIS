@@ -6,7 +6,7 @@ import { hugginggpt } from "@/api/hugginggpt";
 import { chatgpt } from "@/api/chatgpt";
 import Loading from "@/components/Loading.vue";
 import promptCollection from "@/prompt";
-import { HUGGINGGPT_BASE_URL } from "@/config";
+import { HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY } from "@/config";
 
 let isChatgpt = ref(false);
 let isTalking = ref(false);
@@ -236,7 +236,7 @@ const switchChatGPT = () => {
     title.value = "ChatGPT"
     roleAlias.value = roleAliasChatGPT
     const apiKey = loadConfig();
-    if (!apiKey) {
+    if (!apiKey && CHAT_GPT_NEEDS_KEY) {
       isConfig.value = true;
     }
   } else {
@@ -247,7 +247,7 @@ const switchChatGPT = () => {
 };
 
 function saveConfig(apiKey: string) {
-  if (apiKey.slice(0, 3) !== "sk-" || apiKey.length !== 51) {
+  if (CHAT_GPT_NEEDS_KEY && (apiKey.slice(0, 3) !== "sk-" || apiKey.length !== 51)) {
     alert("Illegal API Key");
     return false;
   }

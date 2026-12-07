@@ -1,10 +1,14 @@
-const HUGGINGGPT_BASE_URL = "http://localhost:8004"
+// Set these in web/.env.local (see Vite env files) instead of editing this file, e.g.
+//   VITE_HUGGINGGPT_BASE_URL=http://192.168.1.10:8004
+//   VITE_CHAT_GPT_URL=http://localhost:11434
+//   VITE_CHAT_GPT_LLM=llama3.1:8b
+const HUGGINGGPT_BASE_URL = import.meta.env.VITE_HUGGINGGPT_BASE_URL || "http://localhost:8004"
 
-// use ChatGPT: double click on the setting icon
-const CHAT_GPT_URL = "https://api.openai.com"
-const CHAT_GPT_LLM = "gpt-3.5-turbo" // gpt-3.5-turbo, gpt-4
-// Dev: local endpoint
-// const CHAT_GPT_URL = "http://localhost:8006"
+// Direct chat mode (double click on the setting icon) talks to an OpenAI-compatible
+// /v1/chat/completions endpoint. The default is a local Ollama server, so no cloud API is called.
+const CHAT_GPT_URL = import.meta.env.VITE_CHAT_GPT_URL || "http://localhost:11434"
+const CHAT_GPT_LLM = import.meta.env.VITE_CHAT_GPT_LLM || "llama3.1:8b"
+// A local server needs no API key; only api.openai.com does.
+const CHAT_GPT_NEEDS_KEY = CHAT_GPT_URL.includes("api.openai.com")
 
-
-export {HUGGINGGPT_BASE_URL, CHAT_GPT_URL, CHAT_GPT_LLM}
+export {HUGGINGGPT_BASE_URL, CHAT_GPT_URL, CHAT_GPT_LLM, CHAT_GPT_NEEDS_KEY}

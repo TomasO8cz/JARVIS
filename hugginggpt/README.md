@@ -89,7 +89,7 @@ First replace `openai.key` and `huggingface.token` in `server/configs/config.def
 ```bash
 # setup env
 cd server
-conda create -n jarvis python=3.8
+conda create -n jarvis python=3.10 # the Claude SDK (anthropic) needs Python 3.10+
 conda activate jarvis
 conda install pytorch torchvision torchaudio pytorch-cuda=11.7 -c pytorch -c nvidia
 pip install -r requirements.txt
@@ -101,8 +101,29 @@ bash download.sh # required when `inference_mode` is `local` or `hybrid`.
 # run server
 cd ..
 python models_server.py --config configs/config.default.yaml # required when `inference_mode` is `local` or `hybrid`
-python awesome_chat.py --config configs/config.default.yaml --mode server # for text-davinci-003
+python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
+
+#### Controller LLM: Claude + a local model
+
+The controller LLM (task planning, model selection and the final answer) runs on Claude and on a local model served by [Ollama](https://ollama.com), chosen per request:
+
++ **Claude** (`claude-opus-5-5`) plans the tasks and writes the final answer. Sign in with `ant auth login`, or set `ANTHROPIC_API_KEY` (or `anthropic.api_key` in the config).
++ **The local model** (`ollama pull llama3.1:8b`, then keep `ollama serve` running) does the repetitive and token-heavy work: model selection for every task, plain conversation, and any request larger than `routing.max_claude_input_tokens`. This keeps Claude usage low.
++ If one backend is unreachable (offline, no credentials, Ollama stopped), the other one takes over and the failed one is skipped for `routing.cooldown_seconds`.
+
+Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.default.yaml`: `routing.mode: claude` or `routing.mode: local` forces one backend, and `routing.stages` sets the preferred backend per stage. Remove the `routing` section to use Claude only.
+
+**Claude checks the local model, and the local model learns from Claude** (`routing.learning`):
+
++ While the local model is not yet reliable for a stage, Claude checks every local answer for it, and replaces the answer when it is wrong.
++ The approval rate per stage is kept in `data/distill/local_stats.json`. Once a stage has at least `min_reviews` checks with at least `target_accuracy` approved, Claude only spot-checks `spot_check_rate` of its answers.
++ Every answer Claude writes or corrects, and every local answer Claude approves, is saved to `data/distill/<stage>.jsonl` in the chat format that fine-tuning tools for local models (Unsloth, Axolotl, LLaMA-Factory) read, so the local model can be fine-tuned on Claude's work.
++ Requests larger than `max_claude_input_tokens` are not sent to Claude for checking.
+
+For a fully offline setup with no cloud calls at all, use `configs/config.local.yaml` (local model only, `inference_mode: local`, no HuggingFace token needed).
+
+The web client reads `VITE_HUGGINGGPT_BASE_URL`, `VITE_CHAT_GPT_URL` and `VITE_CHAT_GPT_LLM` from `web/.env.local`; its direct chat mode defaults to the local Ollama server.
 
 Now you can access Jarvis' services by the Web API. 
 

@@ -164,3 +164,6 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
+
+# Claude answers and corrections collected to train the local model
+hugginggpt/server/data/distill/

@@ -22,7 +22,8 @@ import flask
 from flask import request, jsonify
 import waitress
 from flask_cors import CORS, cross_origin
-from get_token_ids import get_token_ids_for_task_parsing, get_token_ids_for_choose_model, count_tokens, get_max_context_length
+from local_learning import LearningStore
+from get_token_ids import get_token_ids_for_task_parsing, get_token_ids_for_choose_model, count_tokens, get_max_context_length, is_openai_model, set_default_max_context_length
 from huggingface_hub.inference_api import InferenceApi
 from huggingface_hub.inference_api import ALL_TASKS
 
@@ -70,6 +71,12 @@ if config["dev"] and LLM == "gpt-3.5-turbo":
 task_parsing_highlight_ids = get_token_ids_for_task_parsing(LLM_encoding)
 choose_model_highlight_ids = get_token_ids_for_choose_model(LLM_encoding)
 
+# Non-OpenAI (local) models: the token ids above come from an OpenAI tokenizer and
+# mean nothing to a local model, so logit_bias is only sent for OpenAI models.
+USE_LOGIT_BIAS = is_openai_model(LLM_encoding)
+if "local" in config and config["local"] and config["local"].get("context_length"):
+    set_default_max_context_length(config["local"]["context_length"])
+
 # ENDPOINT	MODEL NAME	
 # /v1/chat/completions	gpt-4, gpt-4-0314, gpt-4-32k, gpt-4-32k-0314, gpt-3.5-turbo, gpt-3.5-turbo-0301	
 # /v1/completions	text-davinci-003, text-davinci-002, text-curie-001, text-babbage-001, text-ada-001, davinci, curie, babbage, ada
@@ -80,9 +87,13 @@ else:
     api_name = "chat/completions"
 
 API_TYPE = None
-# priority: local > azure > openai
-if "dev" in config and config["dev"]:
+# priority: routing (auto) > local > anthropic > azure > openai
+if config.get("routing"):
+    API_TYPE = "auto"
+elif "dev" in config and config["dev"]:
     API_TYPE = "local"
+elif "anthropic" in config:
+    API_TYPE = "anthropic"
 elif "azure" in config:
     API_TYPE = "azure"
 elif "openai" in config:
@@ -95,8 +106,25 @@ if args.mode in ["test", "cli"]:
 
 API_KEY = None
 API_ENDPOINT = None
-if API_TYPE == "local":
-    API_ENDPOINT = f"{config['local']['endpoint']}/v1/{api_name}"
+if API_TYPE == "auto":
+    # Claude and a local model are both configured; each request picks one (see `route_request`).
+    assert not use_completion, f"Routing needs chat models. Set `use_completion: false` in {args.config}."
+    assert "anthropic" in config and "local" in config, f"`routing` needs both an `anthropic` and a `local` section in {args.config}."
+    API_ENDPOINT = "auto"
+    configured_key = config["anthropic"].get("api_key") or ""
+    API_KEY = configured_key if configured_key.startswith("sk-ant-") else ""
+    # History is trimmed before the backend is known, so use the smaller context window.
+    set_default_max_context_length(min(config["anthropic"].get("context_length", 200000), config["local"].get("context_length", 8192)))
+elif API_TYPE == "local":
+    API_ENDPOINT = f"{config['local']['endpoint'].rstrip('/')}/v1/{api_name}"
+    API_KEY = config["local"].get("api_key") or "local"  # Ollama and most local servers ignore the key
+elif API_TYPE == "anthropic":
+    assert not use_completion, f"Claude only supports chat. Set `use_completion: false` in {args.config}."
+    API_ENDPOINT = "anthropic"  # the Anthropic SDK picks the endpoint itself
+    # An empty key means: let the SDK resolve credentials (ANTHROPIC_API_KEY or an `ant auth login` profile).
+    configured_key = config["anthropic"].get("api_key") or ""
+    API_KEY = configured_key if configured_key.startswith("sk-ant-") else ""
+    set_default_max_context_length(config["anthropic"].get("context_length", 200000))
 elif API_TYPE == "azure":
     API_ENDPOINT = f"{config['azure']['base_url']}/openai/deployments/{config['azure']['deployment_name']}/{api_name}?api-version={config['azure']['api_version']}"
     API_KEY = config["azure"]["api_key"]
@@ -162,6 +190,8 @@ elif "HUGGINGFACE_ACCESS_TOKEN" in os.environ and os.getenv("HUGGINGFACE_ACCESS_
     HUGGINGFACE_HEADERS = {
         "Authorization": f"Bearer {os.getenv('HUGGINGFACE_ACCESS_TOKEN')}",
     }
+elif inference_mode == "local":
+    logger.warning("No HuggingFace token found. This is fine for inference_mode: local, which never calls the HuggingFace Inference API.")
 else:
     raise ValueError(f"Incorrect HuggingFace token. Please check your {args.config} file.")
 
@@ -186,10 +216,182 @@ def convert_chat_to_completion(data):
     data['max_tokens'] = data.get('max_tokens', max(get_max_context_length(LLM) - count_tokens(LLM_encoding, final_prompt), 1))
     return data
 
+_anthropic_clients = {}
+
+def get_anthropic_client(api_key):
+    # Imported lazily so the OpenAI/local paths keep working without the anthropic package.
+    import anthropic
+    if api_key not in _anthropic_clients:
+        kwargs = {"api_key": api_key} if api_key else {}
+        if PROXY:
+            kwargs["http_client"] = anthropic.DefaultHttpxClient(proxy=PROXY["https"])
+        _anthropic_clients[api_key] = anthropic.Anthropic(**kwargs)
+    return _anthropic_clients[api_key]
+
+def send_anthropic_request(data, api_key):
+    anthropic_config = config.get("anthropic") or {}
+    # Claude takes the system prompt as a top-level field, not as a message.
+    system_parts = []
+    messages = []
+    for message in data["messages"]:
+        if message["role"] == "system":
+            system_parts.append(message["content"])
+        else:
+            messages.append({"role": message["role"], "content": message["content"]})
+    request = {
+        "model": anthropic_config.get("model") or LLM,
+        "max_tokens": anthropic_config.get("max_tokens", 16000),
+        "messages": messages,
+        "output_config": {"effort": anthropic_config.get("effort", "medium")},
+        # If Claude declines a request, the API retries it on a fallback model in the same call.
+        "betas": ["server-side-fallback-2026-07-01"],
+        "fallbacks": "default",
+    }
+    if system_parts:
+        request["system"] = "\n\n".join(system_parts)
+    # temperature and logit_bias are not sent: current Claude models reject sampling parameters
+    # and there is no logit_bias. Thinking is always on for Claude Opus 5.5; effort sets its depth.
+    import anthropic
+    try:
+        response = get_anthropic_client(api_key).beta.messages.create(**request)
+    except anthropic.APIStatusError as e:
+        unavailable = e.status_code in (401, 403, 429) or e.status_code >= 500
+        return {"error": {"message": f"Claude API error {e.status_code}: {e.message}"}, "unavailable": unavailable}
+    except TypeError as e:  # raised by the SDK when no API key or `ant auth login` profile is found
+        return {"error": {"message": f"No Claude credentials: {e}"}, "unavailable": True}
+    except anthropic.APIConnectionError as e:
+        return {"error": {"message": f"Cannot reach the Claude API: {e}"}, "unavailable": True}
+    logger.debug(response.to_json())
+    if response.stop_reason == "refusal":
+        return {"error": {"message": "Claude declined this request."}}
+    return "".join(block.text for block in response.content if block.type == "text").strip()
+
+# --- Routing between Claude and the local model -------------------------------------
+# Claude is the orchestrator: it plans the tasks and writes the final answer. Work that
+# is repetitive or token-heavy goes to the local model, so it does not use up Claude limits.
+# routing.mode: auto (pick per stage, fall back to the other backend on failure),
+#               claude (always Claude) or local (always the local model).
+# routing.stages maps each stage (parse_task, choose_model, response_results, chitchat)
+# to its preferred backend in auto mode.
+# routing.max_claude_input_tokens: in auto mode, a request larger than this goes to the
+# local model even if its stage prefers Claude (0 turns the limit off).
+DEFAULT_STAGE_BACKENDS = {
+    "parse_task": "claude",        # planning is the hardest step, so Claude does it
+    "choose_model": "local",       # runs once per task and is an easy pick from a short list
+    "response_results": "claude",  # the final answer the user reads
+    "chitchat": "local",           # plain conversation stays on the PC
+}
+BACKEND_COOLDOWN_SECONDS = 300
+_backend_down_until = {"claude": 0.0, "local": 0.0}
+
+def is_backend_available(backend):
+    return time.time() >= _backend_down_until[backend]
+
+def mark_backend_down(backend, reason):
+    _backend_down_until[backend] = time.time() + config["routing"].get("cooldown_seconds", BACKEND_COOLDOWN_SECONDS)
+    logger.warning(f"{backend} backend unavailable ({reason}); using the other backend for a while.")
+
+def choose_backends(stage, data):
+    routing = config["routing"]
+    mode = routing.get("mode", "auto")
+    if mode in ["claude", "local"]:
+        return [mode]
+    stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
+    preferred = stages.get(stage, "claude")
+    max_claude_tokens = routing.get("max_claude_input_tokens", 0)
+    if preferred == "claude" and max_claude_tokens:
+        prompt_tokens = count_tokens(LLM_encoding, "".join(m["content"] for m in data["messages"]))
+        if prompt_tokens > max_claude_tokens:
+            logger.info(f"stage {stage}: {prompt_tokens} tokens is over max_claude_input_tokens, using the local model")
+            preferred = "local"
+    other = "local" if preferred == "claude" else "claude"
+    order = [preferred, other]
+    # Skip a backend that failed recently (offline, no API key, local server stopped), unless both did.
+    available = [b for b in order if is_backend_available(b)]
+    return available or order
+
+def send_local_request(data):
+    local_config = config["local"]
+    data = {k: v for k, v in data.items() if k != "logit_bias"}
+    data["model"] = local_config.get("model") or LLM
+    endpoint = f"{local_config['endpoint'].rstrip('/')}/v1/chat/completions"
+    header = {"Authorization": f"Bearer {local_config['api_key']}"} if local_config.get("api_key") else None
+    try:
+        response = requests.post(endpoint, json=data, headers=header, proxies=PROXY, timeout=local_config.get("timeout", 300))
+        body = response.json()
+    except (requests.RequestException, ValueError) as e:
+        return {"error": {"message": f"Cannot reach the local model at {endpoint}: {e}"}, "unavailable": True}
+    if "error" in body:
+        return body
+    logger.debug(response.text.strip())
+    return body["choices"][0]["message"]["content"].strip()
+
+LEARNING = LearningStore((config.get("routing") or {}).get("learning"), logger) if config.get("routing") else None
+
+REVIEW_INSTRUCTION = (
+    "Another assistant answered the request above. Its answer is below, between the markers.\n"
+    "<answer>\n{answer}\n</answer>\n"
+    "Check it against the request and the required output format. If it is correct and complete, "
+    "reply with exactly APPROVED and nothing else. Otherwise reply with only the corrected answer, "
+    "in exactly the format the request asks for, with no explanation."
+)
+
+def review_local_answer(stage, data, answer, api_key):
+    """Claude checks a local answer. Returns the answer to use."""
+    max_claude_tokens = config["routing"].get("max_claude_input_tokens", 0)
+    if max_claude_tokens and count_tokens(LLM_encoding, "".join(m["content"] for m in data["messages"])) > max_claude_tokens:
+        return answer  # too large to send to Claude; this is the work the local model is there for
+    if not is_backend_available("claude") or not LEARNING.should_review(stage):
+        return answer
+    review = dict(data)
+    review["messages"] = list(data["messages"]) + [{"role": "user", "content": REVIEW_INSTRUCTION.format(answer=answer)}]
+    verdict = send_anthropic_request(review, api_key)
+    if isinstance(verdict, dict):
+        if verdict.pop("unavailable", False):
+            mark_backend_down("claude", verdict["error"]["message"])
+        return answer  # no review possible; keep the local answer
+    if verdict.strip().strip(".").upper() == "APPROVED":
+        LEARNING.record_review(stage, approved=True)
+        LEARNING.save_example(stage, data["messages"], answer, "local_approved")
+        return answer
+    logger.info(f"stage {stage}: Claude corrected the local answer")
+    LEARNING.record_review(stage, approved=False)
+    LEARNING.save_example(stage, data["messages"], verdict, "claude_correction")
+    return verdict
+
+def route_request(data, api_key):
+    stage = data.pop("stage", "chitchat")
+    result = None
+    for backend in choose_backends(stage, data):
+        if backend == "claude":
+            result = send_anthropic_request(dict(data), api_key)
+        else:
+            result = send_local_request(dict(data))
+        if not isinstance(result, dict):
+            logger.info(f"stage {stage} answered by {backend}")
+            if backend == "claude":
+                LEARNING.save_example(stage, data["messages"], result, "claude")
+            else:
+                result = review_local_answer(stage, data, result, api_key)
+            return result
+        reason = result["error"]["message"] if isinstance(result.get("error"), dict) else str(result)
+        if result.pop("unavailable", False):
+            mark_backend_down(backend, reason)
+        else:
+            logger.warning(f"stage {stage}: {backend} failed ({reason}), trying the other backend")
+    return result
+
 def send_request(data):
     api_key = data.pop("api_key")
     api_type = data.pop("api_type")
     api_endpoint = data.pop("api_endpoint")
+    if api_type == "auto":
+        return route_request(data, api_key)
+    data.pop("stage", None)
+    if api_type == "local" and (config.get("local") or {}).get("model"):
+        data["model"] = config["local"]["model"]
+    if api_type == "anthropic":
+        return send_anthropic_request(data, api_key)
     if use_completion:
         data = convert_chat_to_completion(data)
     if api_type == "openai":
@@ -201,8 +403,14 @@ def send_request(data):
             "api-key": api_key,
             "Content-Type": "application/json"
         }
+    elif api_type == "local" and api_key:
+        HEADER = {
+            "Authorization": f"Bearer {api_key}"
+        }
     else:
         HEADER = None
+    if not USE_LOGIT_BIAS:
+        data.pop("logit_bias", None)
     response = requests.post(api_endpoint, json=data, headers=HEADER, proxies=PROXY)
     if "error" in response.json():
         return response.json()
@@ -310,7 +518,8 @@ def chitchat(messages, api_key, api_type, api_endpoint):
         "messages": messages,
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "chitchat"
     }
     return send_request(data)
 
@@ -343,7 +552,8 @@ def parse_task(context, input, api_key, api_type, api_endpoint):
         "logit_bias": {item: config["logit_bias"]["parse_task"] for item in task_parsing_highlight_ids},
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "parse_task"
     }
     return send_request(data)
 
@@ -369,7 +579,8 @@ def choose_model(input, task, metas, api_key, api_type, api_endpoint):
         "logit_bias": {item: config["logit_bias"]["choose_model"] for item in choose_model_highlight_ids}, # 5
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "choose_model"
     }
     return send_request(data)
 
@@ -393,7 +604,8 @@ def response_results(input, results, api_key, api_type, api_endpoint):
         "temperature": 0,
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "response_results"
     }
     return send_request(data)
 
@@ -642,7 +854,7 @@ def model_inference(model_id, data, hosted_on, task):
         logger.debug("Local Server Status: " + str(r.json()))
         if r.status_code == 200 and "loaded" in r.json() and r.json()["loaded"]:
             hosted_on = "local"
-        else:
+        elif inference_mode != "local":
             huggingfaceStatusUrl = f"https://api-inference.huggingface.co/status/{model_id}"
             r = requests.get(huggingfaceStatusUrl, headers=HUGGINGFACE_HEADERS, proxies=PROXY)
             logger.debug("Huggingface Status: " + str(r.json()))
@@ -902,6 +1114,10 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
         return {"message": task_str["error"]["message"]}
 
     task_str = task_str.strip()
+    # Chat models such as Claude may wrap the JSON in a ```json code fence.
+    fence = re.match(r"^```[a-zA-Z]*\s*(.*?)\s*```$", task_str, re.DOTALL)
+    if fence:
+        task_str = fence.group(1).strip()
     logger.info(task_str)
 
     try:

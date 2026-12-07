@@ -40,7 +40,7 @@ def S(id, icon, cs, en, groups, special=None):
 
 STAGES = [("parse_task", "Plánování úkolů", "Task planning"), ("choose_model", "Výběr modelu", "Model choice"),
           ("response_results", "Psaní odpovědi", "Writing the answer"), ("chitchat", "Běžná konverzace", "Chit-chat"),
-          ("app_command", "Příkazy pro aplikace", "App commands")]
+          ("app_command", "Příkazy pro aplikace", "App commands"), ("pc_command", "Ovládání PC", "PC control")]
 BACKENDS = [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("local", "Lokální model", "Local model")]
 DAYS = [("po", "Po", "Mon"), ("út", "Út", "Tue"), ("st", "St", "Wed"), ("čt", "Čt", "Thu"),
         ("pá", "Pá", "Fri"), ("so", "So", "Sat"), ("ne", "Ne", "Sun")]
@@ -134,6 +134,13 @@ SECTIONS = [
               "lead_first: the leading AI does the hard stages itself.",
               options=[("local_first", "Nejdřív lokální model (šetří limit)", "Local model first (saves the limit)"),
                        ("lead_first", "Nejdřív hlavní AI (kvalitnější)", "Leading AI first (higher quality)")], default="local_first"),
+            F("routing.decider", "select", "Kdo rozhoduje (u obou AI)", "Who decides (with both AIs)",
+              "Ten rozhoduje, radí lokálnímu modelu, kontroluje a opravuje; druhá AI jen navrhuje nápady.",
+              "It decides, guides the local model, reviews and edits; the other AI only suggests ideas.",
+              options=[("claude", "Claude"), ("chatgpt", "ChatGPT")], default="claude"),
+            F("routing.lead_stages", "multiselect", "Co vždy dělá hlavní AI", "What the leading AI always does",
+              "Kroky, které jednají na PC nebo v aplikacích.", "Stages that act on the PC or in apps.",
+              options=STAGES[4:], default=["app_command", "pc_command"]),
             F("routing.advise_stages", "multiselect", "Kde hlavní AI předem radí", "Where the leading AI advises first",
               options=STAGES[:4], default=["parse_task", "response_results"]),
             F("routing.stages", "stages", "Kdo dělá který krok (lead_first)", "Who does each stage (lead_first)",

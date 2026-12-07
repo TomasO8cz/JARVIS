@@ -195,6 +195,8 @@ def test_write_is_atomic_on_error(tree, monkeypatch):
     ("routing.fallback_order", [], False), ("models_dirs", [], False), ("models_dirs", ["D:/m", "E:/m"], True),
     ("modes.modes.school.except_dates", ["2026-12-21"], True), ("modes.modes.school.except_dates", ["21.12."], False),
     ("modes.phone.topic", "jarvis_abc-123", True), ("modes.phone.topic", "bad topic", False),
+    ("routing.decider", "chatgpt", True), ("routing.decider", "local", False),
+    ("routing.lead_stages", ["app_command", "pc_command"], True), ("routing.lead_stages", ["chitchat"], False),
     ("local.model", "qwen3:8b", True), ("local.model", "auto", True),
     ("apps.icloud.apple_id", "a@b.cz", True), ("apps.icloud.apple_id", "nope", False),
     ("apps.iphone.default_country_prefix", "+420", True), ("apps.iphone.default_country_prefix", "420", False),

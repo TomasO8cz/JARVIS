@@ -223,8 +223,11 @@ class CalendarActionsTests(unittest.TestCase):
         self.assertTrue(result.get("needs clarification"))
         self.assertEqual(self.google.deleted, [])
 
-    def test_delete_one(self):
-        self.actions.execute({"action": "delete", "match": {"query": "zubar", "start": "2026-12-09T00:00", "end": "2026-12-09T23:59"}})
+    def test_delete_one_after_confirmation(self):
+        result = self.actions.execute({"action": "delete", "match": {"query": "zubar", "start": "2026-12-09T00:00", "end": "2026-12-09T23:59"}})
+        self.assertEqual(self.google.deleted, [])  # deleting waits for the user's yes
+        self.assertIn("Opravdu zrušit Zubař", result["generated text"])
+        result["confirm"]()
         self.assertEqual([e["id"] for e in self.google.deleted], ["a"])
 
     def test_move_keeps_duration(self):
@@ -686,6 +689,31 @@ class HubTests(unittest.TestCase):
         self.assertEqual(result, {"error": "Google účet není připojený."})
         result = hub.run("calendar", "x", FakeLLM("nevím", "pořád nevím"))
         self.assertIn("JSON", result["error"])
+
+    def test_confirmation_flow(self):
+        hub = apps.AppHub({"data_dir": tempfile.mkdtemp()}, LOG)
+        google = FakeCalendar("google", TZ, [{"id": "a", "provider": "google", "title": "Zubař", "start": at(2026, 12, 9, 8),
+                                              "end": at(2026, 12, 9, 9), "all_day": False, "location": "", "description": ""}])
+        hub._parts["calendars"] = {"google": google}
+        command = {"action": "delete", "match": {"query": "zubař", "start": "2026-12-09T00:00", "end": "2026-12-09T23:59"}}
+        result = hub.run("calendar", "zruš zubaře", FakeLLM(command))
+        self.assertNotIn("confirm", result)
+        self.assertIsNone(hub.answer_pending("co mám zítra?"))  # something else: the deletion is dropped
+        self.assertIsNone(hub.answer_pending("ano"))
+        self.assertEqual(google.deleted, [])
+        hub.run("calendar", "zruš zubaře", FakeLLM(command))
+        self.assertEqual(hub.answer_pending("ne")["generated text"], "Dobře, nic jsem nezměnil.")
+        hub.run("calendar", "zruš zubaře", FakeLLM(command))
+        self.assertIn("Zrušeno: Zubař", hub.answer_pending("Ano")["generated text"])
+        self.assertEqual([e["id"] for e in google.deleted], ["a"])
+
+    def test_assistant_name(self):
+        apps.AppHub({"data_dir": tempfile.mkdtemp(), "assistant_name": "Friday"}, LOG)
+        try:
+            self.assertEqual(music.quick_action("Friday, další"), "next")
+            self.assertIsNone(music.quick_action("Jarvisi, další"))
+        finally:
+            apps.common.set_assistant_name("Jarvis")
 
     def test_quick_music(self):
         hub = apps.AppHub({"data_dir": tempfile.mkdtemp()}, LOG)

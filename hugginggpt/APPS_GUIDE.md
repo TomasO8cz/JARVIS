@@ -75,6 +75,8 @@ python apps_setup.py try "what's on my calendar tomorrow"
 
 ## Safety
 
+- Jarvis does everything that can be undone on its own. Before deleting something (such as cancelling a calendar event) it asks and waits for your "yes". The answer counts for 5 minutes; "no" or any other request drops the deletion.
+
 - An event is never created twice: Jarvis remembers what it made from which table and also checks the calendar.
 - When several events or tasks match, Jarvis asks which one you mean and changes nothing.
 - A table with more than 100 events is not imported (`apps.email_to_calendar.max_events`).

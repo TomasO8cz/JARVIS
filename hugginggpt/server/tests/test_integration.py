@@ -103,6 +103,30 @@ class Integration(unittest.TestCase):
             answer = g["chat_huggingface"]([{"role": "user", "content": "přečti dokument Plán"}], "", "auto", "auto")
         self.assertIn("Google účet není připojený", answer["message"])
 
+    def test_delete_needs_yes(self):
+        g = self.g
+        event = {"id": "a", "provider": "google", "title": "Zubař", "start": None, "end": None, "all_day": False, "location": "", "description": ""}
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Europe/Prague")
+        event.update(start=dt.datetime(2026, 12, 9, 8, tzinfo=tz), end=dt.datetime(2026, 12, 9, 9, tzinfo=tz))
+
+        def fake_send_request(data):
+            if data["stage"] == "parse_task":
+                return '[{"task": "calendar", "id": 0, "dep": [-1], "args": {"text": "zruš zubaře ve středu"}}]'
+            return '{"action": "delete", "match": {"query": "zubař", "start": "2026-12-09T00:00", "end": "2026-12-09T23:59"}}'
+
+        with mock.patch.dict(g, {"send_request": fake_send_request}), \
+                mock.patch("apps.calendars.GoogleCalendar.list", return_value=[event]), \
+                mock.patch("apps.calendars.OutlookCalendar.list", return_value=[]), \
+                mock.patch("apps.calendars.GoogleCalendar.delete") as delete:
+            ask = g["chat_huggingface"]([{"role": "user", "content": "zruš zubaře ve středu"}], "", "auto", "auto")
+            self.assertIn("Opravdu zrušit Zubař", ask["message"])
+            delete.assert_not_called()
+            done = g["chat_huggingface"]([{"role": "user", "content": "ano"}], "", "auto", "auto")
+        delete.assert_called_once()
+        self.assertIn("Zrušeno: Zubař", done["message"])
+
     def test_route_prefers_claude_for_app_command(self):
         self.assertEqual(self.g["choose_backends"]("app_command", {"messages": [{"content": "x"}]})[0], "claude")
 

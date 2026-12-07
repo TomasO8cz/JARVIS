@@ -104,6 +104,10 @@ python models_server.py --config configs/config.default.yaml # required when `in
 python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
 
+#### A personal assistant: `profile`
+
+After each conversation the local model (no subscription usage) picks out lasting preferences and facts about the user (apps and services they use, people, how they want things done) and the topic of the request, in the background. Topics are counted by time of day and weekday/weekend as habits. Both go into Jarvis's instructions, so it fills in what the user leaves open the way they would want and, when it fits, offers what they usually want at that time. Everything is in `data/profile.json` on the PC; "zapomeň, že ..." removes a fact.
+
 #### How the local model learns
 
 1. Worked examples, from the first correction: before the local model answers, Jarvis shows it up to `recall_examples` (2) earlier requests most like this one, with the answer the leading model wrote or corrected. No training needed.

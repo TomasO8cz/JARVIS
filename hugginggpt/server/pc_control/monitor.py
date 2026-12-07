@@ -368,7 +368,7 @@ class Monitor:
                  f"The PC is overloaded (CPU {sample['cpu']:.0f} %, RAM {sample['ram']:.0f} %). I suggest saving and closing, one by one: {names}.")
         why += " " + (tr("PC nereaguje, takže to můžu udělat za tebe.", "The PC is not responding, so I can do it for you.") if frozen else
                       tr("Můžeš to udělat i sám na PC, nebo to potvrď a udělám to já.", "You can also do it yourself on the PC, or confirm and I'll do it."))
-        steps = [{"action": "save_and_close_app", "args": {"name": a["name"]}} for a in apps]  # readable in the proposal
+        steps = [{"action": "save_and_close_app", "args": {"pid": a["pid"], "app": a["name"]}} for a in apps]  # app: readable in the proposal
         text = self.propose("overload", steps, tr("PC je přetížené", "The PC is overloaded"), why)
         if text and self.s["voice"] and self.speak:
             first = " a ".join(a["name"].replace(".exe", "") for a in apps[:2])

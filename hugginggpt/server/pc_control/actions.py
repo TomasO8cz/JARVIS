@@ -441,7 +441,7 @@ class Actions:
         cs = {
             "delete": lambda: "smazat " + ", ".join(args["paths"] if isinstance(args.get("paths"), list) else [str(args.get("paths"))]),
             "stop_process": lambda: f"zavřít program {args.get('name') or args.get('pid')}" + (" (násilně)" if args.get("force") else ""),
-            "save_and_close_app": lambda: f"uložit a zavřít {args.get('name') or args.get('pid')}",
+            "save_and_close_app": lambda: f"uložit a zavřít {(args.get('app') or args.get('name') or args.get('pid'))}".replace(".exe", ""),
             "power": lambda: {"sleep": "uspat PC", "hibernate": "hibernovat PC", "shutdown": "vypnout PC (za 60 s, jde zrušit)",
                               "restart": "restartovat PC (za 60 s, jde zrušit)", "sign_out": "odhlásit tě z Windows", "lock": "zamknout PC"}.get(args.get("action"), "napájení"),
             "run_command": lambda: f"spustit příkaz ({args.get('shell') or 'powershell'}): {args.get('command')}",

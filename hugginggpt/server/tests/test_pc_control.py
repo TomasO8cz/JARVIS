@@ -607,13 +607,15 @@ class MonitorTests(Base):
         self.mon.mode_signal = lambda: self.mode
         self.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         self.addCleanup(self.proc.kill)
+        import psutil
+        self.proc_name = psutil.Process(self.proc.pid).name()
         self.unload = mock.patch.object(self.pc.actions, "do_unload_local_model", return_value={"text": "Uvolněno."})
         self.unload_mock = self.unload.start()
         self.addCleanup(self.unload.stop)
 
     def sample(self, t, cpu=0, ram=50, gpu_temp=60, vram=1000, disks=None, hung=None, fg=None, total=10):
         return {"time": t, "cpu": total, "ram": ram, "foreground": fg,
-                "processes": [{"pid": self.proc.pid, "name": "miner.exe", "cpu": cpu, "ram_mb": 500}],
+                "processes": [{"pid": self.proc.pid, "name": self.proc_name, "cpu": cpu, "ram_mb": 500}],
                 "disks": disks or [{"mount": "C:\\", "free_percent": 40, "free_gb": 200}],
                 "gpu": {"temperature": gpu_temp, "memory_used_mb": vram, "memory_total_mb": 8188, "default_power_limit_w": 115,
                         "load": 50, "thermal_throttle": False}, "cpu_temp": None, "hung": hung or []}
@@ -752,6 +754,7 @@ class OverloadTests(MonitorTests):
         self.assertIn("uložit a zavřít", text)
         self.assertIn("udělat i sám na PC", text)
         self.assertEqual(prio, "high")
+        self.assertIn(f"uložit a zavřít {self.proc_name}", text)
         time.sleep(0.2)
         self.assertIn("Počítač je přetížený", said[0])
         self.assertNotIn("ano ", said[0])  # the code is never said aloud

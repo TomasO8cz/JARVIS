@@ -162,7 +162,7 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
     poll_seconds: 15
     keep_days: 14 # how long JARVIS remembers messages and notifications
     all_windows_notifications: false # true = also notifications of PC apps, not only the iPhone
-    send_via: shortcut # shortcut = the iPhone sends it (shortcut "Jarvis odeslat"); phone-link = opens the message in Phone Link
+    send_via: shortcut # shortcut = the iPhone sends it (shortcut "<assistant_name> odeslat", e.g. "ORION odeslat"); phone-link = opens the message in Phone Link
     default_country_prefix: "+420"
     contacts: {} # names without iCloud Contacts, e.g. {"máma": "+420777000000"}
     bridge_port: 8011 # iphone_bridge.py for Apple Shortcuts (only 127.0.0.1; Tailscale brings it to the iPhone)

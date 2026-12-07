@@ -28,6 +28,7 @@ def load(path):
                 **(config.get("apps") or {})}
     settings.setdefault("data_dir", "data/apps")
     set_language(settings["language"])
+    apps.common.set_assistant_name(settings["assistant_name"])
     return config, settings
 
 
@@ -61,10 +62,10 @@ def login_icloud(settings):
     import getpass
     from apps import icloud, icloud_auth
     print(tr("iCloud: použij Apple ID a HESLO PRO APLIKACE (ne své heslo k Apple ID).\n"
-             "Vytvoříš ho na https://account.apple.com -> Přihlášení a zabezpečení -> Hesla pro aplikace (název třeba JARVIS).\n"
+             "Vytvoříš ho na https://account.apple.com -> Přihlášení a zabezpečení -> Hesla pro aplikace (název třeba " + apps.common.assistant_name() + ").\n"
              "Toto heslo umí jen Kalendář a Kontakty; zrušíš ho tamtéž kdykoli.",
              "iCloud: use your Apple ID and an APP-SPECIFIC PASSWORD (not your Apple ID password).\n"
-             "Make one at https://account.apple.com -> Sign-In and Security -> App-Specific Passwords (name it e.g. JARVIS).\n"
+             "Make one at https://account.apple.com -> Sign-In and Security -> App-Specific Passwords (name it e.g. " + apps.common.assistant_name() + ").\n"
              "It can only reach Calendar and Contacts; you can revoke it there at any time."))
     user = icloud_auth.apple_id(settings) or input("Apple ID (e-mail): ").strip()
     password = getpass.getpass(tr("Heslo pro aplikace (xxxx-xxxx-xxxx-xxxx): ", "App-specific password (xxxx-xxxx-xxxx-xxxx): ")).strip()

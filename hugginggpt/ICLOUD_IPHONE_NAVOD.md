@@ -1,8 +1,8 @@
-# iCloud a iPhone v asistentovi (Jarvis)
+# iCloud a iPhone v ORIONovi
 
 *[English version](ICLOUD_IPHONE_GUIDE.md)*
 
-Asistent (výchozí jméno Jarvis, mění se v `assistant_name` v configu) umí pracovat s iCloudem a iPhonem jen přes **oficiální cesty Applu a Microsoftu**. K tvému Apple ID se nikdy nepřihlašuje neoficiálními knihovnami, takže nehrozí zablokování účtu ani únik hesla.
+ORION (jméno se mění v `assistant_name` v configu) umí pracovat s iCloudem a iPhonem jen přes **oficiální cesty Applu a Microsoftu**. K tvému Apple ID se nikdy nepřihlašuje neoficiálními knihovnami, takže nehrozí zablokování účtu ani únik hesla.
 
 ## Co jde a co ne
 
@@ -12,10 +12,10 @@ Asistent (výchozí jméno Jarvis, mění se v `assistant_name` v configu) umí 
 | Kontakty (číslo, e-mail, narozeniny) | ano, jen čtení | CardDAV + heslo pro aplikace |
 | Fotky z iPhonu (ukázat nejnovější, za den, počet, otevřít) | ano | iCloud pro Windows synchronizuje fotky do složky na PC |
 | iCloud Drive (najít, otevřít, poslat soubor do iPhonu) | ano | složka iCloud Drive z iCloudu pro Windows |
-| Příchozí zprávy (SMS, iMessage), hovory, oznámení aplikací | ano | Propojení s telefonem (Phone Link) je ukáže ve Windows, asistent je čte a pamatuje si je 14 dní |
-| Poslat zprávu | ano, vždy po potvrzení | asistent připraví text, ty napíšeš „pošli“; odešle ji iPhone zkratkou, nebo se otevře v Phone Linku |
+| Příchozí zprávy (SMS, iMessage), hovory, oznámení aplikací | ano | Propojení s telefonem (Phone Link) je ukáže ve Windows, ORION je čte a pamatuje si je 14 dní |
+| Poslat zprávu | ano, vždy po potvrzení | ORION připraví text, ty napíšeš „pošli“; odešle ji iPhone zkratkou, nebo se otevře v Phone Linku |
 | Zavolat | ano | přes Phone Link (hovor běží v iPhonu, mluvíš přes PC) |
-| Ovládat asistenta z iPhonu hlasem (Siri) | ano | zkratka „Jarvisi“ (viz níže) nebo konektor v aplikaci Claude |
+| Ovládat ORIONa z iPhonu hlasem (Siri) | ano | zkratka „ORIONe“ (viz níže) nebo konektor v aplikaci Claude |
 | Poslat fotku nebo soubor z iPhonu do PC | ano | zkratka v nabídce Sdílet |
 | Skupinové zprávy, obrázky ve zprávách | **ne** | Phone Link je pro iPhone nepodporuje |
 | Historie zpráv před zapnutím | **ne** | Phone Link posílá jen nové zprávy, když je iPhone připojený přes Bluetooth |
@@ -31,7 +31,7 @@ Asistent (výchozí jméno Jarvis, mění se v `assistant_name` v configu) umí 
 3. Tip: v nastavení Fotek zapni „Stahovat ve formátu High Efficiency“ jen když máš balíček `pillow-heif` (je v requirements.txt), jinak se HEIC fotky ukážou jen jménem.
 
 ### 2. Kalendář a kontakty
-1. Na <https://account.apple.com> → **Přihlášení a zabezpečení** → **Hesla pro aplikace** vytvoř heslo s názvem `Jarvis` (tvar `xxxx-xxxx-xxxx-xxxx`). Toto heslo umí jen kalendář, kontakty a poštu, nic nekoupí a nezmění tvůj účet. Zrušit ho můžeš kdykoli tamtéž.
+1. Na <https://account.apple.com> → **Přihlášení a zabezpečení** → **Hesla pro aplikace** vytvoř heslo s názvem `ORION` (tvar `xxxx-xxxx-xxxx-xxxx`). Toto heslo umí jen kalendář, kontakty a poštu, nic nekoupí a nezmění tvůj účet. Zrušit ho můžeš kdykoli tamtéž.
 2. Ve složce `hugginggpt\server`: `python apps_setup.py login icloud`, zadej Apple ID a heslo pro aplikace. Uloží se do **Správce přihlašovacích údajů Windows**, ne do souboru.
 3. V `configs/config.pc.yaml`: `apps.icloud.enabled: true`, do `apps.calendar.providers` přidej `icloud` (první v seznamu = kam jdou nové události). V `apps.icloud.calendar` můžeš určit kalendář, např. `Domů`.
 4. Ověření: `python apps_setup.py check`.
@@ -42,7 +42,7 @@ Odpojení: `python apps_setup.py logout icloud` (a heslo zruš na account.apple.
 1. Ve Windows otevři **Propojení s telefonem** (Phone Link), vyber **iPhone** a naskenuj QR kód aplikací **Propojení s Windows** v iPhonu. Spáruj přes Bluetooth.
 2. V iPhonu: **Nastavení → Bluetooth → (tvoje PC) → i** zapni **Zobrazovat oznámení**, **Synchronizovat kontakty** a **Sdílet systémová oznámení**.
 3. Ve Windows nech oznámení pro Propojení s telefonem zapnutá (Nastavení → Systém → Oznámení).
-4. Asistent si každých 15 s zkopíruje nová oznámení z iPhonu do `data/apps/iphone_inbox.jsonl`, takže je najde i po zavření oznámení. Čte jen kopii databáze oznámení Windows, originál nemění.
+4. ORION si každých 15 s zkopíruje nová oznámení z iPhonu do `data/apps/iphone_inbox.jsonl`, takže je najde i po zavření oznámení. Čte jen kopii databáze oznámení Windows, originál nemění.
 
 Zkus: „Co mi psala máma?“, „Kdo mi dnes volal?“, „Přišlo mi něco z Instagramu?“, „Zavolej Petrovi.“
 
@@ -57,31 +57,31 @@ Zkus: „Co mi psala máma?“, „Kdo mi dnes volal?“, „Přišlo mi něco z
 
 | Zkratka | Akce |
 | - | - |
-| **Jarvisi** (Siri: „Hej Siri, Jarvisi“) | Diktovat text → Získat obsah URL `…/iphone/ask` POST, JSON `text` = Diktovaný text → Přečíst text (Obsah URL) |
-| **Jarvis odeslat** | Získat obsah URL `…/iphone/outbox` GET → Získat hodnotu slovníku `messages` → Opakovat s každou: Odeslat zprávu (text = `text`, příjemce = `to`) |
-| **Poslat do Jarvise** (v listu Sdílet, vstup Obrázky a Soubory) | Získat obsah URL `…/iphone/file?name=Název souboru` POST, Tělo = Soubor, soubor = Vstup zkratky |
+| **ORIONe** (Siri: „Hej Siri, ORIONe“) | Diktovat text → Získat obsah URL `…/iphone/ask` POST, JSON `text` = Diktovaný text → Přečíst text (Obsah URL) |
+| **ORION odeslat** | Získat obsah URL `…/iphone/outbox` GET → Získat hodnotu slovníku `messages` → Opakovat s každou: Odeslat zprávu (text = `text`, příjemce = `to`) |
+| **Poslat ORIONovi** (v listu Sdílet, vstup Obrázky a Soubory) | Získat obsah URL `…/iphone/file?name=Název souboru` POST, Tělo = Soubor, soubor = Vstup zkratky |
 
 Automatizace (Zkratky → Automatizace → Nová, zvol **Spustit okamžitě**):
 - **Zpráva** od vybraných lidí → Získat obsah URL `…/iphone/message`, JSON `from` = Odesílatel, `text` = Zpráva. Hodí se, když PC není spárované přes Bluetooth. Přijatá zpráva se nikdy nespustí jako příkaz, jen se uloží.
-- **Čas** (např. každou hodinu) nebo **Při otevření aplikace** → spusť zkratku **Jarvis odeslat**, ať připravené zprávy odejdou samy.
+- **Čas** (např. každou hodinu) nebo **Při otevření aplikace** → spusť zkratku **ORION odeslat**, ať připravené zprávy odejdou samy.
 - **Baterie**, **Příchod domů** apod. → `…/iphone/event`, JSON `type` a `text`.
 
-Pozn.: když v configu změníš `assistant_name`, pojmenuj zkratky podle nového jména (asistent pak hlásí např. „zkratka Friday odeslat“).
+Pozn.: když v configu změníš `assistant_name`, přejmenuj zkratky podle nového jména (asistent hlásí „zkratka <jméno> odeslat“) a složku pro soubory v iCloud Drive (výchozí je jméno asistenta, např. `iCloud Drive/ORION`).
 
 ## Posílání zpráv krok za krokem
 1. „Napiš Petrovi, že přijdu o 10 minut později.“
-2. Asistent najde Petra v kontaktech iCloudu (mobilní číslo) a ukáže: *Mám poslat zprávu pro Petr Novák (+420…): „Přijdu o 10 minut později“?*
+2. ORION najde Petra v kontaktech iCloudu (mobilní číslo) a ukáže: *Mám poslat zprávu pro Petr Novák (+420…): „Přijdu o 10 minut později“?*
 3. Napíšeš „pošli“ nebo „ano“ (nebo „zruš“). Bez potvrzení se nic neodešle; když napíšeš cokoli jiného nebo uplyne 10 minut, připravená zpráva se zahodí.
 4. Podle `apps.iphone.send_via`:
-   - `shortcut` (výchozí): zpráva čeká, odešle ji zkratka **Jarvis odeslat** z iPhonu (iMessage i SMS, jako bys ji psal sám).
+   - `shortcut` (výchozí): zpráva čeká, odešle ji zkratka **ORION odeslat** z iPhonu (iMessage i SMS, jako bys ji psal sám).
    - `phone-link`: otevře se okno zprávy v Propojení s telefonem, odešleš Enterem.
 
 ## Bezpečnost
-- Apple ID heslo asistent nikdy nezná. Heslo pro aplikace je ve Správci přihlašovacích údajů Windows a umí jen kalendář/kontakty.
+- Heslo k Apple ID ORION nikdy nezná. Heslo pro aplikace je ve Správci přihlašovacích údajů Windows a umí jen kalendář/kontakty.
 - Most pro Zkratky je jen na 127.0.0.1, chráněný dlouhým tokenem (uložený jen jako hash); po 20 špatných pokusech se na 10 minut zamkne. Nový token: `--new-token` (starý přestane platit).
 - Zprávy od jiných lidí (`/message`) se jen ukládají, nikdy se nespouští jako příkazy.
 - Data z iPhonu (`data/apps/iphone_inbox.jsonl`, nahrané soubory) zůstávají na PC a mažou se po `keep_days` (14 dní).
-- Asistent v iCloudu nic nemaže kromě události, kterou mu výslovně řekneš zrušit.
+- ORION v iCloudu nic nemaže kromě události, kterou mu výslovně řekneš zrušit.
 
 ## Co jsem neověřil na skutečném PC
 Kód je otestovaný 34 automatickými testy (kalendář a kontakty proti skutečnému CalDAV/CardDAV serveru Radicale, databáze oznámení se stejnými tabulkami jako ve Windows). Na tvém PC a iPhonu je potřeba ověřit:

@@ -188,7 +188,7 @@ class Inbox:
 
 
 class Outbox:
-    """Messages waiting for the iPhone shortcut "Jarvis: odeslat zprávy"."""
+    """Messages waiting for the iPhone shortcut "<assistant name> odeslat"."""
 
     def __init__(self, settings):
         self.path = os.path.join(settings.get("data_dir", "data/apps"), "iphone_outbox.json")

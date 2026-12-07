@@ -16,8 +16,8 @@ CATEGORIES = {
     "calendar": ("kalendář", "calendar"),
     "reminder": ("připomínky", "reminders"),
     "email": ("e-maily", "e-mail"),
-    "jarvis": ("hotové úlohy Jarvise", "finished JARVIS tasks"),
-    "system": ("stav PC a Jarvise", "PC and JARVIS status"),
+    "jarvis": ("hotové úlohy asistenta", "finished assistant tasks"),
+    "system": ("stav PC a asistenta", "PC and assistant status"),
 }
 DESTINATIONS = {"pc", "phone", "both", "later", "off"}
 NTFY_PRIORITY = {"low": 2, "default": 3, "high": 4, "urgent": 5}

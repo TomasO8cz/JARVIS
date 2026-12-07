@@ -87,6 +87,7 @@ class ModeManager:
         because the running JARVIS server does that."""
         self.passive = passive
         self.s = dict(settings or {})
+        self.name = str(self.s.get("assistant_name") or "Jarvis")  # assistant_name in the config
         set_language(self.s.get("language") or "cs")
         self.logger = logger
         self.tz = ZoneInfo(self.s.get("timezone") or "Europe/Prague")
@@ -199,8 +200,8 @@ class ModeManager:
             self._flush_held(old)
         if new == "game" and self.game_cfg.get("announce", True) and self.phone.configured:
             what = game["name"] if game else tr("ručně", "manually")
-            self._send_phone(tr("Herní režim zapnut", "Game mode on"),
-                             tr(f"{what}. Oznámení Jarvise teď chodí sem.", f"{what}. JARVIS notifications now come here.")
+            self._send_phone(tr(f"{self.name}: herní režim zapnut", f"{self.name}: game mode on"),
+                             tr(f"{what}. Oznámení teď chodí sem.", f"{what}. Notifications now come here.")
                              + self._notes_text(notes), "low")
         return notes
 
@@ -219,6 +220,8 @@ class ModeManager:
             return self._deliver(dest, category, title, text, priority)
 
     def _deliver(self, dest, category, title, text, priority="default"):
+        if not str(title).startswith(self.name):
+            title = f"{self.name}: {title}"  # the phone shows the ntfy topic, the PC shows PowerShell as the sender
         if dest == "off":
             self.logger.info(f"notification dropped ({self.current}): {title}")
             return "off"
@@ -279,7 +282,8 @@ class ModeManager:
             return
         target = self.modes.get(old, {}).get("digest_to") or self.route("jarvis")
         lines = [f"• {i['at'][11:16]} {i['title']}: {i['text']}"[:400] for i in deliver]
-        title = tr(f"Co přišlo během režimu {label(old)} ({len(deliver)})", f"While in {label(old)} mode ({len(deliver)})")
+        title = tr(f"{self.name}: co přišlo během režimu {label(old)} ({len(deliver)})",
+                   f"{self.name}: while in {label(old)} mode ({len(deliver)})")
         result = self._deliver(target if target != "later" else "both", "jarvis", title, "\n".join(lines))
         if result == "later":  # nothing could be sent; it is held again for next time
             self.logger.warning("modes: summary could not be sent")
@@ -373,7 +377,7 @@ class ModeManager:
                 if not self.phone.configured:
                     raise AppError(tr("Oznámení na iPhone nejsou nastavená. Na PC spusť: python modes_setup.py phone",
                                       "Phone notifications are not set up. On the PC run: python modes_setup.py phone"))
-                self.phone.send(tr("Test Jarvise", "JARVIS test"), tr("Oznámení na iPhone fungují.", "Phone notifications work."))
+                self.phone.send(tr(f"{self.name}: zkouška", f"{self.name}: test"), tr("Oznámení na iPhone fungují.", "Phone notifications work."))
                 return {"generated text": tr("Zkušební oznámení je odeslané na iPhone.", "A test notification was sent to the iPhone.")}
             raise AppError(tr("Nerozumím příkazu pro režim.", "I don't understand the mode command."))
         except AppError as e:
@@ -478,7 +482,7 @@ class ModeManager:
             elif kind == "power":
                 parts.append(tr("plán napájení Vysoký výkon", "High performance power plan"))
             elif kind == "lowered":
-                parts.append(tr(f"Jarvis a pomocné programy běží s nižší prioritou ({value})", f"JARVIS and helpers at lower priority ({value})"))
+                parts.append(tr(f"{self.name} a pomocné programy běží s nižší prioritou ({value})", f"{self.name} and helpers at lower priority ({value})"))
             elif kind == "game":
                 parts.append(tr(f"hra má prioritu {value}", f"the game has priority {value}"))
             elif kind == "closed":

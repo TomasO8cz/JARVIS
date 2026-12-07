@@ -25,6 +25,7 @@ def load(config_path):
         config = yaml.safe_load(f)
     settings = dict(config.get("modes") or {})
     settings.setdefault("language", config.get("language", "cs"))
+    settings.setdefault("assistant_name", config.get("assistant_name") or "Jarvis")
     settings.setdefault("timezone", (config.get("apps") or {}).get("timezone") or "Europe/Prague")
     endpoint = ((config.get("local") or {}).get("endpoint") or "").rstrip("/").removesuffix("/v1")
     settings.setdefault("ollama_url", endpoint)
@@ -59,7 +60,7 @@ def main(argv=None):
             print(f"   Server: {m.phone.server}  ({url})")
             print("3. Keep the topic secret: anyone who knows it can read the notifications. New one: --new-topic")
         try:
-            m.phone.send("JARVIS", "Oznámení na iPhone fungují. 🎮" if cs else "Phone notifications work. 🎮")
+            m.phone.send(m.name, "Oznámení na iPhone fungují. 🎮" if cs else "Phone notifications work. 🎮")
             print("Zkušební oznámení odesláno." if cs else "Test notification sent.")
         except Exception as e:
             print(("Test se nepodařil: " if cs else "The test failed: ") + str(e))

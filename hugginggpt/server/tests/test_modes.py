@@ -396,11 +396,12 @@ class ManagerTests(unittest.TestCase):
         m, clock = manager(self.tmp, system)
         self.assertEqual(m.tick(), "normal")
         self.assertEqual(m.notify("jarvis", "Hotovo", "Obrázek je hotový"), "pc")
+        self.assertEqual(system.toasts, [("Jarvis: Hotovo", "Obrázek je hotový")])
         system.add(10, "hra.exe")
         self.assertEqual(m.tick(), "game")
         self.assertEqual(system.plan, HIGH)
         self.assertEqual(system.priorities[10], "high")
-        self.assertEqual(m.phone.sent[0][0], "Herní režim zapnut")  # announce
+        self.assertEqual(m.phone.sent[0][0], "Jarvis: herní režim zapnut")  # announce
         self.assertEqual(m.notify("calendar", "Za 15 min", "Trénink"), "phone")
         self.assertEqual(len(system.toasts), 1)  # nothing new on the PC
         self.assertEqual(m.local_llm_policy(), "last_resort")
@@ -427,7 +428,7 @@ class ManagerTests(unittest.TestCase):
         clock.now = at(2026, 12, 7, 14, 31)
         self.assertEqual(m.tick(), "normal")
         title, text, _ = m.phone.sent[-1]
-        self.assertIn("Co přišlo během režimu školní (1)", title)
+        self.assertIn("Jarvis: co přišlo během režimu školní (1)", title)
         self.assertIn("Prezentace je hotová", text)
         self.assertEqual(m.state.get("modes", "held"), [])
 
@@ -553,9 +554,11 @@ class ManagerTests(unittest.TestCase):
         set_language("en")
         try:
             m, clock = manager(self.tmp, settings={"language": "en"})
+            m.name = "Friday"
             r = m.quick("game mode on")
             self.assertIn("Game mode on until", r["generated text"])
             self.assertIn("Notifications: all to the iPhone", r["generated text"])
+            self.assertEqual(m.phone.sent[0][0], "Friday: game mode on")
         finally:
             set_language("cs")
 

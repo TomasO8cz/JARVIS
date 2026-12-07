@@ -75,6 +75,8 @@ python apps_setup.py try "co mám zítra v kalendáři"
 
 ## Bezpečnost
 
+- Jarvis sám udělá všechno, co jde vrátit. Než něco smaže (třeba zruší událost v kalendáři), zeptá se a čeká na tvoje „ano“. Odpověď platí 5 minut, „ne“ nebo jiný příkaz smazání zruší.
+
 - Událost se nikdy nevytvoří dvakrát: Jarvis si pamatuje, co z které tabulky udělal, a kontroluje i kalendář.
 - Když odpovídá víc událostí nebo úkolů, Jarvis se zeptá, kterou myslíš, a nic nemění.
 - Tabulka s víc než 100 událostmi se neimportuje (`apps.email_to_calendar.max_events`).

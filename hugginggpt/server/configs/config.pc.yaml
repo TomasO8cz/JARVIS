@@ -138,8 +138,8 @@ apps: # connected apps; sign in once on the PC: python apps_setup.py login googl
   excel:
     folders: [] # where to look for Excel files on the PC; empty = Documents, Desktop, Downloads, OneDrive
   office: # Word and PowerPoint
-    save_folder: # new files on the PC; empty = Documents\Jarvis
-    onedrive_folder: Jarvis # new files go here on OneDrive when Microsoft is connected, unless you say "na PC"
+    save_folder: # new files on the PC; empty = Documents\<assistant_name>
+    onedrive_folder: # empty = a folder named like the assistant (assistant_name); new files go here on OneDrive when Microsoft is connected, unless you say "na PC"
     folders: [] # where to look for .docx/.pptx on the PC; empty = the Excel folders
   launcher:
     aliases: {} # your own names, e.g. {"hra": "C:\\Games\\Hra\\hra.exe", "bankovnictví": "https://..."}

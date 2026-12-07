@@ -7,9 +7,11 @@ user's request for an app into a task such as {"task": "calendar", "args": {"tex
 checked by Claude like every other stage) to turn that text into a strict JSON command,
 and the connector carries it out through the app's API and reports what it did.
 """
+import re
+import time
 import traceback
 
-from .common import AppError, StateStore, set_language, timezone, tr
+from .common import AppError, StateStore, assistant_name, set_assistant_name, set_language, timezone, tr
 
 TASKS = {
     "music-control": "play, pause, skip, volume, play a song/artist/playlist on Spotify, what is playing",
@@ -36,6 +38,7 @@ class AppHub:
         self.settings = dict(settings or {})
         self.settings.setdefault("data_dir", "data/apps")
         set_language(self.settings.get("language") or "cs")  # cs (default) or en
+        set_assistant_name(self.settings.get("assistant_name"))
         self.logger = logger
         self.tz = timezone(self.settings)
         self.state = StateStore(f"{self.settings['data_dir']}/state.json")
@@ -45,6 +48,7 @@ class AppHub:
         self.tasks = [t for t in wanted if t in TASKS and (t not in MICROSOFT_ONLY or self.microsoft)
                       and (t not in GOOGLE_ONLY or self.google)]
         self._parts = {}
+        self.pending = None  # an irreversible step waiting for the user's "yes": {"run", "until"}
 
     # Connectors are built on first use, so a missing sign-in only affects that app.
     def part(self, name):
@@ -123,6 +127,29 @@ class AppHub:
             return None
         return self.run("music-control", text, llm=None)
 
+    YES = re.compile(r"^(ano|jo|jj|jasně|jasne|potvrzuji|potvrzuju|smaž|smaz|zruš|zrus|ano,? .*|yes|yep|sure|confirm|do it|ok|okay)[.!]*$", re.IGNORECASE)
+    NO = re.compile(r"^(ne|nee|nech to|nechat|nemaž|nemaz|storno|zrušit to ne|no|nope|cancel|don't|dont)[.!]*$", re.IGNORECASE)
+
+    def answer_pending(self, text):
+        """The user's answer to a confirmation question (e.g. deleting an event). Returns the
+        result, or None when nothing is waiting or the message is something else (then the
+        waiting step is dropped: it only runs on a clear yes right after the question)."""
+        pending, self.pending = self.pending, None
+        if not pending or time.time() > pending["until"]:
+            return None
+        answer = str(text or "").strip()
+        if self.NO.match(answer):
+            return {"generated text": tr("Dobře, nic jsem nezměnil.", "OK, I changed nothing.")}
+        if self.YES.match(answer):
+            try:
+                return pending["run"]()
+            except AppError as e:
+                return {"error": str(e)}
+            except Exception as e:
+                self.logger.error(f"confirmed step failed: {traceback.format_exc()}")
+                return {"error": tr(f"Nepodařilo se: {e}", f"Failed: {e}")}
+        return None
+
     def run(self, task, text, llm):
         if task not in self.tasks:
             return {"error": tr(f"Aplikace {task} není zapnutá (apps.tasks v configu).", f"The app {task} is not enabled (apps.tasks in the config).")}
@@ -130,6 +157,9 @@ class AppHub:
             return {"error": tr("Chybí zadání pro aplikaci.", "The request for the app is empty.")}
         try:
             result = self.part(task).run(text, llm)
+            confirm = result.pop("confirm", None)
+            if confirm is not None:  # irreversible: wait for the user's yes (5 minutes)
+                self.pending = {"run": confirm, "until": time.time() + 300}
             self.logger.info(f"app {task}: {result.get('generated text', '')[:500]}")
             return result
         except AppError as e:

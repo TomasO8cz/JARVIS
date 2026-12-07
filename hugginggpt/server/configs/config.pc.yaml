@@ -6,7 +6,7 @@
 #   `max_ram_gb` of them stay in RAM; the least recently used one is unloaded for a new
 #   one, and idle ones are unloaded after `idle_unload_minutes`.
 # - 8 GB VRAM: expert models are moved to the GPU only while they run. The local LLM
-#   (llama3.1:8b, about 5 GB in Q4) is unloaded from the GPU before an expert model runs
+#   (qwen3:8b with `model: auto`, about 5 GB in Q4) is unloaded from the GPU before an expert model runs
 #   (`free_vram_for_experts`), so the two never share the 8 GB.
 # - Set these for Ollama (Windows: System > Environment variables, then restart Ollama):
 #     OLLAMA_CONTEXT_LENGTH=8192   matches `local.context_length`
@@ -23,12 +23,15 @@
 #   prompt short enough for the local model's 8k context.
 assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
 language: cs # language of JARVIS: cs (default) or en
-primary_provider: both # who leads: claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
+subscriptions: # what you pay for; nothing is required. Sets the presets marked `auto` below (tiers.py)
+  claude: pro # none, free, pro, max5, max20 or api (Claude Free has no Claude Code, so it counts as none)
+  chatgpt: go # none, free, go, plus, pro or api (Free and Go are tried; set aside if the plan cannot use the Codex CLI)
+primary_provider: auto # who leads: auto (from subscriptions), claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
   # Claude Code and run `claude` once to sign in. For personal use on this PC only.
   # api = the Claude API with an API key (billed per token).
-  backend: claude_code
+  backend: auto # auto (from subscriptions), claude_code or api
   claude_code:
     model: opus # Claude Opus 5.5, the main controller; or sonnet/haiku to stretch the weekly limit, empty = plan default
     effort: # empty = default; low, medium, high
@@ -39,7 +42,8 @@ anthropic:
   context_length: 200000 # used to trim chat history (token counts are approximated)
 local: # local OpenAI-compatible server (Ollama by default)
   endpoint: http://localhost:11434 # "/v1/chat/completions" is appended
-  model: llama3.1:8b # as listed by `ollama list`
+  model: auto # auto = picked for your GPU/RAM (qwen3:8b on 8 GB VRAM); or any model from `ollama list`
+  vision_model: auto # local model for images when no subscription can do it; auto, a model name, or none
   api_key: # optional, Ollama ignores it
   context_length: 8192 # keep equal to OLLAMA_CONTEXT_LENGTH
   free_vram_for_experts: true # unload the LLM from the 8 GB GPU before an expert model runs
@@ -50,16 +54,12 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
   mode: auto # auto, claude or local
   max_claude_input_tokens: 4000 # larger requests go to the local model to save Claude Pro limits; 0 = no limit
   fallback_order: [claude, chatgpt, local] # after the preferred backend; Claude checks every ChatGPT and local answer
-  stages: # preferred backend per stage in auto mode (claude, chatgpt or local)
-    parse_task: claude
-    choose_model: local
-    response_results: claude
-    chitchat: local
-    app_command: claude # turning a request for an app (calendar, music, e-mail...) into a command
+  stages: auto # auto (from subscriptions) or, per stage, claude (= the leading model) or local, e.g.
+  #   {parse_task: claude, choose_model: local, response_results: claude, chitchat: local}
   cooldown_seconds: 300 # how long to skip a backend that is offline or has no credentials (a Pro usage limit waits until its reset)
   budget: # weekly Claude budget, to stay inside the Claude Pro weekly limit
     enabled: true
-    weekly_budget_usd: 25 # API-equivalent cost per week; a first guess, recalibrated when Claude reports the weekly limit
+    weekly_budget_usd: auto # API-equivalent USD per week; auto = Pro 25, Max5 125, Max20 500, API 10 (a spending cap); recalibrated when Claude reports the weekly limit
     review_share: 0.5 # share kept for Claude checking and correcting the local model
     safety_margin: 0.1 # never plan to use the last 10 %
     head_start_days: 1 # how far ahead of an even daily pace each share may run

@@ -23,6 +23,7 @@ def load_jarvis():
     config["huggingface"]["token"] = "hf_test"
     config["apps"]["data_dir"] = os.path.join(tmp, "apps")
     config["modes"]["data_dir"] = os.path.join(tmp, "modes")
+    config["comms"]["data_dir"] = os.path.join(tmp, "comms")
     config["modes"]["signal_file"] = os.path.join(tmp, "modes", "game_mode.json")
     config["pc_control"]["data_dir"] = os.path.join(tmp, "pc")
     config["routing"]["learning"]["dataset_dir"] = os.path.join(tmp, "distill")
@@ -184,6 +185,48 @@ class Integration(unittest.TestCase):
             self.assertEqual(modes.name, g["config"].get("assistant_name") or "ORION")
             self.assertEqual(client.post("/notify", json={}).status_code, 400)
 
+    def test_comms_is_wired_in(self):
+        g = self.g
+        comms = g["COMMS"]
+        self.assertIsNotNone(comms)
+        self.assertEqual(type(g["MODES"].phone).__name__, "PhoneFanout")  # phone pushes also go to Telegram
+        self.assertEqual(comms.name, g["config"].get("assistant_name") or "Jarvis")
+
+    def test_quick_reminder_skips_llm(self):
+        g = self.g
+        with mock.patch.dict(g, {"send_request": lambda data: self.fail("no LLM call expected")}):
+            answer = g["chat_huggingface"]([{"role": "user", "content": "připomeň mi za 20 minut vyndat prádlo"}], "", "auto", "auto")
+        self.assertTrue(answer["message"].startswith("Připomenu ti to dnes v") or answer["message"].startswith("Připomenu ti to zítra v"))
+        self.assertEqual(g["COMMS"].proactive.list_reminders()[-1]["text"], "vyndat prádlo")
+        g["COMMS"].proactive.clear_reminders()
+
+    def test_phone_message_runs_the_whole_pipeline(self):
+        g = self.g
+        seen = []
+
+        def fake_chat(messages, *a, **k):
+            seen.append(messages)
+            return {"message": "Ahoj"}
+        with mock.patch.dict(g, {"chat_huggingface": fake_chat}):
+            self.assertEqual(g["_comms_ask"]("ahoj", [{"role": "assistant", "content": "Tady Jarvis."}]), "Ahoj")
+        self.assertEqual(seen[0][-1], {"role": "user", "content": "ahoj"})
+        self.assertEqual(len(seen[0]), 2)
+
+    def test_comms_endpoints_for_jarvis_hub(self):
+        g = self.g
+        captured = {}
+        with mock.patch.object(g["waitress"], "serve", lambda app, host, port: captured.setdefault("app", app)):
+            g["server"]()
+        client = captured["app"].test_client()
+        status = client.get("/comms/status").json
+        self.assertFalse(status["phone"]["enabled"])
+        self.assertEqual(status["policy"]["school"], "urgent_only")
+        answer = client.post("/comms/test-call", json={"kind": "phone"})
+        self.assertEqual(answer.status_code, 400)  # no Twilio credentials in the test config
+        self.assertIn("missing", answer.json["error"])
+        self.assertFalse(client.post("/comms/test-call", json={"kind": "check"}).json["ok"])
+        self.assertEqual(client.post("/comms/test-call", json={"kind": "nope"}).status_code, 400)
+
 
 class PCIntegration(unittest.TestCase):
     @classmethod
@@ -246,6 +289,17 @@ class PCIntegration(unittest.TestCase):
             ask = g["pc_llm"]("", "auto", "auto")
             ask("system", "ztlum to")
             self.assertFalse(ask.verified)  # so PC control will ask before any change
+
+    def test_pc_questions_go_to_the_phone_as_proposals(self):
+        g = self.g
+        with mock.patch.object(g["COMMS"], "propose", return_value="telegram") as propose:
+            self.assertEqual(g["_pc_notify"]("Aplikace neodpovídá", "Word visí.\nPotvrď odpovědí „ano 1234“ (platí 10 min), nebo „ne“.", "high"),
+                             "telegram")
+            propose.assert_called_once()
+            with mock.patch.object(g["MODES"], "notify", return_value="pc") as notify:
+                g["_pc_notify"]("Grafika horká", "85 °C", "high")
+            propose.assert_called_once()
+            notify.assert_called_once_with("system", "Grafika horká", "85 °C", "high")
 
 
 if __name__ == "__main__":

@@ -52,6 +52,9 @@ chatgpt: # ChatGPT through the OpenAI Codex CLI with your ChatGPT plan (`codex l
   model: # empty = Codex default for your plan
 routing: # Claude plans and answers, the local model does the repetitive and token-heavy work; remove this section to use Claude only
   mode: auto # auto, claude or local
+  style: local_first # local_first: the local model does the main work and the leading model (Claude) advises before
+  #   the hard stages and reviews and edits after; lead_first: the leading model does the stages in `stages`
+  advise_stages: [parse_task, response_results] # hard stages where the leading model first gives the local model guidance
   max_claude_input_tokens: 4000 # larger requests go to the local model to save Claude Pro limits; 0 = no limit
   fallback_order: [claude, chatgpt, local] # after the preferred backend; Claude checks every ChatGPT and local answer
   stages: auto # auto (from subscriptions) or, per stage, claude (= the leading model) or local, e.g.

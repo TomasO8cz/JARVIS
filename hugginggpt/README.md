@@ -104,6 +104,10 @@ python models_server.py --config configs/config.default.yaml # required when `in
 python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
 
+#### Local first: `routing.style`
+
+With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT reviews the simple stages first to save Claude's limit. If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.
+
 #### No subscription needed: `subscriptions`
 
 Jarvis runs without any subscription. Set what you have in `subscriptions` (`claude`: none, free, pro, max5, max20, api; `chatgpt`: none, free, go, plus, pro, api), and the settings marked `auto` follow from it (`tiers.py`): who leads, the Claude backend, the weekly Claude budget (Pro 25, Max5 125, Max20 500, API 10 USD a week) and how much work the leading model takes. With none, Jarvis runs fully on the local model: `local.model: auto` picks it for the GPU and RAM (qwen3:8b on 8 GB VRAM), `local.vision_model: auto` adds a local vision model for images, task plans are checked for valid JSON and fixed by the local model, and text-to-speech uses the free Edge TTS. Claude Free has no Claude Code, so it counts as none. ChatGPT Free and Go do not list the Codex CLI; Jarvis tries them and sets ChatGPT aside if the plan refuses.

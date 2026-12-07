@@ -373,7 +373,7 @@ def choose_backends(stage, data):
     if mode in ["claude", "chatgpt", "local"]:
         return [mode]
     stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
-    preferred = stages.get(stage, "claude")
+    preferred = "local" if routing_style() == "local_first" else stages.get(stage, "claude")
     if preferred == "claude" or (preferred == "chatgpt" and not chatgpt_enabled()):
         preferred = LEAD if preferred == "claude" else "local"  # "claude" in the stages means the leading model
     max_claude_tokens = routing.get("max_claude_input_tokens", 0)
@@ -480,9 +480,14 @@ def unverified(stage, answer):
         return answer + UNVERIFIED_NOTE
     return answer
 
-def choose_reviewer(backend, skip=()):
-    """The leading model reviews; in "both" ChatGPT reviews when Claude cannot."""
-    for reviewer in ["claude", "chatgpt"] if PRIMARY_PROVIDER == "both" else [LEAD]:
+def choose_reviewer(backend, skip=(), stage=None):
+    """The leading model reviews; in "both" ChatGPT reviews when Claude cannot, and reviews the
+    simple stages first (to save Claude's limit for the hard ones)."""
+    advise_stages = (config.get("routing") or {}).get("advise_stages", ["parse_task", "response_results"])
+    order = [LEAD]
+    if PRIMARY_PROVIDER == "both":
+        order = ["chatgpt", "claude"] if stage is not None and stage not in advise_stages else ["claude", "chatgpt"]
+    for reviewer in order:
         if reviewer == backend or reviewer in skip or not backend_enabled(reviewer) or not is_backend_available(reviewer):
             continue
         if reviewer == "claude" and BUDGET is not None and not BUDGET.allow("review"):
@@ -501,7 +506,7 @@ def review_local_answer(stage, data, answer, api_key, backend="local"):
     review["messages"] = list(data["messages"]) + [{"role": "user", "content": REVIEW_INSTRUCTION.format(answer=answer)}]
     tried = []
     while True:
-        reviewer = choose_reviewer(backend, skip=tried)
+        reviewer = choose_reviewer(backend, skip=tried, stage=stage)
         if reviewer is None:
             return unverified(stage, answer)  # no review possible; keep the answer
         tried.append(reviewer)
@@ -523,6 +528,50 @@ def review_local_answer(stage, data, answer, api_key, backend="local"):
     LEARNING.save_example(stage, data["messages"], verdict, f"{reviewer}_correction")
     return verdict
 
+# Local-first (routing.style: local_first): the local model does the main work on every stage.
+# Before a hard stage (routing.advise_stages) the leading model gives short guidance the local
+# model follows; afterwards it reviews and edits the local answer (review_local_answer).
+ADVICE_INSTRUCTION = (
+    "A smaller local model will do the request above, not you. Do not do it yourself. "
+    "Give it brief guidance that makes its answer accurate and thorough: the key facts it may not "
+    "know, the approach or steps, the exact output format required, and the likely mistakes to avoid. "
+    "At most 150 words, as plain bullet points."
+)
+
+def routing_style():
+    return (config.get("routing") or {}).get("style", "local_first")
+
+def get_advice(stage, data, api_key):
+    advise_stages = (config.get("routing") or {}).get("advise_stages", ["parse_task", "response_results"])
+    if routing_style() != "local_first" or stage not in advise_stages or PRIMARY_PROVIDER == "local":
+        return None
+    request = dict(data)
+    request["messages"] = list(data["messages"]) + [{"role": "user", "content": ADVICE_INSTRUCTION}]
+    for adviser in ["claude", "chatgpt"] if PRIMARY_PROVIDER == "both" else [LEAD]:
+        if not backend_enabled(adviser) or not is_backend_available(adviser):
+            continue
+        if adviser == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
+            continue
+        advice = send_anthropic_request(dict(request), api_key) if adviser == "claude" else send_chatgpt_request(dict(request))
+        if isinstance(advice, str) and advice.strip():
+            logger.info(f"stage {stage}: {adviser} gave the local model guidance")
+            return advice.strip()
+        if isinstance(advice, dict):
+            if advice.pop("refused", False):
+                return None
+            retry_at = advice.pop("retry_at", None)
+            if advice.pop("unavailable", False):
+                mark_backend_down(adviser, advice["error"]["message"], retry_at)
+    return None
+
+def with_advice(data, advice):
+    if not advice:
+        return dict(data)
+    guided = dict(data)
+    note = {"role": "system", "content": "Guidance from a senior assistant for this request (follow it; do not mention it):\n" + advice}
+    guided["messages"] = list(data["messages"][:-1]) + [note, data["messages"][-1]]
+    return guided
+
 def route_request(data, api_key):
     stage = data.pop("stage", "chitchat")
     result = None
@@ -537,7 +586,7 @@ def route_request(data, api_key):
         elif backend == "chatgpt":
             result = send_chatgpt_request(dict(data))
         else:
-            result = send_local_request(dict(data))
+            result = send_local_request(with_advice(data, get_advice(stage, data, api_key)))
         if not isinstance(result, dict):
             logger.info(f"stage {stage} answered by {backend}")
             if backend == LEAD:

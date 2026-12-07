@@ -263,7 +263,7 @@ class Privacy(unittest.TestCase):
         """The USB bundle carries the code as a git bundle, so ignored files can never be in it."""
         for path in ["hugginggpt/server/data/profile.json", "hugginggpt/server/data/distill/x.jsonl",
                      "hugginggpt/server/data/finetune/gguf/model.gguf", "hugginggpt/server/data/apps/google_token.json",
-                     "hugginggpt/server/data/comms/telegram.json", "hugginggpt/server/configs/config.user.yaml",
+                     "hugginggpt/server/data/comms/telegram.json", "hugginggpt/server/data/memory.jsonl", "hugginggpt/server/configs/config.user.yaml",
                      "hugginggpt/remote/config.yaml", "hugginggpt/server/logs/install.log"]:
             r = subprocess.run(["git", "-C", ROOT, "check-ignore", "-q", path])
             self.assertEqual(r.returncode, 0, path)

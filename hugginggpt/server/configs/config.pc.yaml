@@ -1,0 +1,413 @@
+# Tuned for: Windows 11, AMD Ryzen 5 5600X/5600G, 16 GB RAM, GeForce RTX 4060 (8 GB VRAM).
+#
+# Limits of this PC and how this config handles them:
+# - 16 GB RAM: all expert models are installed (`local_deployment: full`, about 30 GB on
+#   disk), but each one is loaded only when a task needs it (`lazy_loading`). At most
+#   `max_ram_gb` of them stay in RAM; the least recently used one is unloaded for a new
+#   one, and idle ones are unloaded after `idle_unload_minutes`.
+# - 8 GB VRAM: expert models are moved to the GPU only while they run. The local LLM
+#   (qwen3:8b with `model: auto`, about 5 GB in Q4) is unloaded from the GPU before an expert model runs
+#   (`free_vram_for_experts`), so the two never share the 8 GB.
+# - Set these for Ollama (Windows: System > Environment variables, then restart Ollama):
+#     OLLAMA_CONTEXT_LENGTH=8192   matches `local.context_length`
+#     OLLAMA_FLASH_ATTENTION=1     less VRAM for the context
+#     OLLAMA_KV_CACHE_TYPE=q8_0    halves the VRAM of the context cache
+#     OLLAMA_MAX_LOADED_MODELS=1   never keep two LLMs on the GPU
+# - Online fallbacks (`online`): a task without a downloaded local model, or whose model
+#   fails to load or run, runs online instead, as long as the PC is connected.
+# - SSD and HDD: `models_dirs` lists model folders, searched in order. Put the models you
+#   use most (and Ollama's models) on the SSD and the rest on the HDD. First load of a
+#   model takes about 2 to 5 s from an NVMe SSD, 5 to 10 s from a SATA SSD and 20 to 40 s
+#   from an HDD; after that it stays in RAM until it is unloaded.
+# - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
+#   prompt short enough for the local model's 8k context.
+assistant_name: ORION # the assistant's name in answers, voice and the web client; change it as you like
+language: cs # language of ORION: cs (default) or en
+subscriptions: # what you pay for; nothing is required. Sets the presets marked `auto` below (tiers.py)
+  claude: pro # none, free, pro, max5, max20 or api (Claude Free has no Claude Code, so it counts as none)
+  chatgpt: go # none, free, go, plus, pro or api (Free and Go are tried; set aside if the plan cannot use the Codex CLI)
+profile: # ORION learns your preferences and habits from conversations (the local model does it, no subscription usage)
+  enabled: true
+  file: data/profile.json # everything it learned; you can read, edit or delete it. Say "zapomeň, že ..." to remove a fact
+  max_facts: 60
+  min_habit_count: 3 # a topic counts as a habit after this many requests at that time of day
+  memory: true # keep every conversation (data/memory.jsonl) and recall related ones
+  lessons: true # learn lessons from mistakes and follow them
+primary_provider: auto # who leads: auto (from subscriptions), claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
+anthropic:
+  # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
+  # Claude Code and run `claude` once to sign in. For personal use on this PC only.
+  # api = the Claude API with an API key (billed per token).
+  backend: auto # auto (from subscriptions), claude_code or api
+  claude_code:
+    model: opus # Claude Opus 5.5, the main controller; or sonnet/haiku to stretch the weekly limit, empty = plan default
+    effort: # empty = default; low, medium, high
+  api_key: # backend api only: leave empty to use ANTHROPIC_API_KEY or an `ant auth login` profile
+  model: claude-opus-5-5
+  effort: medium # low, medium, high, xhigh or max
+  max_tokens: 16000
+  context_length: 200000 # used to trim chat history (token counts are approximated)
+local: # local OpenAI-compatible server (Ollama by default)
+  endpoint: http://localhost:11434 # "/v1/chat/completions" is appended
+  model: auto # auto = picked for your GPU/RAM (qwen3:8b on 8 GB VRAM); or any model from `ollama list`
+  vision_model: auto # local model for images when no subscription can do it; auto, a model name, or none
+  api_key: # optional, Ollama ignores it
+  context_length: 8192 # keep equal to OLLAMA_CONTEXT_LENGTH
+  free_vram_for_experts: true # unload the LLM from the 8 GB GPU before an expert model runs
+chatgpt: # ChatGPT through the OpenAI Codex CLI with your ChatGPT plan (`codex login`)
+  enabled: true # used when primary_provider is not set; if your plan cannot use Codex, ORION sets ChatGPT aside and goes on without it
+  model: # empty = Codex default for your plan
+routing: # Claude plans and answers, the local model does the repetitive and token-heavy work; remove this section to use Claude only
+  mode: auto # auto, claude or local
+  style: local_first # local_first: the local model does the main work and the leading model (Claude) advises before
+  #   the hard stages and reviews and edits after; lead_first: the leading model does the stages in `stages`
+  advise_stages: [parse_task, response_results] # hard stages where the leading model first gives the local model guidance
+  lead_stages: [app_command, pc_command] # stages that act on the PC or in apps: the leading model does them even in local_first
+  max_claude_input_tokens: 4000 # larger requests go to the local model to save Claude Pro limits; 0 = no limit
+  decider: claude # with primary_provider both: claude decides, guides, reviews and edits and ChatGPT only suggests ideas; chatgpt = the mirror image
+  # fallback_order: [claude, chatgpt, local] # backends after the preferred one; default: decider, the other one, local
+  stages: auto # auto (from subscriptions) or, per stage, claude (= the leading model) or local, e.g.
+  #   {parse_task: claude, choose_model: local, response_results: claude, chitchat: local}
+  cooldown_seconds: 300 # how long to skip a backend that is offline or has no credentials (a Pro usage limit waits until its reset)
+  budget: # weekly Claude budget, to stay inside the Claude Pro weekly limit
+    enabled: true
+    weekly_budget_usd: auto # API-equivalent USD per week; auto = Pro 25, Max5 125, Max20 500, API 10 (a spending cap); recalibrated when Claude reports the weekly limit
+    review_share: 0.5 # share kept for Claude checking and correcting the local model
+    safety_margin: 0.1 # never plan to use the last 10 %
+    head_start_days: 1 # how far ahead of an even daily pace each share may run
+    week_start_weekday: 0 # 0 = Monday; set to when your Pro weekly limit resets
+    week_start_hour: 0
+  learning: # Claude checks the local model and the local model learns from Claude
+    enabled: true
+    target_accuracy: 0.95 # a stage counts as reliable once Claude approves this share of local answers
+    min_reviews: 50 # ... over at least this many checks
+    review_rate: 1.0 # Claude checks every local answer while learning
+    spot_check_rate: 0.3 # ... and checks 30 % of answers once a stage is reliable, to save Claude usage (1.0 = always)
+    mark_unverified: true # if Claude cannot check an answer (budget used up, offline), say so in the answer
+    dataset_dir: data/distill # Claude's answers and corrections, saved as fine-tuning data
+# azure:
+#   api_key: REPLACE_WITH_YOUR_AZURE_API_KEY_HERE
+#   base_url: REPLACE_WITH_YOUR_ENDPOINT_HERE
+#   deployment_name: REPLACE_WITH_YOUR_DEPLOYMENT_NAME_HERE
+#   api_version: "2022-12-01"
+huggingface:
+  token: REPLACE_WITH_YOUR_HUGGINGFACE_TOKEN_HERE # for online Hugging Face models; needs Inference Providers credit @ https://huggingface.co/settings/billing
+online: # run tasks without a local model online
+  enabled: true
+  allow_paid: false # true allows paid services (Hugging Face Inference Providers credit); free ones (Claude, Edge TTS) always run
+  # Services per task, tried in order: claude (images, OCR, documents, text tasks; uses the
+  # Claude credentials above), edge_tts (free speech), huggingface (needs HF credit).
+  # Defaults are in online_inference.py; entries here replace them.
+  tasks:
+    text-to-speech: [edge_tts, huggingface]
+    # text-to-video: [huggingface] # paid per video; uncomment to enable
+  huggingface_provider: auto # order of providers: https://hf.co/settings/inference-providers
+  huggingface_models: # empty = Hugging Face's recommended model for the task
+    text-to-image: black-forest-labs/FLUX.1-schnell
+    text-to-video: Wan-AI/Wan2.2-TI2V-5B
+  edge_tts:
+    voice_cs: cs-CZ-VlastaNeural # used when the text has Czech letters
+    voice_default: en-US-EmmaMultilingualNeural
+apps: # connected apps; sign in once on the PC: python apps_setup.py login google|microsoft|spotify
+  enabled: true
+  # language: en # the apps answer in the top-level `language`; set this only to override it
+  timezone: Europe/Prague
+  data_dir: data/apps # sign-in tokens and what JARVIS remembers (never commit this folder)
+  direct_answers: true # when only apps were used, answer with what they did (no extra Claude call)
+  # Remove a task to switch it off. onedrive and todo need `microsoft.client_id`; the google-* tasks need `google.enabled`.
+  tasks: [music-control, calendar, email-to-calendar, email, onedrive, todo, excel, word, powerpoint,
+          google-drive, google-sheets, google-docs, google-slides, open-app,
+          icloud-photos, icloud-drive, contacts, iphone-notifications, iphone-send, phone-call]
+  google: # Gmail, Google Calendar, Drive, Docs, Sheets, Slides
+    enabled: true
+    client_file: data/apps/google_client.json # OAuth client "Desktop app" from Google Cloud Console
+    calendar_id: primary
+  microsoft: # Outlook mail and calendar, OneDrive, To Do, Excel online (Microsoft 365 or Outlook.com account)
+    client_id: # Application (client) ID of your app registration in the Azure portal; empty = Microsoft off
+    tenant: common # common = personal and work accounts; consumers = personal only
+    calendar_id: # empty = your main Outlook calendar
+  calendar:
+    providers: [google, microsoft] # first = where new events go unless you say "v Outlooku"/"v Googlu"/"v iCloudu"; add icloud for the iPhone calendar
+    default_duration_minutes: 60
+  mail:
+    providers: [google, microsoft]
+  email_to_calendar:
+    max_events: 100 # a bigger table is not imported (protects against a wrong attachment)
+    watch: # automatically turn spreadsheets from these senders into events
+      enabled: false
+      allowed_senders: [] # e-mail addresses or names; required, so strangers cannot fill your calendar
+      interval_minutes: 10
+      days: 3
+      calendar: google
+  spotify:
+    client_id: # from https://developer.spotify.com/dashboard; empty = media keys only (any player)
+    redirect_uri: http://127.0.0.1:8888/callback
+    device_name: # empty = the active device, else this PC
+  excel:
+    folders: [] # where to look for Excel files on the PC; empty = Documents, Desktop, Downloads, OneDrive
+  office: # Word and PowerPoint
+    save_folder: # new files on the PC; empty = Documents\<assistant_name>
+    onedrive_folder: # empty = a folder named like the assistant (assistant_name); new files go here on OneDrive when Microsoft is connected, unless you say "na PC"
+    folders: [] # where to look for .docx/.pptx on the PC; empty = the Excel folders
+  icloud: # iCloud Calendar + Contacts (CalDAV/CardDAV), Photos + Drive (folders of iCloud for Windows); see ICLOUD_IPHONE_NAVOD.md
+    enabled: false # true after: python apps_setup.py login icloud (Apple ID + app-specific password)
+    apple_id: # your Apple ID e-mail (else asked at login)
+    calendar: # iCloud calendar for new events, e.g. "Domů"; empty = the first one
+    read_calendars: [] # calendars to read; empty = all
+    photos_folder: # empty = Pictures\iCloud Photos\Photos (iCloud for Windows)
+    drive_folder: # empty = %USERPROFILE%\iCloudDrive
+    send_folder: # folder in iCloud Drive for files sent to the iPhone; empty = the assistant's name
+  iphone: # messages, calls and notifications through Microsoft Phone Link + Apple Shortcuts
+    watch: true # copy new iPhone notifications from Windows into data/apps/iphone_inbox.jsonl
+    poll_seconds: 15
+    keep_days: 14 # how long JARVIS remembers messages and notifications
+    all_windows_notifications: false # true = also notifications of PC apps, not only the iPhone
+    send_via: shortcut # shortcut = the iPhone sends it (shortcut "<assistant_name> odeslat", e.g. "ORION odeslat"); phone-link = opens the message in Phone Link
+    default_country_prefix: "+420"
+    contacts: {} # names without iCloud Contacts, e.g. {"máma": "+420777000000"}
+    bridge_port: 8011 # iphone_bridge.py for Apple Shortcuts (only 127.0.0.1; Tailscale brings it to the iPhone)
+  launcher:
+    aliases: {} # your own names, e.g. {"hra": "C:\\Games\\Hra\\hra.exe", "bankovnictví": "https://..."}
+modes: # where notifications go (PC / iPhone / later as a summary) and game mode; see MODES_NAVOD.md
+  enabled: true
+  data_dir: data/modes # games added by command, held notifications, the restore file
+  default_mode: normal
+  manual_max_hours: 12 # "jsem ve škole" without an end time lasts at most this long
+  phone: # iPhone push through ntfy (free app "ntfy" from the App Store); set up with: python modes_setup.py phone
+    server: https://ntfy.sh
+    topic: # empty = the random topic modes_setup.py made (kept in data/modes); keep it secret like a password
+    token: # only for your own ntfy server with access control
+  # Each mode: notifications per category -> pc, phone, both, later (summary when the mode ends) or off.
+  # Categories: urgent, calendar, reminder, email, jarvis (finished tasks), system, briefing (morning briefing);
+  # default = everything else.
+  modes:
+    normal:
+      notifications: {briefing: both, default: pc}
+    game: # on while a game runs (see game.games) or by command ("herní režim")
+      notifications: {default: phone}
+    school: # by command ("jsem ve škole do 14:30") or by the timetable below
+      notifications: {urgent: phone, calendar: phone, reminder: phone, briefing: phone, default: later}
+      digest_to: phone # where the summary goes after school
+      # Two-week timetable: week 1 / week 2 counted from cycle_start (any day of a week 1).
+      # cycle_start: 2026-09-01
+      # schedule:
+      #   - {week: 1, days: [po, st], from: "08:00", to: "14:30"}
+      #   - {week: 1, days: [út, čt, pá], from: "08:00", to: "13:40"}
+      #   - {week: 2, days: [po, út, st, čt], from: "08:00", to: "15:20"}
+      #   - {week: 2, days: [pá], from: "08:00", to: "12:45"}
+      # except_dates: [2026-12-21, 2026-12-22] # holidays, days off
+    work: # on during shifts from the calendar (an event whose title has one of the keywords)
+      notifications: {urgent: phone, calendar: phone, reminder: phone, email: phone, briefing: phone, default: later}
+      digest_to: phone
+      calendar:
+        keywords: [Směna, Práce, Shift] # event titles in Google/Outlook calendar (apps.calendar)
+        start_early_minutes: 30 # also the commute
+        end_late_minutes: 0
+        refresh_minutes: 10
+    night:
+      notifications: {urgent: phone, default: later}
+      digest_to: both
+      schedule:
+        - {days: daily, from: "23:00", to: "07:00"}
+  game:
+    games: [] # exe names or full paths, e.g. ["cs2.exe", "C:\\Games\\Hra\\hra.exe"]; or say "tohle je hra" while it runs
+    detect: true
+    check_seconds: 5
+    exit_grace_seconds: 15 # a game that restarts itself does not end game mode
+    announce: true # one push to the iPhone when game mode turns on
+    unload_local_llm: true # Ollama's model out of VRAM (8 GB is tight for a game and an 8B model)
+    local_llm_while_gaming: last_resort # last_resort (only if Claude and ChatGPT cannot answer), never, or normal
+    expert_models_while_gaming: online # online (tasks run online, the GPU stays free) or allow
+    pause_background: true # e.g. the e-mail watcher waits until the game ends
+    power_plan: high # high, ultimate (if you enabled it), keep, or a powercfg GUID; the old plan comes back after
+    game_priority: high # normal, above_normal or high (never realtime)
+    lower_priority: [ollama.exe, "ollama app.exe"] # ORION itself and models_server.py always get below normal
+    apply_delay_seconds: 5 # the shared signal goes out first, so PC control's monitor can step back before these changes
+    minimize_other_windows: true # browsers, chat and other windows go to the taskbar (nothing is closed)
+    # Saved and closed for the game. Word/Excel/PowerPoint save every open document first (a new one goes to
+    # Documents\<assistant_name>\Uloženo před hrou) and close only when all are saved; other apps close like clicking X,
+    # and one with unsaved work stays open. restore: ask (offer after the game: "obnov"), auto, or never.
+    close_apps:
+      - {name: WINWORD.EXE, restore: ask}
+      - {name: EXCEL.EXE, restore: ask}
+      - {name: POWERPNT.EXE, restore: ask}
+    # - {name: OneDrive.exe, restore: auto}
+    close_wait_seconds: 10
+    save_folder: # empty = Documents\<assistant_name>\Uloženo před hrou
+    # Paused (not closed) for the whole game and resumed after: process names or a part of the
+    # command line. LoRA training (finetune/train_lora.py) by default; add e.g. "backup.exe".
+    suspend_while_gaming: [train_lora.py]
+    stop_services_while_gaming: [] # Windows services, e.g. [WSearch]; needs JARVIS run as administrator, started again after
+    # Other parts of JARVIS (models_server.py, train_lora.py, PC control) read the shared signal
+    # data/modes/game_mode.json (modes/signal.py) and keep the GPU free while it says game_active.
+pc_control: # ORION controls this PC: files, programs, settings, clipboard, screen, commands (see PC_NAVOD.md / PC_GUIDE.md)
+  enabled: true
+  # standard = decides on its own whatever can be undone ("vrať to") and asks only before steps that
+  #   cannot be undone (delete, close a program, shutdown, install, commands that change things,
+  #   send/pay/buy/sign in apps); read_only = only looks; careful = asks before every change;
+  # full = like standard, and also ignores ask_outside_allowed_folders.
+  # Forbidden steps (Windows and program folders, disk formatting, ...) never run at any level.
+  permission_level: standard
+  # full = complete access to Windows: system folders, HKLM registry, services, drivers, power and GPU limits
+  #   (a restore point is made before such a change; deep or irreversible ones still ask; start ORION as
+  #   administrator once with start_as_admin.ps1). standard = those stay off limits.
+  system_access: full
+  data_dir: data/pc # log of actions (actions.jsonl), undo history, ORION's trash; never commit this folder
+  always_confirm: [] # actions that always ask first, e.g. [move, organize_folder, ui_task]
+  never_confirm: [] # only for permission_level careful: low-risk actions that do not ask, e.g. [set_volume]
+  confirmation:
+    timeout_minutes: 10 # "ano <kód>" must come within this time
+    max_attempts: 3 # three wrong codes cancel everything that waits
+    code_digits: 4
+  files:
+    allowed_folders: [] # your folders; empty = your user folder (C:\Users\<you>)
+    ask_outside_allowed_folders: false # true = also ask before changing files outside allowed_folders
+    protected_folders: [] # more folders ORION never changes (Windows, Program Files and the assistant itself always are)
+    private_folders: [] # more folders whose files ORION reads only after asking (.ssh, browser profiles... always are)
+    bulk_confirm_count: 0 # >0 = sorting/moving more files than this asks first (0 = never; it can be undone)
+    trash_max_mb: 2048 # deleted files up to this size go to ORION's trash (undo works); bigger ones to the Recycle Bin
+    trash_days: 30 # ORION's trash is emptied after this many days
+  commands:
+    enabled: true # PowerShell/cmd commands; read-only ones run, others ask first, dangerous ones never run
+    timeout_seconds: 120
+  monitor: # watches performance and keeps the PC stable (see PC_NAVOD.md); in game mode the game always wins
+    enabled: true
+    interval_seconds: 15
+    sustain_seconds: 120 # how long a value must stay bad before ORION acts
+    recover_seconds: 600 # how long it must be fine before temporary changes are put back
+    auto_actions: true # false = only notify, never change anything
+    cpu_process_percent: 50 # a background program using this share of the CPU gets a lower priority
+    cpu_process_percent_game: 20 # ... during game mode
+    ram_percent: 90
+    vram_percent: 95
+    gpu_temp: 83 # °C: unload the local model, then Balanced plan and a lower GPU power limit (not during games)
+    gpu_temp_critical: 90
+    gpu_power_limit_percent: 85 # of the card's default power limit, while it is hot
+    cpu_temp: 90 # °C; CPU temperature needs LibreHardwareMonitor running (free)
+    disk_free_percent: 10
+    disk_free_gb: 15
+    hung_seconds: 60 # a frozen app: ORION asks whether to close it
+    alert_cooldown_minutes: 30
+    ignore_processes: [] # e.g. [obs64.exe, HandBrake.exe]
+    overload_cpu: 90 # PC overloaded (CPU or RAM this high for sustain_seconds): ORION offers, by voice, on the phone
+    overload_ram: 92 #   and in the chat, to save and close the heaviest apps one by one ("ano <kód>"); you can also do it yourself
+    overload_apps: 3
+    voice: true # say the overload proposal aloud on the PC (never during game mode; the code is never said)
+  screen: # operating any app by looking at the screen (Claude with screenshots)
+    enabled: true
+    max_steps: 15 # mouse/keyboard steps per task (each one is a Claude request with a screenshot)
+    max_image_width: 1280 # screenshots are scaled down to this width to save Claude usage
+    settle_seconds: 0.8 # wait after each step so the app can redraw
+comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up with: python comms_setup.py telegram|call
+  enabled: true
+  owner_name: Tomáši # how the morning briefing greets you (vocative); empty = no name
+  data_dir: data/comms # Telegram pairing, the call key, reminders; never share it
+  phone_channels: [telegram, ntfy] # where the modes' "phone" notifications go (both, or just one)
+  telegram: # free two-way chat with a bot of your own (@BotFather); token and chat are saved by comms_setup.py
+    enabled: true
+    reply_voice: auto # auto = answer a voice message with voice too; always; never
+  stt: # what you say -> text, on this PC with faster-whisper (free, offline after the first download)
+    model: medium # on the RTX 4060 (about 1.5 GB VRAM); small is faster, large-v3 more exact
+    cpu_model: small # used in game mode, so the game keeps the GPU
+    device: auto # auto (GPU, CPU in game mode), cuda or cpu
+  tts: # Jarvis' voice: Microsoft Edge online voices (free)
+    voice: # empty = cs-CZ-AntoninNeural (male); cs-CZ-VlastaNeural is female
+    rate: "+5%"
+  calls:
+    # The call page: a hands-free voice conversation in Safari. Reachable only from your own devices
+    # through Tailscale: tailscale serve --bg --https=8443 http://127.0.0.1:8020
+    public_url: # e.g. https://tomas-pc.tail1234.ts.net:8443 (comms_setup.py call fills it in)
+    page: {enabled: true, host: 127.0.0.1, port: 8020}
+    # May ORION call (ring the iPhone) in this mode? allow, urgent_only or never. Otherwise he writes.
+    policy: {normal: allow, game: urgent_only, school: urgent_only, work: urgent_only, night: urgent_only}
+    voice_message: true # a call also sends the message as a Telegram voice message
+    # A REAL phone call through Twilio. PAID (about $0.15 a minute to a Czech mobile + a US number $1.15 a month,
+    # about $3 a month in all); off until you agree. ORION Hub switches it in "Zprávy a volání"; a change here
+    # applies without restarting ORION. Test: Hub's button, POST /comms/test-call {"kind": "phone"} or
+    # python comms_setup.py twilio-test (one call, even while switched off); free check: twilio-check.
+    phone:
+      enabled: false
+      only_urgent: true # only urgent things ring the real phone; the rest uses the free call page
+      max_calls_per_day: 3
+      account_sid: # from console.twilio.com
+      auth_token: # or leave empty and set the TWILIO_AUTH_TOKEN environment variable
+      from_number: # your Twilio number, e.g. +1...
+      to_number: # your iPhone, e.g. +420...
+      voice: Google.cs-CZ-Standard-A
+      language: cs-CZ
+  proposals: # ORION suggests a step and waits for your yes (e.g. PC control: close a frozen app, save and close apps)
+    voice: true # also as a Telegram voice message ("... Mám to udělat? Řekni ano, nebo ne.")
+    call: false # true = ORION "calls" with the suggestion where the mode allows calls; answer aloud
+    answer_minutes: 10 # a bare "ano"/"ne" (typed, spoken or in the call) answers the last suggestion this long
+  proactive: # ORION speaks first; no LLM, so it does not spend the Claude Pro limit
+    briefing: # morning briefing: weather, today's calendar, unread e-mails, the mode
+      enabled: true
+      time: "07:00"
+      weekend_time: "09:00" # or off
+      as_call: false # true = Jarvis "calls" with the briefing (where the mode allows calls)
+      voice: true # also as a Telegram voice message
+      location: {lat: 50.08, lon: 14.42} # weather from Open-Meteo (free); Prague, change to your town
+    calendar:
+      enabled: true
+      minutes_before: 15
+      call_keywords: [] # events whose title has one of these words call instead of writing, e.g. [Zkouška, Doktor]
+    email:
+      enabled: true
+      check_minutes: 5
+      vip: [] # senders whose e-mails always count as important (name or address part)
+      urgent_senders: [] # their e-mails are urgent (reach the phone even in school/work/night)
+      # keywords: [urgent, důležité, asap] # words in the subject or text that make an e-mail important
+      call_urgent: false # true = an urgent e-mail calls instead of writing
+      all_unread: false # true = tell about every new unread e-mail
+    pc:
+      enabled: true
+      check_minutes: 2
+      disk_free_percent: 10
+      ram_percent: 92
+      gpu_temp_c: 85
+      cooldown_minutes: 120 # the same alert at most once in this time
+dev: false
+debug: false
+log_file: logs/debug.log
+model: claude-opus-5-5 # used for token counting; the backends are set in `anthropic`, `local` and `routing`
+use_completion: false # Claude only supports chat
+inference_mode: local # expert models run locally; what is missing runs online (see `online`)
+local_deployment: full # every expert model is installed and loaded only on demand (lazy_loading)
+models_dirs: # model folders, searched in order: fast drive first, e.g. [D:/jarvis-models, E:/jarvis-models]
+  - models
+lazy_loading:
+  enabled: true # false = load every downloaded model at start (needs far more RAM)
+  max_ram_gb: 6 # RAM for loaded expert models; the rest is for Windows, Ollama and the apps
+  idle_unload_minutes: 10 # unload a model nobody used for this long; 0 = keep until RAM is needed
+  min_free_ram_gb: 1.5 # also unload models when Windows has less free RAM than this
+  preload: [] # models to load at start, e.g. [openai/whisper-base]
+device: cuda:0 # RTX 4060
+num_candidate_models: 3 # shorter prompts for the 8k local context
+max_description_length: 100
+proxy: # optional: your proxy server "http://ip:port"
+http_listen:
+  host: 127.0.0.1 # only this PC; the iPhone connector (remote/) reaches ORION from here
+  port: 8004
+local_inference_endpoint:
+  host: localhost
+  port: 8005
+logit_bias:
+  parse_task: 0.1
+  choose_model: 5
+tprompt:
+  parse_task: >-
+    #1 Task Planning Stage: The AI assistant can parse user input to several tasks: [{"task": task, "id": task_id, "dep": dependency_task_id, "args": {"text": text or <GENERATED>-dep_id, "image": image_url or <GENERATED>-dep_id, "audio": audio_url or <GENERATED>-dep_id}}]. The special tag "<GENERATED>-dep_id" refer to the one generated text/image/audio in the dependency task (Please consider whether the dependency task generates resources of this type.) and "dep_id" must be in "dep" list. The "dep" field denotes the ids of the previous prerequisite tasks which generate a new resource that the current task relies on. The "args" field must in ["text", "image", "audio"], nothing else. The task MUST be selected from the following options: "token-classification", "text2text-generation", "summarization", "translation", "question-answering", "conversational", "text-generation", "sentence-similarity", "tabular-classification", "object-detection", "image-classification", "image-to-image", "image-to-text", "text-to-image", "text-to-video", "visual-question-answering", "document-question-answering", "image-segmentation", "depth-estimation", "text-to-speech", "automatic-speech-recognition", "audio-to-audio", "audio-classification", "canny-control", "hed-control", "mlsd-control", "normal-control", "openpose-control", "canny-text-to-image", "depth-text-to-image", "hed-text-to-image", "mlsd-text-to-image", "normal-text-to-image", "openpose-text-to-image", "seg-text-to-image". There may be multiple tasks of the same type. Think step by step about all the tasks needed to resolve the user's request. Parse out as few tasks as possible while ensuring that the user request can be resolved. Pay attention to the dependencies and order among tasks. If the user input can't be parsed, you need to reply empty JSON []. 
+  choose_model: >-
+    #2 Model Selection Stage: Given the user request and the parsed tasks, the AI assistant helps the user to select a suitable model from a list of models to process the user request. The assistant should focus more on the description of the model and find the model that has the most potential to solve requests and tasks. Also, prefer models with local inference endpoints for speed and stability.
+  response_results: >-
+    #4 Response Generation Stage: With the task execution logs, the AI assistant needs to describe the process and inference results.
+demos_or_presteps:
+  parse_task: demos/demo_parse_task.json
+  choose_model: demos/demo_choose_model.json
+  response_results: demos/demo_response_results.json 
+prompt:
+  parse_task: The chat log [ {{context}} ] may contain the resources I mentioned. Now I input { {{input}} }. Pay attention to the input and output types of tasks and the dependencies between tasks.
+  choose_model: >-
+    Please choose the most suitable model from {{metas}} for the task {{task}}. The output must be in a strict JSON format: {"id": "id", "reason": "your detail reasons for the choice"}.
+  response_results: >-
+    Yes. Please first think carefully and directly answer my request based on the inference results. Some of the inferences may not always turn out to be correct and require you to make careful consideration in making decisions. Then please detail your workflow including the used models and inference results for my request in your friendly tone. Please filter out information that is not relevant to my request. Tell me the complete path or urls of files in inference results. If there is nothing in the results, please tell me you can't make it. }

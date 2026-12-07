@@ -290,6 +290,17 @@ class PCIntegration(unittest.TestCase):
             ask("system", "ztlum to")
             self.assertFalse(ask.verified)  # so PC control will ask before any change
 
+    def test_pc_questions_go_to_the_phone_as_proposals(self):
+        g = self.g
+        with mock.patch.object(g["COMMS"], "propose", return_value="telegram") as propose:
+            self.assertEqual(g["_pc_notify"]("Aplikace neodpovídá", "Word visí.\nPotvrď odpovědí „ano 1234“ (platí 10 min), nebo „ne“.", "high"),
+                             "telegram")
+            propose.assert_called_once()
+            with mock.patch.object(g["MODES"], "notify", return_value="pc") as notify:
+                g["_pc_notify"]("Grafika horká", "85 °C", "high")
+            propose.assert_called_once()
+            notify.assert_called_once_with("system", "Grafika horká", "85 °C", "high")
+
 
 if __name__ == "__main__":
     unittest.main()

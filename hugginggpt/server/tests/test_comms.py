@@ -644,6 +644,70 @@ class CommsTests(unittest.TestCase):
         self.assertEqual(c.current_mode(), "school")
         self.assertFalse(c.calls.allowed(False))
 
+    def pc_question(self, code="4821"):
+        return ("„Word“ neodpovídá přes 60 s. Zavřením přijdeš o neuloženou práci.\n"
+                "Než to udělám, potřebuju tvoje potvrzení:\n⚠️ zavřít program Word (PID 42)\n"
+                f"Potvrď odpovědí „ano {code}“ (platí 10 min), nebo „ne“.")
+
+    def test_proposal_comes_with_buttons_and_voice_and_a_bare_yes_answers_it(self):
+        c = self.comms()
+        result = c.propose("Aplikace neodpovídá", self.pc_question())
+        self.assertIn("telegram", result)
+        method, params, _ = [x for x in self.http.sent if x[0] == "sendMessage"][-1]
+        buttons = params["reply_markup"]["inline_keyboard"][0]
+        self.assertEqual([(b["text"], b["callback_data"]) for b in buttons], [("✅ Ano", "ano 4821"), ("❌ Ne", "ne 4821")])
+        spoken = self.speech.spoken[-1][0]
+        self.assertEqual(spoken, "Aplikace neodpovídá. „Word“ neodpovídá přes 60 s. Zavřením přijdeš o neuloženou práci. "
+                                 "Než to udělám, potřebuju tvoje potvrzení: zavřít program Word (PID 42) Mám to udělat? Řekni ano, nebo ne.")
+        c.handle_telegram(message("Ano, zavři to."))
+        self.assertEqual(self.asked[-1][0], "ano 4821")
+        c.handle_telegram(message("ano"))
+        self.assertEqual(self.asked[-1][0], "ano")  # answered once only
+
+    def test_no_and_voice_answers(self):
+        c = self.comms()
+        c.propose("Program zatěžuje PC", self.pc_question("1234"))
+        self.speech.heard = "Ne, nech to."
+        c.handle_telegram(message(voice=True))
+        self.assertEqual(self.asked[-1][0], "ne 1234")
+
+    def test_old_proposal_and_long_sentences_are_not_answers(self):
+        c = self.comms()
+        c.propose("x", self.pc_question("1111"))
+        c.handle_telegram(message("ano a ještě mi řekni jaké bude zítra počasí v Brně"))
+        self.assertTrue(self.asked[-1][0].startswith("ano a ještě"))
+        self.now.value += dt.timedelta(minutes=11)
+        c.handle_telegram(message("ano"))
+        self.assertEqual(self.asked[-1][0], "ano")
+
+    def test_button_tap_and_call_page_answer(self):
+        c = self.comms()
+        tap = {"id": "q1", "from": {"id": 42}, "data": "ano 5555",
+               "message": {"chat": {"id": 42, "type": "private"}, "message_id": 9}}
+        msg = self.bot.from_button(tap)
+        self.assertEqual(msg["text"], "ano 5555")
+        self.assertIn("answerCallbackQuery", self.http.methods())
+        self.assertIn("editMessageReplyMarkup", self.http.methods())  # the buttons go away
+        self.assertIsNone(self.bot.from_button(dict(tap, **{"from": {"id": 99}})))
+        c.handle_telegram(msg)
+        self.assertEqual(self.asked[-1][0], "ano 5555")
+        c.propose("x", self.pc_question("2222"))
+        self.assertEqual(c.call_ask("Jo.", []), self.ask("ano 2222", []))
+
+    def test_proposal_without_code_or_in_school_is_a_plain_notification(self):
+        notes = []
+        modes = ModeManager({"data_dir": f"{self.tmp}/modes", "game": {"detect": False}}, LOG, system=FakeSystem(),
+                            now=self.now)
+        c = self.comms(modes=modes)
+        modes.notify = lambda *a: notes.append(a) or "later"
+        modes._set("school", at(2026, 12, 7, 23, 0))
+        self.assertEqual(c.propose("x", self.pc_question()), "later")
+        self.assertIsNone(c.proposal)
+        modes._set("normal", at(2026, 12, 7, 23, 0))
+        self.assertEqual(c.propose("x", "jen informace"), "later")  # no code: nothing to answer
+        self.assertEqual(c.propose("x", self.pc_question("3333")), "pc+telegram")  # normal: PC toast and the phone
+        self.assertEqual(c.proposal["code"], "3333")
+
     def test_call_url_from_the_setup_file(self):
         c = Comms({"data_dir": f"{self.tmp}/c2"}, LOG, telegram=self.bot, speech=self.speech, now=self.now)
         self.assertIsNone(c.owner_call_url())

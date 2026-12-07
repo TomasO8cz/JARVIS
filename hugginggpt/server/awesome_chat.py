@@ -205,6 +205,11 @@ PC = pc_control.PCControl({"language": config.get("language", "cs"),
 def _pc_notify(title, text, priority="default"):
     """Performance alerts: through the modes' notifications (PC toast or iPhone, by the current mode)
     when they are on, else a Windows notification and the log."""
+    comms = globals().get("COMMS")
+    if comms is not None and jarvis_comms.CODE.search(str(text)):
+        # a suggestion that needs Tomáš's yes (close a frozen app, clean the disk...): on the
+        # phone with ✅/❌ buttons and by voice; "ano" alone answers it
+        return comms.propose(title, text, priority)
     modes = globals().get("MODES")
     if modes is not None and hasattr(modes, "notify"):
         return modes.notify("system", title, text, priority)

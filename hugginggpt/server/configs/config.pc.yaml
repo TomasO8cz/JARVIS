@@ -276,7 +276,7 @@ pc_control: # JARVIS controls this PC: files, programs, settings, clipboard, scr
     max_steps: 15 # mouse/keyboard steps per task (each one is a Claude request with a screenshot)
     max_image_width: 1280 # screenshots are scaled down to this width to save Claude usage
     settle_seconds: 0.8 # wait after each step so the app can redraw
-comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up with: python comms_setup.py telegram|call
+comms: # ORION writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up with: python comms_setup.py telegram|call
   enabled: true
   owner_name: Tomáši # how the morning briefing greets you (vocative); empty = no name
   data_dir: data/comms # Telegram pairing, the call key, reminders; never share it
@@ -288,7 +288,7 @@ comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up 
     model: medium # on the RTX 4060 (about 1.5 GB VRAM); small is faster, large-v3 more exact
     cpu_model: small # used in game mode, so the game keeps the GPU
     device: auto # auto (GPU, CPU in game mode), cuda or cpu
-  tts: # Jarvis' voice: Microsoft Edge online voices (free)
+  tts: # ORION's voice: Microsoft Edge online voices (free)
     voice: # empty = cs-CZ-AntoninNeural (male); cs-CZ-VlastaNeural is female
     rate: "+5%"
   calls:
@@ -296,12 +296,12 @@ comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up 
     # through Tailscale: tailscale serve --bg --https=8443 http://127.0.0.1:8020
     public_url: # e.g. https://tomas-pc.tail1234.ts.net:8443 (comms_setup.py call fills it in)
     page: {enabled: true, host: 127.0.0.1, port: 8020}
-    # May Jarvis call (ring the iPhone) in this mode? allow, urgent_only or never. Otherwise he writes.
+    # May ORION call (ring the iPhone) in this mode? allow, urgent_only or never. Otherwise he writes.
     policy: {normal: allow, game: urgent_only, school: urgent_only, work: urgent_only, night: urgent_only}
     voice_message: true # a call also sends the message as a Telegram voice message
     # A REAL phone call through Twilio. PAID (about $0.15 a minute to a Czech mobile + a US number $1.15 a month,
     # about $3 a month in all); off until you agree. Jarvis Hub switches it in "Zprávy a volání"; a change here
-    # applies without restarting Jarvis. Test: Hub's button, POST /comms/test-call {"kind": "phone"} or
+    # applies without restarting ORION. Test: Hub's button, POST /comms/test-call {"kind": "phone"} or
     # python comms_setup.py twilio-test (one call, even while switched off); free check: twilio-check.
     phone:
       enabled: false
@@ -313,12 +313,16 @@ comms: # Jarvis writes to and calls the iPhone; see KOMUNIKACE_NAVOD.md. Set up 
       to_number: # your iPhone, e.g. +420...
       voice: Google.cs-CZ-Standard-A
       language: cs-CZ
-  proactive: # Jarvis speaks first; no LLM, so it does not spend the Claude Pro limit
+  proposals: # ORION suggests a step and waits for your yes (e.g. PC control: close a frozen app, save and close apps)
+    voice: true # also as a Telegram voice message ("... Mám to udělat? Řekni ano, nebo ne.")
+    call: false # true = ORION "calls" with the suggestion where the mode allows calls; answer aloud
+    answer_minutes: 10 # a bare "ano"/"ne" (typed, spoken or in the call) answers the last suggestion this long
+  proactive: # ORION speaks first; no LLM, so it does not spend the Claude Pro limit
     briefing: # morning briefing: weather, today's calendar, unread e-mails, the mode
       enabled: true
       time: "07:00"
       weekend_time: "09:00" # or off
-      as_call: false # true = Jarvis "calls" with the briefing (where the mode allows calls)
+      as_call: false # true = ORION "calls" with the briefing (where the mode allows calls)
       voice: true # also as a Telegram voice message
       location: {lat: 50.08, lon: 14.42} # weather from Open-Meteo (free); Prague, change to your town
     calendar:

@@ -645,6 +645,22 @@ class MonitorTests(Base):
         self.assertFalse(self.unload_mock.called)
         self.assertEqual([n[2] for n in self.notes], ["urgent"])  # only the memory warning, as urgent
 
+    def test_game_start_puts_monitor_changes_back(self):
+        for t in range(0, 150, 15):
+            self.mon.evaluate(self.sample(t, cpu=80, gpu_temp=86))
+        self.assertEqual(self.priorities[self.proc.pid], "below_normal")
+        self.assertEqual(self.limits, [97])
+        self.mode = {"game": True, "pids": []}
+        self.mon.game_started()  # what the 2 s signal check does
+        self.assertEqual(self.priorities[self.proc.pid], "normal")
+        self.assertEqual(self.limits[-1], 115)
+        self.assertTrue(self.system.plans["8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"]["active"])
+        self.assertEqual(self.mon.applied, {})
+        for t in range(150, 600, 15):  # hands-off for the whole game
+            self.mon.evaluate(self.sample(t, cpu=80, gpu_temp=86))
+        self.assertEqual(self.mon.applied, {})
+        self.assertEqual(self.priorities[self.proc.pid], "normal")
+
     def test_shared_game_signal_file(self):
         from pc_control.monitor import read_game_signal
         path = os.path.join(self.tmp, "game_mode.json")

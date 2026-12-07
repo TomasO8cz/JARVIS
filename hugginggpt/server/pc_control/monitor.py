@@ -222,6 +222,8 @@ class Monitor:
         now = sample["time"]
         mode = self.mode_signal() or {}
         game = mode if mode.get("game") else {}
+        if game:
+            self.game_started()
         self.last = sample
 
         # 1. greedy background programs -> lower priority; back to normal when calm.
@@ -326,6 +328,14 @@ class Monitor:
         for key in [k for k in self.since if k.startswith("hung:") and int(k[5:]) not in hung_now]:
             self.bad_for(key, False, now)
 
+    def game_started(self):
+        """Game mode just switched on: put back everything the monitor still has applied, before game
+        mode records the "previous" power plan and priorities, and stay hands-off until it ends."""
+        if self.applied:
+            for key in list(self.applied):
+                self.restore(key)
+            self.since = {k: v for k, v in self.since.items() if not k.startswith("cpu:")}
+
     # --- status and thread ---------------------------------------------------------------------------
     def status_text(self):
         s = self.last
@@ -359,9 +369,16 @@ class Monitor:
         self.stop_event.clear()
 
         def loop():
-            while not self.stop_event.wait(self.s["interval_seconds"]):
+            next_sample = time.monotonic() + self.s["interval_seconds"]
+            # The game signal is checked every 2 s, so a starting game finds the monitor's changes
+            # already put back (game mode waits ~5 s before it optimizes).
+            while not self.stop_event.wait(2):
                 try:
-                    self.evaluate(self.sample())
+                    if (self.mode_signal() or {}).get("game"):
+                        self.game_started()
+                    if time.monotonic() >= next_sample:
+                        next_sample = time.monotonic() + self.s["interval_seconds"]
+                        self.evaluate(self.sample())
                 except Exception:
                     self.logger.warning(f"performance monitor: {traceback.format_exc()}")
         self.sample()  # first per-process CPU readings

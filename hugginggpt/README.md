@@ -177,7 +177,7 @@ JARVIS has notification modes (`modes` in `configs/config.pc.yaml`, code in `ser
 
 #### macOS
 
-JARVIS also runs on a Mac (macOS 13+, Apple Silicon first, Intel too): `hugginggpt/macos/install_mac.sh` (or double-click `Instalovat Jarvis.command`) installs everything with Homebrew and starts JARVIS at login with launchd. `configs/config.mac.yaml` extends `config.pc.yaml` (`base:`) and picks the local model by the Mac's unified memory (`local.model: auto`). The OS layer is `server/jarvis_platform/`. On the Mac: Metal/MPS for models, AppleScript for apps, media and settings, Homebrew for installs, Focus through Shortcuts, the Photos library and iCloud Drive natively, and real iMessage/SMS and calls through Messages and FaceTime. Guide: [MACOS_NAVOD.md](MACOS_NAVOD.md) (Czech), [MACOS_GUIDE.md](MACOS_GUIDE.md) (English).
+JARVIS also runs on a Mac (macOS 13+, Apple Silicon first, Intel too): `hugginggpt/macos/install_mac.sh` (or double-click `Instalovat ORION.command`) installs everything with Homebrew and starts the assistant (ORION by default, `assistant_name`) at login with launchd. `configs/config.mac.yaml` extends `config.pc.yaml` (`base:`) and picks the local model by the Mac's unified memory (`local.model: auto`). The OS layer is `server/jarvis_platform/`. On the Mac: Metal/MPS for models, AppleScript for apps, media and settings, Homebrew for installs, Focus through Shortcuts, the Photos library and iCloud Drive natively, and real iMessage/SMS and calls through Messages and FaceTime. Guide: [MACOS_NAVOD.md](MACOS_NAVOD.md) (Czech), [MACOS_GUIDE.md](MACOS_GUIDE.md) (English).
 
 Now you can access Jarvis' services by the Web API. 
 

@@ -685,6 +685,20 @@ class LaunchdTests(unittest.TestCase):
         with_bridge = launchd.plan("/py", ollama="", bridge=True)
         self.assertEqual(sorted(with_bridge), ["cz.jarvis-assistant.iphone-bridge", "cz.jarvis-assistant.server"])
 
+    def test_log_folder_follows_the_assistant_name(self):
+        self.assertEqual(launchd._assistant_name(), "ORION")
+        self.assertTrue(launchd.LOG_DIR.endswith("/Library/Logs/ORION"))
+
+    def test_installer_reads_the_assistant_name(self):
+        import shutil
+        import subprocess
+        if not shutil.which("bash"):
+            self.skipTest("no bash")
+        script = open(os.path.join(os.path.dirname(SERVER), "macos", "install_mac.sh"), encoding="utf-8").read()
+        block = script[script.index("NAME=\"$(grep"):script.index("EXPERTS=0")]
+        out = subprocess.run(["bash", "-c", f'SERVER="{SERVER}"\n{block}echo "$NAME"'], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "ORION")
+
     def test_permissions_report_off_mac(self):
         from jarvis_platform import permissions
         with mock.patch.dict(os.environ, {"JARVIS_PLATFORM": "windows"}):
@@ -751,7 +765,7 @@ class InstallScriptTests(unittest.TestCase):
         if not bash:
             self.skipTest("no bash")
         root = os.path.dirname(SERVER)
-        for script in ("macos/install_mac.sh", "macos/uninstall_mac.sh", "macos/Instalovat Jarvis.command",
+        for script in ("macos/install_mac.sh", "macos/uninstall_mac.sh", "macos/Instalovat ORION.command",
                        "remote/start_remote.sh"):
             path = os.path.join(root, script)
             self.assertEqual(subprocess.run([bash, "-n", path]).returncode, 0, script)

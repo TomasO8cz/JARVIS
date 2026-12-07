@@ -248,7 +248,7 @@ class MacSystem(WindowsSystem):
         return None  # macOS Game Mode turns on by itself for full-screen games (Sonoma and later)
 
     def set_focus(self, shortcut):
-        """Run the Apple Shortcut that sets a Focus (e.g. "Jarvis Focus Hraní")."""
+        """Run the Apple Shortcut that sets a Focus (e.g. "ORION Focus Hraní")."""
         from jarvis_platform import run_shortcut
         run_shortcut(shortcut, timeout=30)
 

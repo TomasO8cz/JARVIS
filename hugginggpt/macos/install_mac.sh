@@ -1,5 +1,6 @@
 #!/bin/bash
-# Instalace Jarvise na Mac / Installs Jarvis on a Mac (macOS 13+, Apple Silicon or Intel).
+# Instalace asistenta ORION na Mac / Installs the ORION assistant on a Mac (macOS 13+, Apple Silicon or Intel).
+# Jméno se bere z assistant_name v configs/config.pc.yaml (nebo config.mac.yaml), jde změnit.
 #
 #   ./install_mac.sh              # základ: Claude, ChatGPT, lokální model (Ollama), aplikace, ovládání Macu
 #   ./install_mac.sh --experts    # i lokální expertní modely (PyTorch na Metal/MPS); potřebuje 24 GB+ a hodně místa
@@ -8,20 +9,24 @@
 #
 # Co dělá: Homebrew (pokud chybí) -> python@3.12, ollama, node -> virtuální prostředí a balíčky ->
 # Claude Code a Codex CLI -> model podle paměti Macu -> automatické spuštění po přihlášení (launchd)
-# -> otevře v Nastavení stránky oprávnění, která Jarvis potřebuje.
+# -> otevře v Nastavení stránky oprávnění, která asistent potřebuje.
 # Nic nemaže a dá se znovu spustit kdykoli (aktualizace). Odinstalace: ./uninstall_mac.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER="$(cd "$HERE/../server" && pwd)"
 WEB="$(cd "$HERE/../web" && pwd)"
+# assistant_name from the configs (config.mac.yaml wins over config.pc.yaml), ORION if unset
+NAME="$(grep -hE '^assistant_name:' "$SERVER/configs/config.mac.yaml" "$SERVER/configs/config.pc.yaml" 2>/dev/null \
+  | head -1 | sed -E 's/^assistant_name:[[:space:]]*//; s/[[:space:]]*#.*$//; s/^["'"'"']//; s/["'"'"']$//')"
+NAME="${NAME:-ORION}"
 EXPERTS=0; TAILSCALE=0; MODELS=1
 for arg in "$@"; do
   case "$arg" in
     --experts) EXPERTS=1 ;;
     --tailscale) TAILSCALE=1 ;;
     --no-models) MODELS=0 ;;
-    -h|--help) sed -n 2,14p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,15p "$0"; exit 0 ;;
     *) echo "Neznámý parametr / unknown option: $arg"; exit 2 ;;
   esac
 done
@@ -29,7 +34,8 @@ done
 say() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 [ "$(uname -s)" = "Darwin" ] || { echo "Tenhle skript je pro macOS. / This script is for macOS."; exit 1; }
 MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
-[ "$MACOS_MAJOR" -ge 13 ] || echo "Upozornění: Jarvis je testovaný na macOS 13 a novějším. / Warning: tested on macOS 13+."
+[ "$MACOS_MAJOR" -ge 13 ] || echo "Upozornění: $NAME je testovaný na macOS 13 a novějším. / Warning: tested on macOS 13+."
+say "Instaluji asistenta $NAME / installing $NAME"
 [ "$(id -u)" -ne 0 ] || { echo "Nespouštěj přes sudo. / Do not run with sudo."; exit 1; }
 
 say "Homebrew"
@@ -90,23 +96,24 @@ fi
 
 if [ -f "$WEB/package.json" ] && [ ! -f "$WEB/dist/index.html" ]; then
   say "Webové rozhraní / web client"
-  (cd "$WEB" && npm install && (npm run build:phone || npm run build)) || echo "Web se nesestavil; Jarvis funguje i bez něj."
+  (cd "$WEB" && npm install && (npm run build:phone || npm run build)) || echo "Web se nesestavil; $NAME funguje i bez něj."
 fi
 
 say "Oprávnění macOS / macOS permissions"
 REAL_PY="$("$VPY" -c 'import os, sys; print(os.path.realpath(sys.executable))')"
 cat <<TEXT
-Jarvis běží na pozadí jako tenhle Python: / Jarvis runs in the background as this Python:
+$NAME běží na pozadí jako tenhle Python: / $NAME runs in the background as this Python:
   $REAL_PY
 V Nastavení → Soukromí a zabezpečení mu povol (tlačítko +, Cmd+Shift+G a vlož cestu výše):
   • Plný přístup k disku – Zprávy, hovory, knihovna Fotek
   • Zpřístupnění – klávesnice, myš, okna aplikací
   • Nahrávání obrazovky – snímky a čtení obrazovky
   • Automatizace – macOS se zeptá sám při prvním ovládání Zpráv, Hudby, System Events
-Pak Jarvise restartuj: launchctl kickstart -k gui/$(id -u)/cz.jarvis-assistant.server
+Pak asistenta restartuj / then restart it: launchctl kickstart -k gui/$(id -u)/cz.jarvis-assistant.server
 TEXT
 open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles" || true
 
 say "Hotovo / Done"
 echo "Kontrola / check:  cd \"$SERVER\" && .venv/bin/python pc_selftest.py && .venv/bin/python apps_setup.py check"
-echo "Logy / logs:       ~/Library/Logs/Jarvis/"
+echo "Logy / logs:       ~/Library/Logs/$NAME/"
+echo "$NAME je připravený. / $NAME is ready."

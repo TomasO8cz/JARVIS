@@ -34,20 +34,20 @@ apps:
     aliases: {} # your own names, e.g. {"hra": "/Applications/Hra.app", "banka": "https://..."}
 modes:
   # Focus (Soustředění): macOS lets other apps change Focus only through Shortcuts. Make one shortcut per mode
-  # in the Shortcuts app with the action "Set Focus" (e.g. "Jarvis Focus Hraní" -> Do Not Disturb on, and
-  # "Jarvis Focus Vypnout" -> Focus off) and put its name here; JARVIS runs it when the mode changes.
+  # in the Shortcuts app with the action "Set Focus" (e.g. "ORION Focus Hraní" -> Do Not Disturb on, and
+  # "ORION Focus Vypnout" -> Focus off) and put its name here; JARVIS runs it when the mode changes.
   # See MACOS_NAVOD.md.
   modes:
     normal:
-      focus_shortcut: # e.g. "Jarvis Focus Vypnout"
+      focus_shortcut: # e.g. "ORION Focus Vypnout"
     game:
-      focus_shortcut: # e.g. "Jarvis Focus Hraní"
+      focus_shortcut: # e.g. "ORION Focus Hraní"
     school:
-      focus_shortcut: # e.g. "Jarvis Focus Škola"
+      focus_shortcut: # e.g. "ORION Focus Škola"
     work:
-      focus_shortcut: # e.g. "Jarvis Focus Práce"
+      focus_shortcut: # e.g. "ORION Focus Práce"
     night:
-      focus_shortcut: # e.g. "Jarvis Focus Spánek"
+      focus_shortcut: # e.g. "ORION Focus Spánek"
   game:
     games: [] # process names as in Activity Monitor, e.g. ["Minecraft", "CivilizationVI", "World of Warcraft"]; or "tohle je hra"
     unload_local_llm: true # frees unified memory for the game

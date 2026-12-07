@@ -18,8 +18,20 @@ import sys
 
 LABEL_PREFIX = "cz.jarvis-assistant"
 AGENTS_DIR = os.path.expanduser("~/Library/LaunchAgents")
-LOG_DIR = os.path.expanduser("~/Library/Logs/Jarvis")
 SERVER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _assistant_name():
+    """The configured assistant_name (ORION by default), for the log folder people look into."""
+    try:
+        from .config import default_config_path, load_config
+        name = (load_config(default_config_path(SERVER_DIR), resolve=False).get("assistant_name") or "").strip()
+    except Exception:
+        name = ""
+    return "".join(c for c in name if c.isalnum() or c in " -_") or "Assistant"
+
+
+LOG_DIR = os.path.expanduser(f"~/Library/Logs/{_assistant_name()}")
 
 
 def ollama_env(context_length):

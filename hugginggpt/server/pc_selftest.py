@@ -36,7 +36,7 @@ def main_mac():
     from pc_control.policy import Policy, READ, FORBIDDEN, classify_command
     from jarvis_platform.hardware import detect, recommend
     s = MacSystem()
-    print(f"Spuštěno jako root: {'ANO – spouštěj Jarvise jako běžný uživatel' if s.is_admin() else 'ne (správně)'}")
+    print(f"Spuštěno jako root: {'ANO – spouštěj asistenta jako běžný uživatel' if s.is_admin() else 'ne (správně)'}")
     check("Hardware a úroveň modelu", lambda: f"{detect()} -> {recommend()['model']}")
     check("Známé složky", lambda: ", ".join(f"{k}={v}" for k, v in known_folders().items()))
 
@@ -89,7 +89,7 @@ def main_mac():
         assert p.change_risk(os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "x.yaml"))[0] == FORBIDDEN
         assert classify_command("diskutil eraseDisk APFS X disk2")[0] == FORBIDDEN
         assert classify_command("sw_vers")[0] == READ
-        return "macOS, aplikace i Jarvis jsou chráněné"
+        return "macOS, aplikace i asistent jsou chráněné"
     check("Bezpečnostní pravidla", safety)
 
     print(f"\n{sum(RESULTS)} z {len(RESULTS)} v pořádku.")

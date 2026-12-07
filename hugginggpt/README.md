@@ -119,7 +119,7 @@ Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.de
 + While the local model is not yet reliable for a stage, Claude checks every local answer for it, and replaces the answer when it is wrong.
 + The approval rate per stage is kept in `data/distill/local_stats.json`. Once a stage has at least `min_reviews` checks with at least `target_accuracy` approved, Claude only spot-checks `spot_check_rate` of its answers.
 + Every answer Claude writes or corrects, and every local answer Claude approves, is saved to `data/distill/<stage>.jsonl` in the chat format that fine-tuning tools for local models (Unsloth, Axolotl, LLaMA-Factory) read, so the local model can be fine-tuned on Claude's work.
-+ Requests larger than `max_claude_input_tokens` are not sent to Claude for checking.
++ In `config.pc.yaml` Claude checks every local answer (`review_rate` and `spot_check_rate` at 1.0). An answer Claude could not check (weekly budget used up, offline) says so.
 
 For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.yaml`: `local_deployment: standard`, fewer candidate models, and the local LLM is unloaded from the GPU before an expert model runs. The comments at its top list the Ollama settings to use.
 

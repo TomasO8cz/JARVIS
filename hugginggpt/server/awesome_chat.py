@@ -23,6 +23,7 @@ from flask import request, jsonify
 import waitress
 from flask_cors import CORS, cross_origin
 from local_learning import LearningStore
+from claude_budget import ClaudeBudget
 from get_token_ids import get_token_ids_for_task_parsing, get_token_ids_for_choose_model, count_tokens, get_max_context_length, is_openai_model, set_default_max_context_length
 try:  # removed in huggingface_hub 1.0; only the old serverless API path uses it
     from huggingface_hub.inference_api import InferenceApi
@@ -231,7 +232,14 @@ def get_anthropic_client(api_key):
         _anthropic_clients[api_key] = anthropic.Anthropic(**kwargs)
     return _anthropic_clients[api_key]
 
-def send_anthropic_request(data, api_key):
+# API prices per million tokens (input, output), for the budget's cost estimate.
+CLAUDE_PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.1, 0.5)}
+
+def record_claude_cost(pool, cost):
+    if BUDGET is not None:
+        BUDGET.record(pool, cost)
+
+def send_anthropic_request(data, api_key, pool="primary"):
     anthropic_config = config.get("anthropic") or {}
     # Claude takes the system prompt as a top-level field, not as a message.
     system_parts = []
@@ -252,6 +260,15 @@ def send_anthropic_request(data, api_key):
     }
     if system_parts:
         request["system"] = "\n\n".join(system_parts)
+    if anthropic_config.get("backend") == "claude_code":
+        # Claude Pro/Max subscription through Claude Code (`claude -p`), see claude_code_backend.py.
+        import claude_code_backend
+        try:
+            text, cost = claude_code_backend.complete(request.get("system"), messages, anthropic_config.get("claude_code") or {})
+            record_claude_cost(pool, cost)
+            return text
+        except claude_code_backend.ClaudeCodeError as e:
+            return {"error": {"message": str(e)}, "unavailable": e.unavailable, "retry_at": e.retry_at}
     # temperature and logit_bias are not sent: current Claude models reject sampling parameters
     # and there is no logit_bias. Thinking is always on for Claude Opus 5.5; effort sets its depth.
     import anthropic
@@ -265,6 +282,10 @@ def send_anthropic_request(data, api_key):
     except anthropic.APIConnectionError as e:
         return {"error": {"message": f"Cannot reach the Claude API: {e}"}, "unavailable": True}
     logger.debug(response.to_json())
+    price_in, price_out = CLAUDE_PRICES.get(response.model, CLAUDE_PRICES["claude-opus-5-5"])
+    usage = response.usage
+    input_tokens = (usage.input_tokens or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) + 0.1 * (getattr(usage, "cache_read_input_tokens", 0) or 0)
+    record_claude_cost(pool, (input_tokens * price_in + (usage.output_tokens or 0) * price_out) / 1e6)
     if response.stop_reason == "refusal":
         return {"error": {"message": "Claude declined this request."}}
     return "".join(block.text for block in response.content if block.type == "text").strip()
@@ -290,8 +311,12 @@ _backend_down_until = {"claude": 0.0, "local": 0.0}
 def is_backend_available(backend):
     return time.time() >= _backend_down_until[backend]
 
-def mark_backend_down(backend, reason):
-    _backend_down_until[backend] = time.time() + config["routing"].get("cooldown_seconds", BACKEND_COOLDOWN_SECONDS)
+def mark_backend_down(backend, reason, retry_at=None):
+    cooldown = config["routing"].get("cooldown_seconds", BACKEND_COOLDOWN_SECONDS)
+    if backend == "claude" and BUDGET is not None:
+        BUDGET.on_limit_hit(retry_at)
+    # A Claude Pro usage limit says when it resets; wait until then instead of the cooldown.
+    _backend_down_until[backend] = retry_at if retry_at and retry_at > time.time() else time.time() + cooldown
     logger.warning(f"{backend} backend unavailable ({reason}); using the other backend for a while.")
 
 def choose_backends(stage, data):
@@ -330,6 +355,8 @@ def send_local_request(data):
     return body["choices"][0]["message"]["content"].strip()
 
 LEARNING = LearningStore((config.get("routing") or {}).get("learning"), logger) if config.get("routing") else None
+# Weekly Claude budget (routing.budget), e.g. to stay inside a Claude Pro weekly limit.
+BUDGET = ClaudeBudget(config["routing"]["budget"], logger) if (config.get("routing") or {}).get("budget") else None
 
 REVIEW_INSTRUCTION = (
     "Another assistant answered the request above. Its answer is below, between the markers.\n"
@@ -339,20 +366,32 @@ REVIEW_INSTRUCTION = (
     "in exactly the format the request asks for, with no explanation."
 )
 
+UNVERIFIED_NOTE = "\n\n(Tuto odpověď napsal lokální model a Claude ji zatím nezkontroloval.)"
+
+def unverified(stage, answer):
+    """Mark a final answer Claude could not check, if the config asks for it."""
+    if (config["routing"].get("learning") or {}).get("mark_unverified") and stage in ["response_results", "chitchat"]:
+        return answer + UNVERIFIED_NOTE
+    return answer
+
 def review_local_answer(stage, data, answer, api_key):
     """Claude checks a local answer. Returns the answer to use."""
-    max_claude_tokens = config["routing"].get("max_claude_input_tokens", 0)
-    if max_claude_tokens and count_tokens(LLM_encoding, "".join(m["content"] for m in data["messages"])) > max_claude_tokens:
-        return answer  # too large to send to Claude; this is the work the local model is there for
-    if not is_backend_available("claude") or not LEARNING.should_review(stage):
+    # Large requests are reviewed too: the budget decides whether Claude can afford it.
+    if not LEARNING.should_review(stage):
         return answer
+    if not is_backend_available("claude"):
+        return unverified(stage, answer)
+    if BUDGET is not None and not BUDGET.allow("review"):
+        logger.info(f"stage {stage}: review budget for now is used up, keeping the local answer unchecked")
+        return unverified(stage, answer)
     review = dict(data)
     review["messages"] = list(data["messages"]) + [{"role": "user", "content": REVIEW_INSTRUCTION.format(answer=answer)}]
-    verdict = send_anthropic_request(review, api_key)
+    verdict = send_anthropic_request(review, api_key, pool="review")
     if isinstance(verdict, dict):
+        retry_at = verdict.pop("retry_at", None)
         if verdict.pop("unavailable", False):
-            mark_backend_down("claude", verdict["error"]["message"])
-        return answer  # no review possible; keep the local answer
+            mark_backend_down("claude", verdict["error"]["message"], retry_at)
+        return unverified(stage, answer)  # no review possible; keep the local answer
     if verdict.strip().strip(".").upper() == "APPROVED":
         LEARNING.record_review(stage, approved=True)
         LEARNING.save_example(stage, data["messages"], answer, "local_approved")
@@ -366,6 +405,9 @@ def route_request(data, api_key):
     stage = data.pop("stage", "chitchat")
     result = None
     for backend in choose_backends(stage, data):
+        if backend == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
+            logger.info(f"stage {stage}: Claude budget for now is used up, using the local model")
+            continue
         if backend == "claude":
             result = send_anthropic_request(dict(data), api_key)
         else:
@@ -378,11 +420,12 @@ def route_request(data, api_key):
                 result = review_local_answer(stage, data, result, api_key)
             return result
         reason = result["error"]["message"] if isinstance(result.get("error"), dict) else str(result)
+        retry_at = result.pop("retry_at", None)
         if result.pop("unavailable", False):
-            mark_backend_down(backend, reason)
+            mark_backend_down(backend, reason, retry_at)
         else:
             logger.warning(f"stage {stage}: {backend} failed ({reason}), trying the other backend")
-    return result
+    return result or {"error": {"message": "No backend could answer: the local model failed and the Claude budget for now is used up."}}
 
 def send_request(data):
     api_key = data.pop("api_key")
@@ -774,6 +817,8 @@ CLAUDE_TASK_PROMPTS = {
 }
 
 def claude_task_inference(task, data):
+    if BUDGET is not None and not BUDGET.allow("primary"):
+        raise RuntimeError("Claude budget for now is used up")
     """Run an expert-model task on Claude (vision and text tasks)."""
     fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
     content = []

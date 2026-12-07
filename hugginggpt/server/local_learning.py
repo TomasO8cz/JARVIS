@@ -24,6 +24,9 @@ class LearningStore:
         self.target_accuracy = settings.get("target_accuracy", 0.95)
         self.min_reviews = settings.get("min_reviews", 50)
         self.spot_check_rate = settings.get("spot_check_rate", 0.1)
+        # Share of local answers Claude checks while a stage is not yet reliable. Below 1.0
+        # it saves Claude usage (e.g. on a Claude Pro plan) at the cost of slower learning.
+        self.review_rate = settings.get("review_rate", 1.0)
         self.window = settings.get("window", 200)  # approval rate over the latest N checks
         self.dataset_dir = settings.get("dataset_dir", "data/distill")
         self.stats_file = settings.get("stats_file", "data/distill/local_stats.json")
@@ -61,7 +64,7 @@ class LearningStore:
         with self.lock:
             if self.is_trusted(stage):
                 return random.random() < self.spot_check_rate
-            return True
+            return random.random() < self.review_rate
 
     def record_review(self, stage, approved):
         with self.lock:

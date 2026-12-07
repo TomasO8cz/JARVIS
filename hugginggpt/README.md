@@ -84,6 +84,10 @@ First replace `openai.key` and `huggingface.token` in `server/configs/config.def
 
 <span id="Server"></span>
 
+### One-click install on Windows
+
+`irm https://raw.githubusercontent.com/TomasO8cz/JARVIS/main/installer/install.ps1 | iex` in PowerShell, or [`installer/JarvisSetup.exe`](../installer/JarvisSetup.exe), installs and sets up everything: Python 3.10, Ollama with a local model for your GPU, the expert models (SSD/HDD split), Claude Code and Codex as your plans allow (no subscription needed), Tailscale for the iPhone, shortcuts, autostart, sign-ins and a final check. Updates, checks, sign-ins and an offline USB bundle for other PCs: [installer/README.md](../installer/README.md).
+
 ### For Server:
 
 ```bash

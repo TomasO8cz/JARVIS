@@ -90,7 +90,7 @@ class ModeManager:
         because the running JARVIS server does that."""
         self.passive = passive
         self.s = dict(settings or {})
-        self.name = str(self.s.get("assistant_name") or "Jarvis")  # assistant_name in the config
+        self.name = str(self.s.get("assistant_name") or "ORION")  # assistant_name in the config
         set_language(self.s.get("language") or "cs")
         self.logger = logger
         self.tz = ZoneInfo(self.s.get("timezone") or "Europe/Prague")
@@ -107,7 +107,8 @@ class ModeManager:
                                                 cfg.get("cycle_weeks", 2))
             if (cfg.get("calendar") or {}).get("keywords"):
                 self.triggers[name] = CalendarTrigger(cfg["calendar"], calendar_source, logger)
-        self.game_cfg = self.s.get("game") or {}
+        self.game_cfg = dict(self.s.get("game") or {})
+        self.game_cfg.setdefault("assistant_name", self.name)
         self.games = GameList(self.game_cfg.get("games"), f"{data_dir}/games.json")
         self.watcher = GameWatcher(self.games, self.system, int(self.game_cfg.get("exit_grace_seconds", 15)), clock=monotonic)
         self.optimizer = Optimizer(self.game_cfg, self.system, f"{data_dir}/restore.json", logger,

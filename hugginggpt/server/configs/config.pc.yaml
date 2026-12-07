@@ -55,6 +55,7 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
   style: local_first # local_first: the local model does the main work and the leading model (Claude) advises before
   #   the hard stages and reviews and edits after; lead_first: the leading model does the stages in `stages`
   advise_stages: [parse_task, response_results] # hard stages where the leading model first gives the local model guidance
+  lead_stages: [app_command, pc_command] # stages that act on the PC or in apps: the leading model does them even in local_first
   max_claude_input_tokens: 4000 # larger requests go to the local model to save Claude Pro limits; 0 = no limit
   fallback_order: [claude, chatgpt, local] # after the preferred backend; Claude checks every ChatGPT and local answer
   stages: auto # auto (from subscriptions) or, per stage, claude (= the leading model) or local, e.g.

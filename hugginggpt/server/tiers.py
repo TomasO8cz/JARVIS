@@ -45,7 +45,8 @@ def gpu_memory_gb():
     try:
         out = subprocess.run([smi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=10).stdout
-        return max(float(line) for line in out.split() if line.strip()) / 1024
+        # Cards report a little under their size (a 12 GB card: 12282 MiB), so round to whole GB.
+        return float(round(max(float(line) for line in out.split() if line.strip()) / 1024))
     except (OSError, ValueError, subprocess.SubprocessError):
         return 0.0
 
@@ -118,6 +119,10 @@ def apply(config, log=print):
                 stages = None
             elif primary in ["claude", "both"]:
                 stages = {"pro": STAGES_SAVING, "api": STAGES_SAVING, "max5": STAGES_MORE, "max20": STAGES_ALL}[claude_tier]
+                if primary == "both":
+                    # ChatGPT (even Go) takes the simple stages and backs Claude up; if the plan
+                    # refuses the Codex CLI, the local model takes them instead.
+                    stages = {k: ("chatgpt" if v == "local" else v) for k, v in stages.items()}
             else:  # ChatGPT leads
                 stages = {"plus": STAGES_SAVING, "pro": STAGES_ALL, "api": STAGES_SAVING}.get(chatgpt_tier, STAGES_LIGHT)
             routing["stages"] = stages

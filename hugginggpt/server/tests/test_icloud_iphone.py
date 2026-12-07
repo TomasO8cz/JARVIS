@@ -482,15 +482,23 @@ class PhotosAndDrive(unittest.TestCase):
         self.assertIn("iCloud", str(e.exception))
 
     def test_drive_search_send(self):
+        from apps.common import assistant_name, set_assistant_name
+        previous = assistant_name()
+        self.addCleanup(set_assistant_name, previous)
+        set_assistant_name("ORION")
         drive = icloud_files.Drive(self.settings)
         found = drive.execute({"action": "search", "query": "referat"})
         self.assertIn(os.path.join("Škola", "Referát dějepis.docx"), found["generated text"])
         sent = drive.execute({"action": "send", "query": "rozvrh"})
-        self.assertTrue(os.path.exists(os.path.join(self.drive, "Jarvis", "Rozvrh.pdf")))
+        self.assertTrue(os.path.exists(os.path.join(self.drive, "ORION", "Rozvrh.pdf")))  # folder = assistant_name
+        self.assertIn("iCloud Drive → ORION", sent["generated text"])
         self.assertIn("Soubory", sent["generated text"])
         self.assertTrue(drive.execute({"action": "send", "query": "faktura"}).get("needs clarification"))
         with self.assertRaises(AppError):
             drive.execute({"action": "send", "query": "neexistuje"})
+        set_assistant_name("Friday")
+        drive.execute({"action": "send", "query": "rozvrh"})
+        self.assertTrue(os.path.exists(os.path.join(self.drive, "Friday", "Rozvrh.pdf")))
         escaped = drive.execute({"action": "search", "query": "rozvrh", "folder": "../Documents"})
         self.assertNotIn(self.docs, json.dumps(escaped, ensure_ascii=False))  # never outside iCloud Drive
 

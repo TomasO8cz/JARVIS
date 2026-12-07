@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex">
+<title>Hovor</title>
+<link rel="stylesheet" href="/call/call.css">
+</head>
+<body>
+<main>
+  <p id="name" class="name">Jarvis</p>
+  <p id="status" class="status">Připraveno</p>
+  <button id="ring" class="ring" type="button" aria-label="Přijmout hovor"><span class="core"></span></button>
+  <p id="hint" class="hint">Klepni pro hovor</p>
+  <div id="log" class="log" aria-live="polite"></div>
+  <form id="typed" class="typed" autocomplete="off">
+    <input id="text" type="text" placeholder="Nebo napiš…" enterkeyhint="send">
+  </form>
+  <button id="hangup" class="hangup" type="button" hidden>Zavěsit</button>
+</main>
+<script src="/call/call.js"></script>
+</body>
+</html>

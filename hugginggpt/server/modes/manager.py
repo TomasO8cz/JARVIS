@@ -25,12 +25,12 @@ from .schedule import CalendarTrigger, Schedule, fold
 from .system import WindowsSystem
 
 DEFAULT_MODES = {
-    "normal": {"notifications": {"default": "pc"}},
+    "normal": {"notifications": {"briefing": "both", "default": "pc"}},
     "game": {"notifications": {"default": "phone"}, "digest_to": "phone"},
-    "school": {"notifications": {"urgent": "phone", "calendar": "phone", "reminder": "phone", "default": "later"},
-               "digest_to": "phone"},
+    "school": {"notifications": {"urgent": "phone", "calendar": "phone", "reminder": "phone", "briefing": "phone",
+                                 "default": "later"}, "digest_to": "phone"},
     "work": {"notifications": {"urgent": "phone", "calendar": "phone", "reminder": "phone", "email": "phone",
-                               "default": "later"}, "digest_to": "phone"},
+                               "briefing": "phone", "default": "later"}, "digest_to": "phone"},
     "night": {"notifications": {"urgent": "phone", "default": "later"}, "digest_to": "both"},
 }
 LABELS = {"normal": ("normální", "normal"), "game": ("herní", "game"), "school": ("školní", "school"),

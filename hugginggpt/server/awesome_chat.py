@@ -32,6 +32,7 @@ except ImportError:
 import online_inference
 import apps as app_connectors
 import modes as jarvis_modes
+import comms as jarvis_comms
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", type=str, default="configs/config.default.yaml")
@@ -206,6 +207,27 @@ if (config.get("modes") or {}).get("enabled"):
         "ollama_url": _local_endpoint.rstrip("/").removesuffix("/v1"),  # Ollama's own API, to unload models for games
         **config["modes"]}, logger, calendar_source=_mode_calendar_source())
     parse_task_tprompt += jarvis_modes.TASK_NOTE
+
+def _comms_mail_sources():
+    if APPS is None or "email" not in APPS.tasks:
+        return None
+    return lambda: APPS.part("email").sources
+
+def _comms_ask(text, history):
+    """A message from the phone (Telegram or the call page) through the whole JARVIS pipeline."""
+    messages = list(history) + [{"role": "user", "content": text}]
+    return chat_huggingface(messages, API_KEY, API_TYPE, API_ENDPOINT)["message"]
+
+# Writing to and calling the iPhone (Telegram, ntfy, the call page, Twilio), the morning
+# briefing and reminders: see comms/ and KOMUNIKACE_NAVOD.md.
+COMMS = None
+if (config.get("comms") or {}).get("enabled"):
+    COMMS = jarvis_comms.Comms({
+        "language": config.get("language", "cs"),
+        "assistant_name": config.get("assistant_name") or "Jarvis",
+        "timezone": (config.get("apps") or {}).get("timezone") or "Europe/Prague",
+        **config["comms"]}, logger, modes=MODES, ask=_comms_ask, calendar_source=_mode_calendar_source(),
+        mail_sources=_comms_mail_sources())
 choose_model_tprompt = config["tprompt"]["choose_model"]
 # Language of everything JARVIS says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
@@ -1385,6 +1407,13 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
             record_case(success="error" not in quick, **{"input": input, "task": "jarvis-mode (quick)", "response": message, "op": "mode"})
             return {"message": message}
 
+    if COMMS is not None and isinstance(input, str):
+        quick = COMMS.quick(input)  # "zavolej mi v 6:45", "připomeň mi za 20 minut ...", "ranní přehled"
+        if quick is not None:
+            message = quick.get("generated text") or str(quick.get("error"))
+            record_case(success="error" not in quick, **{"input": input, "task": "jarvis-comms (quick)", "response": message, "op": "comms"})
+            return {"message": message}
+
     if APPS is not None and isinstance(input, str):
         quick = APPS.quick(input)  # "další", "pauza", ... without any LLM call
         if quick is not None:
@@ -1598,6 +1627,8 @@ if __name__ == "__main__":
         APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT),
                               notify=MODES.notify if MODES is not None else None,
                               paused=MODES.background_paused if MODES is not None else None)
+    if COMMS is not None and args.mode == "server":
+        COMMS.start()  # Telegram bot, the call page, the morning briefing and reminders
     if args.mode == "test":
         test()
     elif args.mode == "server":

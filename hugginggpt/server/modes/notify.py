@@ -18,6 +18,7 @@ CATEGORIES = {
     "email": ("e-maily", "e-mail"),
     "jarvis": ("hotové úlohy asistenta", "finished assistant tasks"),
     "system": ("stav PC a asistenta", "PC and assistant status"),
+    "briefing": ("ranní přehled", "morning briefing"),
 }
 DESTINATIONS = {"pc", "phone", "both", "later", "off"}
 NTFY_PRIORITY = {"low": 2, "default": 3, "high": 4, "urgent": 5}
@@ -57,7 +58,9 @@ class Ntfy:
     def configured(self):
         return bool(self.topic)
 
-    def send(self, title, text, priority="default", tags=None):
+    def send(self, title, text, priority="default", tags=None, click=None, actions=None):
+        """click: a URL opened when the notification is tapped (e.g. the call page);
+        actions: ntfy action buttons, e.g. [{"action": "view", "label": "Přijmout", "url": ...}]."""
         topic = self.topic
         if not topic:
             raise RuntimeError("phone.topic is not set (python modes_setup.py phone)")
@@ -66,6 +69,10 @@ class Ntfy:
                 "priority": NTFY_PRIORITY.get(priority, 3)}
         if tags:
             body["tags"] = list(tags)
+        if click:
+            body["click"] = str(click)
+        if actions:
+            body["actions"] = list(actions)[:3]
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         response = requests.post(self.server, json=body, headers=headers, timeout=self.timeout)
         if response.status_code >= 300:

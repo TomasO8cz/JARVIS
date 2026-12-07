@@ -1,0 +1,45 @@
+# JARVIS modes: game, school, work, night
+
+A mode decides where JARVIS sends its notifications; game mode also makes room on the PC for the game.
+
+| Mode | Turns on | Notifications (default) |
+|---|---|---|
+| normal | otherwise | PC |
+| game | a game you marked is running, or "game mode on" | all to the iPhone, nothing on the PC |
+| school | "I'm at school until 14:30", or a (two-week) timetable | iPhone: urgent, calendar, reminders; the rest as a summary after school |
+| work | during a shift event in the calendar, or "I'm at work" | iPhone: urgent, calendar, reminders, e-mail; the rest as a summary |
+| night | 23:00–07:00 | urgent only; the rest as a summary in the morning |
+
+Everything is in `configs/config.pc.yaml`, section `modes`. Per mode and per category (`urgent`, `calendar`, `reminder`, `email`, `jarvis` = finished tasks, `system`, `default` = the rest) choose `pc`, `phone`, `both`, `later` (summary when the mode ends) or `off`.
+
+## 1. iPhone notifications (free, once)
+
+1. Install **ntfy** from the App Store and allow notifications.
+2. In `hugginggpt/server` run `python modes_setup.py phone`. It prints a secret topic and sends a test.
+3. In ntfy tap **+**, enter the topic and server `https://ntfy.sh`.
+
+Keep the topic secret: anyone who knows it can read the notifications (`--new-topic` makes a new one). You can also run your own ntfy server (`modes.phone.server`, `token`).
+
+## 2. Games
+
+Any .exe can be a game: say **"this is a game"** while it runs in front, **"add game cs2.exe"**, run `python modes_setup.py add "C:\Games\X\x.exe"`, or list it in `modes.game.games`. Remove: "remove game cs2.exe"; list: "list games".
+
+While a game runs (each step can be switched off in `modes.game`, and all of it is undone after the game, even after a crash: `data/modes/restore.json`, manual `python modes_setup.py restore`):
+
+- Ollama's model is unloaded from VRAM; JARVIS answers through Claude/ChatGPT and uses the local model only as a last resort (`local_llm_while_gaming`).
+- Expert models run online instead of on the GPU; background work (e-mail watcher) waits.
+- High performance power plan; the previous plan comes back unless you changed it meanwhile.
+- The game gets `high` priority (never realtime); JARVIS, Ollama and models_server get below normal.
+- Apps in `close_apps` are closed politely (like clicking X) and reopened afterwards; system processes are never closed.
+
+No registry edits, no overclocking, no services stopped. For other apps' notifications turn on Windows' own *Settings → System → Notifications → Turn on do not disturb automatically → When playing a game*; JARVIS does not change that setting (Windows has no supported API for it).
+
+## 3. School, work, night
+
+- School by command ("I'm at school until 14:30"; without an end time at most `manual_max_hours`) or by a timetable with `cycle_start` and `week: 1|2` per block (or `week: odd|even`), plus `except_dates` for holidays. See the example in the config.
+- Work follows calendar events whose title contains one of `modes.modes.work.calendar.keywords`.
+- Precedence: a command or a game starting (whichever came later) → calendar → schedule → normal. "automatic mode" drops the command.
+
+## 4. For other programs
+
+`POST /notify` (`{"category", "title", "text", "priority"}`) and `GET /mode` on the JARVIS server. Tests: `python -m pytest tests -q` in `server`.

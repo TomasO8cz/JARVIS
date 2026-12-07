@@ -173,4 +173,5 @@ hugginggpt/web/node_modules/
 hugginggpt/web/package-lock.json
 hugginggpt/web/dist/
 hugginggpt/server/data/apps/
+hugginggpt/server/data/modes/
 hugginggpt/server/logs/

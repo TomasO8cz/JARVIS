@@ -172,10 +172,12 @@ class AppHub:
             self.logger.error(f"app {task} failed: {traceback.format_exc()}")
             return {"error": tr(f"{task} selhalo: {e}", f"{task} failed: {e}")}
 
-    def start_background(self, llm_factory):
+    def start_background(self, llm_factory, notify=None, paused=None):
+        """notify(category, title, text): where to report what the watcher did (the modes
+        decide PC or iPhone); paused(): True while background work should wait (game mode)."""
         if "email-to-calendar" in self.tasks and ((self.settings.get("email_to_calendar") or {}).get("watch") or {}).get("enabled"):
             try:
-                return self.part("email-to-calendar").start_watcher(llm_factory)
+                return self.part("email-to-calendar").start_watcher(llm_factory, notify=notify, paused=paused)
             except Exception as e:
                 self.logger.warning(f"e-mail watcher did not start: {e}")
         return None

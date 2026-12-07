@@ -14,18 +14,16 @@ except ImportError:  # Python < 3.9
 # Language of everything the apps say: "cs" (default) or "en". Set from `language` in the
 # config (or `apps.language`); commands are understood in both languages either way.
 _language = {"value": "cs"}
-
-
-_name = {"value": "Jarvis"}
+# The assistant's name (`assistant_name` in the config), e.g. "Jarvis".
+_assistant = {"name": "Jarvis"}
 
 
 def set_assistant_name(name):
-    """The assistant's name (top-level `assistant_name` in the config), used in what the apps say."""
-    _name["value"] = str(name or "").strip() or "Jarvis"
+    _assistant["name"] = str(name or "").strip() or "Jarvis"
 
 
 def assistant_name():
-    return _name["value"]
+    return _assistant["name"]
 
 
 def set_language(language):

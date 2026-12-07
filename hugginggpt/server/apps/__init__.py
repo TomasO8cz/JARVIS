@@ -7,9 +7,11 @@ user's request for an app into a task such as {"task": "calendar", "args": {"tex
 checked by Claude like every other stage) to turn that text into a strict JSON command,
 and the connector carries it out through the app's API and reports what it did.
 """
+import re
+import time
 import traceback
 
-from .common import AppError, StateStore, set_assistant_name, set_language, timezone, tr
+from .common import AppError, StateStore, assistant_name, set_assistant_name, set_language, timezone, tr
 
 TASKS = {
     "music-control": "play, pause, skip, volume, play a song/artist/playlist on Spotify, what is playing",
@@ -54,6 +56,7 @@ class AppHub:
         self.tasks = [t for t in wanted if t in TASKS and (t not in MICROSOFT_ONLY or self.microsoft)
                       and (t not in GOOGLE_ONLY or self.google) and (t not in ICLOUD_ONLY or self.icloud)]
         self._parts = {}
+        self.pending = None  # an irreversible step waiting for the user's "yes": {"run", "until"}
         # Other parts of JARVIS (e.g. notification modes) can add a callback(item) for each new iPhone item.
         self.notification_hooks = []
 
@@ -166,12 +169,16 @@ class AppHub:
 
     def quick(self, text):
         """Short music commands ("další", "pauza") and "pošli"/"zruš" for a prepared text run at once, without any LLM call."""
-        if "iphone-send" in self.tasks and len(text.split()) <= 3:
+        if "iphone-send" in self.tasks and self.state.get("iphone", "pending"):
             from .calendars import _fold
-            folded = _fold(text).strip(" .!")
-            confirm = folded in ("posli", "posli to", "ano posli", "ano, posli", "odesli", "odesli to", "send", "send it", "yes send")
-            cancel = folded in ("zrus", "zrus to", "neposilej", "neposilej to", "cancel", "don't send", "dont send")
-            if (confirm or cancel) and self.state.get("iphone", "pending"):
+            folded = _fold(text).strip(" .!").replace(",", "")
+            confirm = folded in ("posli", "posli to", "ano", "jo", "ano posli", "ano posli to", "odesli", "odesli to",
+                                 "send", "send it", "yes", "yes send")
+            cancel = folded in ("zrus", "zrus to", "ne", "neposilej", "neposilej to", "cancel", "no", "don't send", "dont send")
+            if not (confirm or cancel):
+                # A prepared text is sent only on a clear answer right after the question.
+                self.state.put("iphone", "pending", None)
+            else:
                 part = self.part("iphone-send")
                 if confirm:
                     try:
@@ -188,6 +195,29 @@ class AppHub:
             return None
         return self.run("music-control", text, llm=None)
 
+    YES = re.compile(r"^(ano|jo|jj|jasně|jasne|potvrzuji|potvrzuju|smaž|smaz|zruš|zrus|ano,? .*|yes|yep|sure|confirm|do it|ok|okay)[.!]*$", re.IGNORECASE)
+    NO = re.compile(r"^(ne|nee|nech to|nechat|nemaž|nemaz|storno|zrušit to ne|no|nope|cancel|don't|dont)[.!]*$", re.IGNORECASE)
+
+    def answer_pending(self, text):
+        """The user's answer to a confirmation question (e.g. deleting an event). Returns the
+        result, or None when nothing is waiting or the message is something else (then the
+        waiting step is dropped: it only runs on a clear yes right after the question)."""
+        pending, self.pending = self.pending, None
+        if not pending or time.time() > pending["until"]:
+            return None
+        answer = str(text or "").strip()
+        if self.NO.match(answer):
+            return {"generated text": tr("Dobře, nic jsem nezměnil.", "OK, I changed nothing.")}
+        if self.YES.match(answer):
+            try:
+                return pending["run"]()
+            except AppError as e:
+                return {"error": str(e)}
+            except Exception as e:
+                self.logger.error(f"confirmed step failed: {traceback.format_exc()}")
+                return {"error": tr(f"Nepodařilo se: {e}", f"Failed: {e}")}
+        return None
+
     def run(self, task, text, llm):
         if task not in self.tasks:
             return {"error": tr(f"Aplikace {task} není zapnutá (apps.tasks v configu).", f"The app {task} is not enabled (apps.tasks in the config).")}
@@ -195,6 +225,9 @@ class AppHub:
             return {"error": tr("Chybí zadání pro aplikaci.", "The request for the app is empty.")}
         try:
             result = self.part(task).run(text, llm)
+            confirm = result.pop("confirm", None)
+            if confirm is not None:  # irreversible: wait for the user's yes (5 minutes)
+                self.pending = {"run": confirm, "until": time.time() + 300}
             self.logger.info(f"app {task}: {result.get('generated text', '')[:500]}")
             return result
         except AppError as e:

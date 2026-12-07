@@ -415,6 +415,13 @@ class HubWiring(unittest.TestCase):
             hub.state.put("iphone", "pending", {"name": "Máma", "number": "+420603111222", "text": "Ahoj2", "at": time.time()})
             self.assertIn("neposílám", hub.quick("zruš")["generated text"])
             self.assertEqual(len(hub.part("iphone-outbox").pending()), 1)
+            hub.state.put("iphone", "pending", {"name": "Máma", "number": "+420603111222", "text": "Ahoj3", "at": time.time()})
+            self.assertIsNone(hub.quick("jaké bude zítra počasí"))  # something else: the prepared text is dropped
+            self.assertIsNone(hub.quick("ano"))
+            self.assertEqual(len(hub.part("iphone-outbox").pending()), 1)
+            hub.state.put("iphone", "pending", {"name": "Máma", "number": "+420603111222", "text": "Ahoj4", "at": time.time()})
+            self.assertIn("Máma", hub.quick("Ano, pošli.")["generated text"])
+            self.assertEqual(len(hub.part("iphone-outbox").pending()), 2)
 
 
 class PhotosAndDrive(unittest.TestCase):

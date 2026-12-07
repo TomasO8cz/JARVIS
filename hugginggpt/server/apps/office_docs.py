@@ -21,7 +21,7 @@ import requests
 
 from . import ms_auth
 from .calendars import title_matches
-from .common import AppError, ask_json, tr
+from .common import AppError, ask_json, assistant_name, tr
 
 WORD_SYSTEM = """You work with the user's Microsoft Word documents. Turn the request (Czech or English) into ONLY a JSON object:
 {"action": "create" | "read" | "append" | "open",
@@ -171,8 +171,8 @@ class OfficeFiles:
             default.append(os.environ["OneDrive"])
         excel_folders = (settings.get("excel") or {}).get("folders")
         self.folders = [os.path.expandvars(os.path.expanduser(f)) for f in (office.get("folders") or excel_folders or default)]
-        self.save_folder = os.path.expandvars(os.path.expanduser(office.get("save_folder") or os.path.join(home, "Documents", "Jarvis")))
-        self.onedrive_folder = office.get("onedrive_folder", "Jarvis")
+        self.save_folder = os.path.expandvars(os.path.expanduser(office.get("save_folder") or os.path.join(home, "Documents", assistant_name())))
+        self.onedrive_folder = office.get("onedrive_folder") or assistant_name()
         self.microsoft = bool((settings.get("microsoft") or {}).get("client_id"))
 
     def where(self, location):

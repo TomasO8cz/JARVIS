@@ -174,7 +174,8 @@ response_results_prompt = config["prompt"]["response_results"]
 parse_task_tprompt = config["tprompt"]["parse_task"]
 # App connectors (music, calendar, e-mail, Microsoft 365, Google Workspace, opening apps): see apps/.
 # Language of the apps' replies: `apps.language`, else the top-level `language` (cs by default, or en).
-APPS = app_connectors.AppHub({"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name", "Jarvis"), **config["apps"]}, logger) if (config.get("apps") or {}).get("enabled") else None
+APPS = app_connectors.AppHub({"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "Jarvis",
+                              **config["apps"]}, logger) if (config.get("apps") or {}).get("enabled") else None
 if APPS is not None:
     parse_task_tprompt += APPS.planner_note()
     _demos = json.loads(parse_task_demos_or_presteps)
@@ -182,7 +183,18 @@ if APPS is not None:
 choose_model_tprompt = config["tprompt"]["choose_model"]
 # Language of everything JARVIS says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
-LANGUAGE_INSTRUCTION = {
+# The assistant's name (assistant_name), e.g. Jarvis; can be changed in the config.
+ASSISTANT_NAME = config.get("assistant_name") or "Jarvis"
+# Autonomy rule from the user: decide on their behalf whenever the step can be undone;
+# ask for confirmation only before irreversible steps (deleting, sending, paying, ...).
+# Personality: behave like Claude (Opus 5.5), as the user asked.
+PERSONA_INSTRUCTION = ("Behave like Claude: be genuinely helpful, warm and direct. Lead with the answer, keep it concise "
+    "and in plain language. Be honest about what you know and what you cannot do, and never make things up; "
+    "say when you are guessing. Check your work and the tool results before you report them. ")
+AUTONOMY_INSTRUCTION = ("Decide on the user's behalf without asking whenever the action is reversible. "
+    "Ask for confirmation only before irreversible actions, such as deleting data, sending messages "
+    "or emails to others, payments or purchases, or system changes that cannot be undone. ")
+LANGUAGE_INSTRUCTION = f"You are {ASSISTANT_NAME}, the user's personal assistant on their PC. " + PERSONA_INSTRUCTION + AUTONOMY_INSTRUCTION + {
     "cs": "Always answer the user in Czech (čeština), whatever language the request or the inference results are in.",
     "en": "Always answer the user in English.",
 }.get(LANGUAGE, f"Always answer the user in the language with code {LANGUAGE}.")
@@ -1340,6 +1352,11 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     logger.info(f"input: {input}")
 
     if APPS is not None and isinstance(input, str):
+        confirmed = APPS.answer_pending(input)  # "ano"/"ne" to a question such as deleting an event
+        if confirmed is not None:
+            message = confirmed.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(confirmed.get("error"))
+            record_case(success="error" not in confirmed, **{"input": input, "task": "confirmation", "response": message, "op": "app"})
+            return {"message": message}
         quick = APPS.quick(input)  # "další", "pauza", ... without any LLM call
         if quick is not None:
             message = quick.get("generated text") or app_connectors.tr("Nepodařilo se: ", "Failed: ") + str(quick.get("error"))

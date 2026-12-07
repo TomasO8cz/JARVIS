@@ -297,7 +297,8 @@ class DryRun(unittest.TestCase):
                                  fixture="laptop")
         self.assertEqual(code, 0, out)
         self.assertIn("local model only", out)
-        self.assertNotIn("Local model learning", out)  # no NVIDIA GPU and nobody to learn from
+        self.assertIn("Local model learning: off", out)  # no NVIDIA GPU and nobody to learn from
+        self.assertNotIn("] Local model learning", out)
         self.assertNotIn("Claude Code", out.split("Install plan")[1].split("[2/")[0].replace("Claude Code / Codex / Tailscale as chosen", ""))
 
     def test_commands_recorded(self):

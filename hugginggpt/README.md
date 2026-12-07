@@ -110,7 +110,7 @@ python awesome_chat.py --config configs/config.default.yaml --mode server
 
 #### A personal assistant: `profile`
 
-After each conversation the local model (no subscription usage) picks out lasting preferences and facts about the user (apps and services they use, people, how they want things done) and the topic of the request, in the background. Topics are counted by time of day and weekday/weekend as habits. Both go into Jarvis's instructions, so it fills in what the user leaves open the way they would want and, when it fits, offers what they usually want at that time. Everything is in `data/profile.json` on the PC; "zapomeň, že ..." removes a fact.
+After each conversation the local model (no subscription usage) picks out lasting preferences and facts about the user (apps and services they use, people, how they want things done) and the topic of the request, in the background. Topics are counted by time of day and weekday/weekend as habits. Both go into Jarvis's instructions, so it fills in what the user leaves open the way they would want and, when it fits, offers what they usually want at that time. It also learns from mistakes: failed tasks, crashes and the user saying the previous answer was wrong become short lessons that Jarvis follows from then on. Every conversation is kept in `data/memory.jsonl`, and the earlier conversations most related to a new request are given to Jarvis with it, so it remembers across restarts; "zapamatuj si, že ..." stores a fact word for word. Facts are in `data/profile.json` on the PC; "zapomeň, že ..." removes a fact.
 
 #### How the local model learns
 

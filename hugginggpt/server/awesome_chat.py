@@ -557,11 +557,12 @@ def local_self_check(stage, data, answer):
 
 # What Jarvis learns about the user's preferences and habits (user_profile.py, data/profile.json).
 from user_profile import ProfileStore
+from local_learning import last_user_text
 PROFILE = ProfileStore(config.get("profile"), logger)
 
-def profile_prompt():
+def profile_prompt(query=""):
     try:
-        return PROFILE.prompt()
+        return PROFILE.prompt(query)
     except Exception as e:
         logger.warning(f"profile: {e}")
         return ""
@@ -825,7 +826,13 @@ def get_id_reason(choose_str):
     choose = {"id": id, "reason": reason}
     return id.strip(), reason.strip(), choose
 
+REQUEST_PROBLEMS = {}  # user input -> what went wrong while answering it (for learning from mistakes)
+
 def record_case(success, **args):
+    if not success and isinstance(args.get("input"), str):
+        problems = REQUEST_PROBLEMS.setdefault(args["input"], [])
+        if len(problems) < 5:
+            problems.append(str(args.get("reason", ""))[:300])
     if success:
         f = open("logs/log_success.jsonl", "a")
     else:
@@ -890,7 +897,7 @@ def unfold(tasks):
 def chitchat(messages, api_key, api_type, api_endpoint):
     data = {
         "model": LLM,
-        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION + profile_prompt()}] + [m for m in messages if m["role"] != "system"],
+        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION + profile_prompt(last_user_text(messages))}] + [m for m in messages if m["role"] != "system"],
         "api_key": api_key,
         "api_type": api_type,
         "api_endpoint": api_endpoint,
@@ -901,7 +908,7 @@ def chitchat(messages, api_key, api_type, api_endpoint):
 def parse_task(context, input, api_key, api_type, api_endpoint):
     demos_or_presteps = parse_task_demos_or_presteps
     messages = json.loads(demos_or_presteps)
-    preferences = profile_prompt()
+    preferences = profile_prompt(input)
     messages.insert(0, {"role": "system", "content": parse_task_tprompt + (
         "\nUse the following only to fill in task arguments the user leaves open:" + preferences if preferences else "")})
 
@@ -972,7 +979,7 @@ def response_results(input, results, api_key, api_type, api_endpoint):
         "processes": results
     })
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": response_results_tprompt + profile_prompt()})
+    messages.insert(0, {"role": "system", "content": response_results_tprompt + profile_prompt(input)})
     messages.append({"role": "user", "content": prompt})
     logger.debug(messages)
     data = {
@@ -1734,18 +1741,27 @@ def force_local(messages, api_type, api_endpoint):
     logger.info("the owner asked for the local model for this request")
     return messages, "local", f"{config['local']['endpoint'].rstrip('/')}/v1/chat/completions"
 
-def learn_from_conversation(question, answer):
+def learn_from_conversation(question, answer, previous="", problems=()):
     """The local model picks out preferences and habits in the background (no subscription usage)."""
     def ask_local(prompt):
+        if not config.get("local") or not is_backend_available("local"):
+            return None  # the conversation is still remembered; only the extraction is skipped
         reply = send_local_request({"messages": [{"role": "user", "content": prompt}], "temperature": 0})
         return reply if isinstance(reply, str) else None
-    if config.get("local") and is_backend_available("local"):
-        PROFILE.learn(question, answer, ask_local)
+    PROFILE.learn(question, answer, ask_local, previous=previous, problems=problems)
 
 def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
-    result = _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning, return_results)
-    if not return_planning and not return_results and isinstance(result, dict) and isinstance(messages[-1].get("content"), str):
-        learn_from_conversation(LOCAL_PREFIX.sub("", messages[-1]["content"], count=1), result.get("message", ""))
+    try:
+        result = _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning, return_results)
+    except Exception as e:  # a crash is a mistake to learn from too
+        REQUEST_PROBLEMS.setdefault(messages[-1].get("content"), []).append(f"crash: {e}")
+        result = {"message": f"Error: {e}"}
+        logger.exception("chat failed")
+    content = messages[-1].get("content")
+    problems = REQUEST_PROBLEMS.pop(content, []) if isinstance(content, str) else []
+    if not return_planning and not return_results and isinstance(result, dict) and isinstance(content, str):
+        previous = next((m.get("content") for m in reversed(messages[:-1]) if m.get("role") == "assistant"), "")
+        learn_from_conversation(LOCAL_PREFIX.sub("", content, count=1), result.get("message", ""), previous, problems)
     return result
 
 def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):

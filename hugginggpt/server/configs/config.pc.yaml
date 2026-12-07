@@ -15,6 +15,7 @@
 #   of `local_deployment: full`) runs online instead, as long as the PC is connected.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
+assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
 language: cs # language of JARVIS: cs (default) or en
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install

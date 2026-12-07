@@ -1,4 +1,4 @@
-"""Every Jarvis setting the Hub shows: where it lives, its type, limits and Czech/English texts.
+"""Every ORION (Jarvis) setting the Hub shows: where it lives, its type, limits and Czech/English texts.
 
 The UI is drawn from this list (GET /api/schema), and every value the UI sends back is
 checked here before anything is written (validate()). Keys follow config.pc.yaml of the
@@ -70,15 +70,15 @@ SECTIONS = [
         G("identity", "Asistent", "Assistant", [
             F("assistant_name", "text", "Jméno asistenta", "Assistant's name",
               "Jak se asistent jmenuje v odpovědích, v hlasu i v aplikaci.", "The name in answers, voice and the apps.",
-              default="Jarvis", min_len=1, max_len=40),
-            F("language", "select", "Jazyk", "Language", "Jazyk Jarvise i tohoto Hubu.", "Language of Jarvis and of this Hub.",
+              default="ORION", min_len=1, max_len=40),
+            F("language", "select", "Jazyk", "Language", "V tomto jazyce mluví Jarvis i tento Hub.", "Language of Jarvis and of this Hub.",
               options=[("cs", "Čeština"), ("en", "English")], default="cs"),
         ]),
         G("network", "Síť", "Network", [
-            F("http_listen.host", "text", "Adresa serveru Jarvise", "Jarvis server address",
+            F("http_listen.host", "text", "Adresa serveru", "Server address",
               "Nech 127.0.0.1: Jarvis je pak dostupný jen z tohoto PC (iPhone jde přes Tailscale).",
               "Keep 127.0.0.1 so only this PC reaches Jarvis (the iPhone goes through Tailscale).", default="127.0.0.1", host=True),
-            F("http_listen.port", "int", "Port serveru Jarvise", "Jarvis server port", default=8004, min=1024, max=65535),
+            F("http_listen.port", "int", "Port serveru", "Server port", default=8004, min=1024, max=65535),
             F("proxy", "text", "Proxy (nepovinné)", "Proxy (optional)", "např. http://10.0.0.1:3128", "e.g. http://10.0.0.1:3128",
               default="", pattern=r"^(https?://\S+)?$"),
         ]),
@@ -347,8 +347,8 @@ SECTIONS = [
             F("pc_control.files.protected_folders", "paths", "Chráněné složky (nikdy neměnit)", "Protected folders (never change)", default=[]),
             F("pc_control.files.private_folders", "paths", "Soukromé složky (číst jen po dotazu)", "Private folders (read only after asking)",
               default=[]),
-            F("pc_control.files.trash_days", "int", "Koš Jarvise mazat po (dnech)", "Empty Jarvis' trash after (days)", default=30, min=1, max=365),
-            F("pc_control.files.trash_max_mb", "int", "Max. velikost do koše Jarvise (MB)", "Max size into Jarvis' trash (MB)",
+            F("pc_control.files.trash_days", "int", "Vysypat koš po (dnech)", "Empty the trash after (days)", default=30, min=1, max=365),
+            F("pc_control.files.trash_max_mb", "int", "Max. velikost do koše (MB)", "Max size into the trash (MB)",
               default=2048, min=0, max=100000),
         ]),
         G("cmd", "Příkazy a obrazovka", "Commands and screen", [
@@ -374,7 +374,7 @@ SECTIONS = [
             F("comms.stt.model", "select", "Rozpoznávání řeči", "Speech recognition",
               options=[("small", "small (rychlé)", "small (fast)"), ("medium", "medium"), ("large-v3", "large-v3 (přesné)", "large-v3 (exact)")],
               default="medium"),
-            F("comms.tts.voice", "select", "Hlas Jarvise", "Jarvis' voice",
+            F("comms.tts.voice", "select", "Hlas", "Voice",
               options=[("", "Antonín (muž)", "Antonín (male)"), ("cs-CZ-VlastaNeural", "Vlasta (žena)", "Vlasta (female)")], default="", free=True),
         ]),
         G("callpage", "Hovor v Safari (zdarma)", "Call in Safari (free)", [
@@ -785,7 +785,7 @@ def cross_check(values, ram_gb=None):
         w.append({"cs": cs, "en": en})
 
     if values.get("http_listen.host") not in (None, "127.0.0.1", "localhost", "::1"):
-        warn("Server Jarvise poslouchá i mimo tento PC. Bezpečnější je 127.0.0.1 (iPhone jde přes Tailscale).",
+        warn("Server, na kterém Jarvis běží, poslouchá i mimo tento PC. Bezpečnější je 127.0.0.1 (iPhone jde přes Tailscale).",
              "The Jarvis server listens beyond this PC. 127.0.0.1 is safer (the iPhone goes through Tailscale).")
     ram = values.get("lazy_loading.max_ram_gb")
     if ram_gb and isinstance(ram, (int, float)) and ram > ram_gb * 0.6:

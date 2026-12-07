@@ -1,4 +1,4 @@
-"""Jarvis Hub: one app for every Jarvis setting, status and sign-in.
+"""ORION Hub (formerly Jarvis Hub): one app for every Jarvis setting, status and sign-in.
 
     pythonw hugginggpt/hub/hub.py                 # open the Hub (window; no console)
     python  hugginggpt/hub/hub.py --browser       # open it in the browser instead
@@ -26,6 +26,7 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+DEFAULT_NAME = "ORION"  # Operational Reasoning and Intelligent Orchestration Network; changeable in settings
 HUB = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HUB)
 
@@ -42,6 +43,10 @@ ROOT = os.path.dirname(HUB)  # hugginggpt/
 SERVER = os.path.join(ROOT, "server")
 REMOTE = os.path.join(ROOT, "remote")
 WEB = os.path.join(HUB, "web")
+# Windows takes MIME types from the registry, where .js is sometimes text/plain; with nosniff the
+# browser would then refuse the script, so the Hub's own file types are fixed here.
+for _ext, _type in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"), (".html", "text/html")):
+    mimetypes.add_type(_type, _ext)
 INSTANCE_FILE = os.path.join(HUB, ".hub_instance.json")
 MODES = ["normal", "game", "school", "work", "night"]
 
@@ -132,7 +137,7 @@ class Hub:
         values, present, main = self.values()
         return {"schema": schema.public_schema(), "values": values, "present": present,
                 "resolved": self.resolved(main), "lang": main.get("language") or "cs",
-                "assistant_name": main.get("assistant_name") or "Jarvis",
+                "assistant_name": main.get("assistant_name") or DEFAULT_NAME,
                 "paths": {"config": self.config_path, "remote": self.remote.path if self.remote_available() else None},
                 "remote_exists": self.remote.exists(), "remote_available": self.remote_available(),
                 "created": self.created, "warnings": self.warnings(values[schema.MAIN])}
@@ -352,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             remote = h.remote.plain() if h.remote.exists() else (None if not h.remote_available() else {})
             return {"system": status.system(), "services": status.services(main, remote), "tools": status.tools(),
                     "budget": status.budget(SERVER, main, h.resolved(main)), "mode": h.modes_now(),
-                    "assistant_name": main.get("assistant_name") or "Jarvis"}
+                    "assistant_name": main.get("assistant_name") or DEFAULT_NAME}
         if path == "/api/signins":
             return {"items": status.signins(SERVER, h.main.plain())}
         if path == "/api/ollama":
@@ -529,7 +534,7 @@ def running_instance():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Jarvis Hub")
+    parser = argparse.ArgumentParser(description="ORION Hub")
     parser.add_argument("--config", help="config to edit (default: server/configs/config.user.yaml)")
     parser.add_argument("--remote-config", help="iPhone connector config (default: remote/config.yaml)")
     parser.add_argument("--auto-config", action="store_true", help="set hardware-dependent values and exit")
@@ -554,14 +559,14 @@ def main(argv=None):
         inst = running_instance()
         if inst and os.path.normcase(inst.get("config") or "") == os.path.normcase(hub.config_path):
             # already open: show it again instead of a second Hub
-            open_window(inst["url"], "Jarvis Hub", browser=True)
+            open_window(inst["url"], "ORION Hub", browser=True)
             return 0
 
     hub.ensure()
     httpd, url = serve(hub, args.first_run, args.port)
     if not args.no_window:
         write_instance(url, Handler.token, hub.config_path)
-    title = f"{hub.main.plain().get('assistant_name') or 'Jarvis'} Hub"
+    title = f"{hub.main.plain().get('assistant_name') or DEFAULT_NAME} Hub"
     if args.no_window:
         print(url, Handler.token, flush=True)
         try:

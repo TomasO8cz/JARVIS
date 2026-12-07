@@ -1,4 +1,4 @@
-// Jarvis Hub UI: drawn from the schema the Hub serves; no framework, no build step.
+// ORION Hub UI: drawn from the schema the Hub serves; no framework, no build step.
 "use strict";
 
 const TOKEN = document.querySelector('meta[name="hub-token"]').content;
@@ -7,7 +7,7 @@ const FIRST_RUN = document.querySelector('meta[name="hub-first-run"]').content =
 const T = {
   cs: {
     language: "Jazyk", save: "Uložit", discard: "Zahodit", unsaved: n => `Neuložené změny: ${n}`, saved: "Uloženo. Záloha je v configs/backups.",
-    restart: "Změny se projeví po restartu Jarvise.", restartNow: "Restartovat Jarvis", fixErrors: "Oprav zvýrazněná pole.",
+    tagline: "tvůj osobní asistent", restart: "Změny se projeví, až se Jarvis restartuje.", restartNow: "Restartovat Jarvis", fixErrors: "Oprav zvýrazněná pole.",
     auto: "Automaticky", resolvedAs: "teď vychází:", add: "Přidat", remove: "Odebrat", yes: "Ano", no: "Ne", cancel: "Zrušit", ok: "OK",
     running: "běží", stopped: "neběží", start: "Spustit", stop: "Zastavit", services: "Služby", system: "Počítač",
     cpu: "Procesor", ram: "Paměť RAM", gpu: "Grafika", disks: "Disky", budget: "Týdenní limit Clauda", mode: "Režim",
@@ -61,12 +61,12 @@ const T = {
     twilioConfirm: "Zavolá na tvůj iPhone přes Twilio. Hovor je placený (asi 0,15 USD za minutu). Zavolat?",
     twilioOff: "Nejdřív vyplň údaje Twilio a ulož.", opened: "Otevřelo se nové okno, pokračuj v něm.",
     commsMissing: "Zprávy a volání (PR 10) zatím nejsou nainstalované.",
-    restartAsk: "Nastavení je uložené. Jarvis ho načte až po restartu. Restartovat Jarvise teď?", restarted: "Jarvis se restartuje.",
+    restartAsk: "Nastavení je uložené. Jarvis ho načte až po restartu. Restartovat Jarvis teď?", restarted: "Jarvis se restartuje.",
     loraTask: "Naplánovaný trénink", loraTaskNone: "nenaplánováno", loraTaskNext: d => `další spuštění: ${d}`, loraSyncFail: "Naplánování se nepovedlo:",
   },
   en: {
     language: "Language", save: "Save", discard: "Discard", unsaved: n => `Unsaved changes: ${n}`, saved: "Saved. A backup is in configs/backups.",
-    restart: "Changes apply after Jarvis restarts.", restartNow: "Restart Jarvis", fixErrors: "Fix the highlighted fields.",
+    tagline: "your personal assistant", restart: "Changes apply after Jarvis restarts.", restartNow: "Restart Jarvis", fixErrors: "Fix the highlighted fields.",
     auto: "Automatic", resolvedAs: "currently:", add: "Add", remove: "Remove", yes: "Yes", no: "No", cancel: "Cancel", ok: "OK",
     running: "running", stopped: "stopped", start: "Start", stop: "Stop", services: "Services", system: "Computer",
     cpu: "CPU", ram: "RAM", gpu: "GPU", disks: "Drives", budget: "Claude weekly limit", mode: "Mode",
@@ -126,8 +126,15 @@ const T = {
 };
 
 const S = { state: null, lang: "cs", section: "dashboard", draft: { main: {}, remote: {} }, errors: {}, timers: [] };
-const t = (k, ...a) => { const v = (T[S.lang] || T.cs)[k]; return typeof v === "function" ? v(...a) : (v ?? k); };
-const L = obj => (obj && typeof obj === "object") ? (obj[S.lang] ?? obj.cs ?? "") : (obj ?? "");
+// Texts say "Jarvis" for the assistant; it is shown under the name chosen in settings (default ORION).
+const DEFAULT_NAME = "ORION";
+const assistantName = () => {
+  const d = S.draft.main.assistant_name;
+  return String((typeof d === "string" && d.trim()) || S.state?.assistant_name || DEFAULT_NAME).trim();
+};
+const named = v => typeof v === "string" ? v.replace(/\bJarvis\b/g, () => assistantName()) : v;
+const t = (k, ...a) => { const v = (T[S.lang] || T.cs)[k]; return named(typeof v === "function" ? v(...a) : (v ?? k)); };
+const L = obj => named((obj && typeof obj === "object") ? (obj[S.lang] ?? obj.cs ?? "") : (obj ?? ""));
 
 // --- tiny DOM helper -------------------------------------------------------------------
 function h(tag, attrs, ...kids) {
@@ -192,6 +199,7 @@ function setDraft(f, v) {
   else S.draft[f.file][f.key] = v;
   delete S.errors[fid(f)];
   updateSavebar();
+  if (f.key === "assistant_name") brand();  // the new name shows at once
   nav();
   const wrap = document.querySelector(`[data-field="${CSS.escape(fid(f))}"]`);
   if (wrap) { wrap.classList.toggle("dirty", f.key in S.draft[f.file]); wrap.classList.remove("invalid"); const e = wrap.querySelector(".err"); if (e) e.remove(); }
@@ -440,8 +448,10 @@ function nav() {
 }
 
 function go(id) {
+  if (id !== S.section) S.enter = true;  // the page slides in only when the section changes
   S.section = id;
   render();
+  document.getElementById("main").scrollTop = 0;
 }
 
 function render() {
@@ -451,8 +461,7 @@ function render() {
   document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t(el.dataset.t); });
   document.getElementById("save").textContent = t("save");
   document.getElementById("discard").textContent = t("discard");
-  document.getElementById("brand-name").textContent = S.state.assistant_name;
-  document.title = `${S.state.assistant_name} Hub`;
+  brand();
   updateSavebar();
   const s = S.state.schema.sections.find(x => x.id === S.section);
   const c = document.getElementById("content");
@@ -463,6 +472,23 @@ function render() {
   const top = Array.isArray(sp) ? sp : (sp.top || []);
   const bottom = Array.isArray(sp) ? [] : (sp.bottom || []);
   fill(c, ...head, ...top, ...s.groups.map(groupCard).filter(Boolean), ...bottom);
+  if (S.enter) {
+    S.enter = false;
+    [...c.children].forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
+    c.classList.remove("enter"); void c.offsetWidth; c.classList.add("enter");
+  }
+}
+
+function brand() {
+  const name = assistantName();
+  document.getElementById("brand-name").textContent = name;
+  document.title = `${name} Hub`;
+  // The ORION tagline only fits the ORION name; another name gets a neutral one.
+  document.getElementById("brand-tag").textContent = /^orion$/i.test(name.replace(/\./g, "")) ? "the intelligence behind everything" : t("tagline");
+  const intro = document.getElementById("intro-name");
+  if (intro) intro.textContent = name;
+  const sub = document.querySelector(".intro-sub");
+  if (sub) sub.hidden = !/^orion$/i.test(name.replace(/\./g, ""));
 }
 
 // Special panels: return {top: [...], bottom: [...]} or an array (top).
@@ -479,7 +505,7 @@ function every(ms, fn) { fn(); S.timers.push(setInterval(fn, ms)); }
 SPECIAL.dashboard = () => {
   const out = [];
   if (FIRST_RUN && !localStorage.getItem("hub-welcome-done")) {
-    const card = h("div", { class: "card" }, h("h2", {}, t("welcome", S.state.assistant_name)), h("p", {}, t("welcomeText")),
+    const card = h("div", { class: "card" }, h("h2", {}, t("welcome", assistantName())), h("p", {}, t("welcomeText")),
       h("ol", {}, h("li", {}, t("step1")), h("li", {}, t("step2")), h("li", {}, t("step3")), h("li", {}, t("step4"))),
       h("button", { class: "primary", onclick: () => { localStorage.setItem("hub-welcome-done", "1"); card.remove(); } }, t("gotIt")));
     out.push(card);

@@ -1,6 +1,6 @@
-﻿# Starts the JARVIS connector for the Claude apps and publishes it through Tailscale Funnel.
+﻿# Starts the ORION connector for the Claude apps and publishes it through Tailscale Funnel.
 # Run in PowerShell from hugginggpt\remote:  .\start_remote.ps1
-# JARVIS itself (awesome_chat.py --mode server) and Ollama must run as well.
+# ORION itself (awesome_chat.py --mode server) and Ollama must run as well.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -27,7 +27,7 @@ if (-not (Test-Path "..\web\dist\index.html") -and (Get-Command npm -ErrorAction
 $port = (Select-String -Path config.yaml -Pattern '^\s*port:\s*(\d+)' | Select-Object -First 1).Matches.Groups[1].Value
 if (-not $port) { $port = 8010 }
 if (Get-Command tailscale -ErrorAction SilentlyContinue) {
-    # Only this port is published; JARVIS (8004), the models (8005) and Ollama stay private.
+    # Only this port is published; ORION (8004), the models (8005) and Ollama stay private.
     tailscale funnel --bg "localhost:$port"
     tailscale funnel status
 } else {

@@ -106,7 +106,7 @@ python awesome_chat.py --config configs/config.default.yaml --mode server
 
 #### Local first: `routing.style`
 
-With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT reviews the simple stages first to save Claude's limit. If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.
+With `style: local_first` (the default) the local model does the main work on every stage, hard ones included. Before a hard stage (`advise_stages`: planning and the final answer) the leading model (Claude, or ChatGPT) gives the local model short guidance: key facts, the approach, the output format and the mistakes to avoid. After it, the leading model reviews the local answer and edits it if needed. In `both`, ChatGPT only suggests ideas: Claude gets them with the request and turns what is correct into the guidance, and Claude does all reviews and edits. ChatGPT reviews only during a Claude outage, and such answers are still marked as not checked by Claude; the local model learns only from Claude's checks. If the local model fails, the leading model does the stage. `style: lead_first` brings back the leading model doing the stages listed in `stages`.
 
 #### No subscription needed: `subscriptions`
 

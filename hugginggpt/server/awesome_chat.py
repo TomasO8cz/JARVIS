@@ -487,12 +487,9 @@ def unverified(stage, answer):
     return answer
 
 def choose_reviewer(backend, skip=(), stage=None):
-    """The leading model reviews; in "both" ChatGPT reviews when Claude cannot, and reviews the
-    simple stages first (to save Claude's limit for the hard ones)."""
-    advise_stages = (config.get("routing") or {}).get("advise_stages", ["parse_task", "response_results"])
-    order = [LEAD]
-    if PRIMARY_PROVIDER == "both":
-        order = ["chatgpt", "claude"] if stage is not None and stage not in advise_stages else ["claude", "chatgpt"]
+    """The leading model reviews; in "both" ChatGPT reviews only when Claude cannot."""
+    # Claude reviews and edits everything; ChatGPT only when Claude is unavailable (outage fallback).
+    order = ["claude", "chatgpt"] if PRIMARY_PROVIDER == "both" else [LEAD]
     for reviewer in order:
         if reviewer == backend or reviewer in skip or not backend_enabled(reviewer) or not is_backend_available(reviewer):
             continue
@@ -501,6 +498,10 @@ def choose_reviewer(backend, skip=(), stage=None):
             continue
         return reviewer
     return None
+
+def outage_mark(stage, reviewer, answer):
+    """In "both", a ChatGPT review is only the outage fallback: the answer still counts as unchecked by Claude."""
+    return unverified(stage, answer) if PRIMARY_PROVIDER == "both" and reviewer == "chatgpt" else answer
 
 def review_local_answer(stage, data, answer, api_key, backend="local"):
     """The leading model (Claude or ChatGPT) checks an answer of another model. Returns the answer to use."""
@@ -526,13 +527,15 @@ def review_local_answer(stage, data, answer, api_key, backend="local"):
         if verdict.pop("unavailable", False):
             mark_backend_down(reviewer, verdict["error"]["message"], retry_at)
     if verdict.strip().strip(".").upper() == "APPROVED":
-        LEARNING.record_review(stats_key, approved=True)
-        LEARNING.save_example(stage, data["messages"], answer, f"{backend}_approved")
-        return answer
+        if reviewer == LEAD:  # the local model learns only from the leading model's checks
+            LEARNING.record_review(stats_key, approved=True)
+            LEARNING.save_example(stage, data["messages"], answer, f"{backend}_approved")
+        return outage_mark(stage, reviewer, answer)
     logger.info(f"stage {stage}: {reviewer} corrected the {backend} answer")
-    LEARNING.record_review(stats_key, approved=False)
-    LEARNING.save_example(stage, data["messages"], verdict, f"{reviewer}_correction")
-    return verdict
+    if reviewer == LEAD:
+        LEARNING.record_review(stats_key, approved=False)
+        LEARNING.save_example(stage, data["messages"], verdict, f"{reviewer}_correction")
+    return outage_mark(stage, reviewer, verdict)
 
 # Local-first (routing.style: local_first): the local model does the main work on every stage.
 # Before a hard stage (routing.advise_stages) the leading model gives short guidance the local
@@ -547,28 +550,47 @@ ADVICE_INSTRUCTION = (
 def routing_style():
     return (config.get("routing") or {}).get("style", "local_first")
 
+IDEAS_INSTRUCTION = (
+    "Do not answer the request above. Suggest ideas for it instead: possible approaches, things worth "
+    "checking or including, and alternatives. At most 80 words, as terse bullet points."
+)
+IDEAS_NOTE = ("\n\nSuggestions from another assistant (often useful but may contain mistakes; keep only what "
+              "is correct and helpful):\n{ideas}")
+UNVETTED_NOTE = "Unchecked suggestions (Claude is unavailable; they may contain mistakes, use your own judgement):\n"
+
+def ask_advice(adviser, request, api_key):
+    """One call to Claude or ChatGPT; returns text or None (and marks an unavailable backend down)."""
+    if not backend_enabled(adviser) or not is_backend_available(adviser):
+        return None
+    if adviser == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
+        return None
+    reply = send_anthropic_request(dict(request), api_key) if adviser == "claude" else send_chatgpt_request(dict(request))
+    if isinstance(reply, str) and reply.strip():
+        return reply.strip()
+    if isinstance(reply, dict) and not reply.pop("refused", False):
+        retry_at = reply.pop("retry_at", None)
+        if reply.pop("unavailable", False):
+            mark_backend_down(adviser, reply["error"]["message"], retry_at)
+    return None
+
 def get_advice(stage, data, api_key):
+    """Guidance for the local model before a hard stage. In "both", ChatGPT first suggests ideas,
+    and Claude turns them into checked guidance; ChatGPT's ideas reach the local model directly
+    only when Claude is unavailable, and then marked as unchecked."""
     advise_stages = (config.get("routing") or {}).get("advise_stages", ["parse_task", "response_results"])
     if routing_style() != "local_first" or stage not in advise_stages or PRIMARY_PROVIDER == "local":
         return None
-    request = dict(data)
-    request["messages"] = list(data["messages"]) + [{"role": "user", "content": ADVICE_INSTRUCTION}]
-    # In "both", ChatGPT advises first, to save Claude's limit for reviewing.
-    for adviser in ["chatgpt", "claude"] if PRIMARY_PROVIDER == "both" else [LEAD]:
-        if not backend_enabled(adviser) or not is_backend_available(adviser):
-            continue
-        if adviser == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
-            continue
-        advice = send_anthropic_request(dict(request), api_key) if adviser == "claude" else send_chatgpt_request(dict(request))
-        if isinstance(advice, str) and advice.strip():
-            logger.info(f"stage {stage}: {adviser} gave the local model guidance")
-            return advice.strip()
-        if isinstance(advice, dict):
-            if advice.pop("refused", False):
-                return None
-            retry_at = advice.pop("retry_at", None)
-            if advice.pop("unavailable", False):
-                mark_backend_down(adviser, advice["error"]["message"], retry_at)
+    ideas = None
+    if PRIMARY_PROVIDER == "both":
+        ideas = ask_advice("chatgpt", dict(data, messages=list(data["messages"]) + [{"role": "user", "content": IDEAS_INSTRUCTION}]), api_key)
+    instruction = ADVICE_INSTRUCTION + (IDEAS_NOTE.format(ideas=ideas) if ideas else "")
+    advice = ask_advice(LEAD, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": instruction}]), api_key)
+    if advice:
+        logger.info(f"stage {stage}: {LEAD} gave the local model guidance" + (" (with ChatGPT's ideas)" if ideas else ""))
+        return advice
+    if ideas:
+        logger.info(f"stage {stage}: Claude unavailable, passing ChatGPT's ideas on as unchecked suggestions")
+        return UNVETTED_NOTE + ideas
     return None
 
 def with_advice(data, advice):

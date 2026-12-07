@@ -623,3 +623,16 @@ def test_comms_through_running_jarvis(tree, monkeypatch):
     job = h.actions.comms("twilio-check", "http://127.0.0.1:8004")
     assert sent == [("http://127.0.0.1:8004/comms/test-call", {"kind": "check"})]
     assert job["running"] is False and '"ok": true' in job["output"]
+
+
+def test_finetune_python_prefers_venv_finetune(tmp_path):
+    from actions import Actions
+    root = tmp_path / "Jarvis"
+    server = root / "hugginggpt" / "server"
+    server.mkdir(parents=True)
+    a = Actions({"root": str(root), "server": str(server), "remote": "", "hub": "", "config": "", "remote_config": ""})
+    assert a.python_finetune() == a.python()  # no finetune env: the normal Python
+    exe = root / ".venv-finetune" / "bin" / "python"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert a.python_finetune() == str(exe)

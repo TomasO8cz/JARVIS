@@ -23,6 +23,7 @@
 #   prompt short enough for the local model's 8k context.
 assistant_name: Jarvis # the assistant's name in answers, voice and the web client; change it as you like
 language: cs # language of JARVIS: cs (default) or en
+primary_provider: both # who leads: claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install
   # Claude Code and run `claude` once to sign in. For personal use on this PC only.
@@ -43,7 +44,7 @@ local: # local OpenAI-compatible server (Ollama by default)
   context_length: 8192 # keep equal to OLLAMA_CONTEXT_LENGTH
   free_vram_for_experts: true # unload the LLM from the 8 GB GPU before an expert model runs
 chatgpt: # ChatGPT through the OpenAI Codex CLI with your ChatGPT plan (`codex login`)
-  enabled: true # if your plan cannot use Codex, JARVIS sets ChatGPT aside and goes on without it
+  enabled: true # used when primary_provider is not set; if your plan cannot use Codex, JARVIS sets ChatGPT aside and goes on without it
   model: # empty = Codex default for your plan
 routing: # Claude plans and answers, the local model does the repetitive and token-heavy work; remove this section to use Claude only
   mode: auto # auto, claude or local

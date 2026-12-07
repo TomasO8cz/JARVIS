@@ -331,8 +331,25 @@ DEFAULT_STAGE_BACKENDS = {
 BACKEND_COOLDOWN_SECONDS = 300
 _backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
 
+# primary_provider: which subscription leads (plans, writes the answers, checks the local model):
+#   claude  - Claude (+ the local model)
+#   chatgpt - ChatGPT through the Codex CLI (+ the local model); Claude is not used
+#   both    - Claude leads, ChatGPT takes over when Claude is unavailable or out of budget
+#   local   - only the local model, fully offline
+# Without the key: both when chatgpt.enabled is true, otherwise claude.
+PRIMARY_PROVIDER = (config.get("primary_provider")
+                    or ("both" if (config.get("chatgpt") or {}).get("enabled") else "claude")).lower()
+assert PRIMARY_PROVIDER in ["claude", "chatgpt", "both", "local"], "primary_provider must be claude, chatgpt, both or local"
+LEAD = "chatgpt" if PRIMARY_PROVIDER == "chatgpt" else "claude"
+
 def chatgpt_enabled():
-    return bool((config.get("chatgpt") or {}).get("enabled"))
+    return PRIMARY_PROVIDER in ["chatgpt", "both"]
+
+def claude_enabled():
+    return PRIMARY_PROVIDER in ["claude", "both"]
+
+def backend_enabled(backend):
+    return {"claude": claude_enabled(), "chatgpt": chatgpt_enabled()}.get(backend, True)
 
 def is_backend_available(backend):
     return time.time() >= _backend_down_until[backend]
@@ -348,10 +365,14 @@ def mark_backend_down(backend, reason, retry_at=None):
 def choose_backends(stage, data):
     routing = config["routing"]
     mode = routing.get("mode", "auto")
+    if PRIMARY_PROVIDER == "local":
+        return ["local"]
     if mode in ["claude", "chatgpt", "local"]:
         return [mode]
     stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
     preferred = stages.get(stage, "claude")
+    if preferred in ["claude", "chatgpt"]:
+        preferred = LEAD  # the stages name Claude for "the leading model"
     max_claude_tokens = routing.get("max_claude_input_tokens", 0)
     if preferred == "claude" and max_claude_tokens:
         prompt_tokens = count_tokens(LLM_encoding, "".join(m["content"] for m in data["messages"]))
@@ -362,7 +383,7 @@ def choose_backends(stage, data):
     # budget is used up, ChatGPT takes the work before the local model does.
     fallback = routing.get("fallback_order") or ["claude", "chatgpt", "local"]
     order = [preferred] + [b for b in fallback if b != preferred]
-    order = [b for b in order if b != "chatgpt" or chatgpt_enabled()]
+    order = [b for b in order if backend_enabled(b)]
     # Skip a backend that failed recently (offline, no credentials, usage limit, local
     # server stopped), unless all did.
     available = [b for b in order if is_backend_available(b)]
@@ -406,10 +427,11 @@ REVIEW_INSTRUCTION = (
     "in exactly the format the request asks for, with no explanation."
 )
 
+LEAD_NAME = "ChatGPT" if LEAD == "chatgpt" else "Claude"
 UNVERIFIED_NOTE = {
-    "cs": "\n\n(Tuto odpověď napsal lokální model nebo ChatGPT a Claude ji zatím nezkontroloval.)",
-    "en": "\n\n(This answer was written by the local model or ChatGPT and has not been checked by Claude yet.)",
-}.get(LANGUAGE, "\n\n(This answer has not been checked by Claude yet.)")
+    "cs": f"\n\n(Tuto odpověď zatím nezkontroloval {LEAD_NAME}.)",
+    "en": f"\n\n(This answer has not been checked by {LEAD_NAME} yet.)",
+}.get(LANGUAGE, f"\n\n(This answer has not been checked by {LEAD_NAME} yet.)")
 
 def unverified(stage, answer):
     """Mark a final answer Claude could not check, if the config asks for it."""
@@ -417,38 +439,55 @@ def unverified(stage, answer):
         return answer + UNVERIFIED_NOTE
     return answer
 
+def choose_reviewer(backend, skip=()):
+    """The leading model reviews; in "both" ChatGPT reviews when Claude cannot."""
+    for reviewer in ["claude", "chatgpt"] if PRIMARY_PROVIDER == "both" else [LEAD]:
+        if reviewer == backend or reviewer in skip or not backend_enabled(reviewer) or not is_backend_available(reviewer):
+            continue
+        if reviewer == "claude" and BUDGET is not None and not BUDGET.allow("review"):
+            logger.info("Claude review budget for now is used up")
+            continue
+        return reviewer
+    return None
+
 def review_local_answer(stage, data, answer, api_key, backend="local"):
-    """Claude checks an answer of the local model or ChatGPT. Returns the answer to use."""
+    """The leading model (Claude or ChatGPT) checks an answer of another model. Returns the answer to use."""
     stats_key = stage if backend == "local" else f"{backend}:{stage}"
     # Large requests are reviewed too: the budget decides whether Claude can afford it.
-    if not LEARNING.should_review(stats_key):
+    if PRIMARY_PROVIDER == "local" or not LEARNING.should_review(stats_key):
         return answer
-    if not is_backend_available("claude"):
-        return unverified(stage, answer)
-    if BUDGET is not None and not BUDGET.allow("review"):
-        logger.info(f"stage {stage}: review budget for now is used up, keeping the local answer unchecked")
-        return unverified(stage, answer)
     review = dict(data)
     review["messages"] = list(data["messages"]) + [{"role": "user", "content": REVIEW_INSTRUCTION.format(answer=answer)}]
-    verdict = send_anthropic_request(review, api_key, pool="review")
-    if isinstance(verdict, dict):
+    tried = []
+    while True:
+        reviewer = choose_reviewer(backend, skip=tried)
+        if reviewer is None:
+            return unverified(stage, answer)  # no review possible; keep the answer
+        tried.append(reviewer)
+        if reviewer == "claude":
+            verdict = send_anthropic_request(dict(review), api_key, pool="review")
+        else:
+            verdict = send_chatgpt_request(dict(review))
+        if not isinstance(verdict, dict):
+            break
         retry_at = verdict.pop("retry_at", None)
         if verdict.pop("unavailable", False):
-            mark_backend_down("claude", verdict["error"]["message"], retry_at)
-        return unverified(stage, answer)  # no review possible; keep the local answer
+            mark_backend_down(reviewer, verdict["error"]["message"], retry_at)
     if verdict.strip().strip(".").upper() == "APPROVED":
         LEARNING.record_review(stats_key, approved=True)
         LEARNING.save_example(stage, data["messages"], answer, f"{backend}_approved")
         return answer
-    logger.info(f"stage {stage}: Claude corrected the {backend} answer")
+    logger.info(f"stage {stage}: {reviewer} corrected the {backend} answer")
     LEARNING.record_review(stats_key, approved=False)
-    LEARNING.save_example(stage, data["messages"], verdict, "claude_correction")
+    LEARNING.save_example(stage, data["messages"], verdict, f"{reviewer}_correction")
     return verdict
 
 def route_request(data, api_key):
     stage = data.pop("stage", "chitchat")
     result = None
     for backend in choose_backends(stage, data):
+        if not backend_enabled(backend):
+            continue
         if backend == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
             logger.info(f"stage {stage}: Claude budget for now is used up, using the local model")
             continue
@@ -460,8 +499,8 @@ def route_request(data, api_key):
             result = send_local_request(dict(data))
         if not isinstance(result, dict):
             logger.info(f"stage {stage} answered by {backend}")
-            if backend == "claude":
-                LEARNING.save_example(stage, data["messages"], result, "claude")
+            if backend == LEAD:
+                LEARNING.save_example(stage, data["messages"], result, backend)
             else:
                 result = review_local_answer(stage, data, result, api_key, backend)
             return result
@@ -865,15 +904,17 @@ CLAUDE_TASK_PROMPTS = {
 }
 
 def claude_task_inference(task, data):
-    if BUDGET is not None and not BUDGET.allow("primary"):
-        raise RuntimeError("Claude budget for now is used up")
-    """Run an expert-model task on Claude (vision and text tasks)."""
+    """Run an expert-model task on the leading model, Claude or ChatGPT (vision and text tasks)."""
+    use_claude = claude_enabled() and is_backend_available("claude") and (BUDGET is None or BUDGET.allow("primary"))
+    if not use_claude and not chatgpt_enabled():
+        raise RuntimeError("Claude budget for now is used up" if claude_enabled() else "no online model is enabled (primary_provider)")
     fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
     content = []
     if task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]:
         content.append(image_block(data["image"]))
     content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields) + " " + LANGUAGE_INSTRUCTION.replace("the user ", "")})
-    answer = send_anthropic_request({"messages": [{"role": "user", "content": content}]}, API_KEY)
+    request = {"messages": [{"role": "user", "content": content}]}
+    answer = send_anthropic_request(request, API_KEY) if use_claude else send_chatgpt_request(request)
     if isinstance(answer, dict):
         raise RuntimeError(answer["error"]["message"])
     if task == "image-classification":
@@ -887,7 +928,7 @@ def online_model_inference(task, data):
     errors = []
     for service in online_inference.task_services(task, ONLINE_SETTINGS):
         try:
-            if service == "claude" and task in CLAUDE_TASK_PROMPTS and "anthropic" in config:
+            if service == "claude" and task in CLAUDE_TASK_PROMPTS and PRIMARY_PROVIDER != "local":
                 result = claude_task_inference(task, data)
             elif service == "edge_tts" and task == "text-to-speech":
                 result = online_inference.edge_tts_speech(data["text"], ONLINE_SETTINGS.get("edge_tts") or {}, LANGUAGE)

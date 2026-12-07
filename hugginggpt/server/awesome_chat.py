@@ -41,6 +41,9 @@ if __name__ != "__main__":
     args.mode = "gradio"
 
 config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
+# Presets for the user's subscriptions (none needed) and hardware: see tiers.py.
+import tiers
+config = tiers.apply(config)
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -403,6 +406,9 @@ def send_local_request(data):
     local_config = config["local"]
     data = {k: v for k, v in data.items() if k != "logit_bias"}
     data["model"] = local_config.get("model") or LLM
+    if str(data["model"]).startswith("qwen3") and isinstance(data["messages"][-1].get("content"), str):
+        # qwen3 thinks before answering by default; /no_think makes routine answers fast
+        data["messages"] = data["messages"][:-1] + [dict(data["messages"][-1], content=data["messages"][-1]["content"] + " /no_think")]
     endpoint = f"{local_config['endpoint'].rstrip('/')}/v1/chat/completions"
     header = {"Authorization": f"Bearer {local_config['api_key']}"} if local_config.get("api_key") else None
     try:
@@ -413,7 +419,36 @@ def send_local_request(data):
     if "error" in body:
         return body
     logger.debug(response.text.strip())
-    return body["choices"][0]["message"]["content"].strip()
+    # Reasoning models (e.g. qwen3) may put their thinking in <think> tags: keep only the answer.
+    return re.sub(r"<think>.*?</think>", "", body["choices"][0]["message"]["content"], flags=re.DOTALL).strip()
+
+def strip_fence(text):
+    fence = re.match(r"^```[a-zA-Z]*\s*(.*?)\s*```$", text.strip(), re.DOTALL)
+    return fence.group(1).strip() if fence else text.strip()
+
+def local_self_check(stage, data, answer):
+    """Checks that need no other model: the task plan must be valid JSON; one retry to fix it."""
+    if stage != "parse_task":
+        return answer
+    try:
+        json.loads(strip_fence(answer))
+        return answer
+    except ValueError:
+        pass
+    logger.info("stage parse_task: the local plan is not valid JSON, asking the local model to fix it")
+    retry = dict(data)
+    retry["messages"] = list(data["messages"]) + [
+        {"role": "assistant", "content": answer},
+        {"role": "user", "content": "Your reply is not valid JSON. Reply with only the corrected JSON list of tasks "
+                                    "(or [] if there are none), in exactly the required format, nothing else."}]
+    fixed = send_local_request(retry)
+    if isinstance(fixed, str):
+        try:
+            json.loads(strip_fence(fixed))
+            return fixed
+        except ValueError:
+            pass
+    return answer
 
 LEARNING = LearningStore((config.get("routing") or {}).get("learning"), logger) if config.get("routing") else None
 # Weekly Claude budget (routing.budget), e.g. to stay inside a Claude Pro weekly limit.
@@ -502,6 +537,8 @@ def route_request(data, api_key):
             if backend == LEAD:
                 LEARNING.save_example(stage, data["messages"], result, backend)
             else:
+                if backend == "local":
+                    result = local_self_check(stage, data, result)
                 result = review_local_answer(stage, data, result, api_key, backend)
             return result
         if result.pop("refused", False):
@@ -921,6 +958,46 @@ def claude_task_inference(task, data):
         return {"predicted": answer}
     return {"generated text": answer}
 
+def local_task_inference(task, data):
+    """Run an expert-model task on the local LLM (text tasks) or local vision model (image tasks), no subscription needed."""
+    local_config = config.get("local") or {}
+    vision = task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]
+    model = local_config.get("vision_model") if vision else local_config.get("model")
+    if not model:
+        raise RuntimeError("no local vision model is set (local.vision_model)" if vision else "no local model is set")
+    fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
+    content = []
+    if vision:
+        block = image_block(data["image"])
+        if block["source"]["type"] == "url":  # the local server may not fetch URLs: send the bytes
+            fetched = requests.get(block["source"]["url"], timeout=30)
+            media_type = fetched.headers.get("content-type", "image/jpeg").split(";")[0]
+            url = f"data:{media_type};base64,{base64.b64encode(fetched.content).decode('utf-8')}"
+        else:
+            url = f"data:{block['source']['media_type']};base64,{block['source']['data']}"
+        content.append({"type": "image_url", "image_url": {"url": url}})
+    content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields) + " " + LANGUAGE_INSTRUCTION.replace("the user ", "")})
+    request = {"messages": [{"role": "user", "content": content}]}
+    if vision:
+        request["model"] = model
+    answer = send_local_request(request) if not vision else send_local_vision_request(request)
+    if isinstance(answer, dict):
+        raise RuntimeError(answer["error"]["message"])
+    if task == "image-classification":
+        return {"predicted": answer}
+    return {"generated text": answer}
+
+def send_local_vision_request(request):
+    local_config = config["local"]
+    endpoint = f"{local_config['endpoint'].rstrip('/')}/v1/chat/completions"
+    try:
+        body = requests.post(endpoint, json=request, proxies=PROXY, timeout=local_config.get("timeout", 300)).json()
+    except (requests.RequestException, ValueError) as e:
+        return {"error": {"message": f"Cannot reach the local vision model: {e}"}}
+    if "error" in body:
+        return {"error": {"message": str(body["error"])}}
+    return re.sub(r"<think>.*?</think>", "", body["choices"][0]["message"]["content"], flags=re.DOTALL).strip()
+
 def online_model_inference(task, data):
     """Run a task online when no local model can. See online_inference.py."""
     if not ONLINE_SETTINGS.get("enabled"):
@@ -930,6 +1007,8 @@ def online_model_inference(task, data):
         try:
             if service == "claude" and task in CLAUDE_TASK_PROMPTS and PRIMARY_PROVIDER != "local":
                 result = claude_task_inference(task, data)
+            elif service == "local" and task in CLAUDE_TASK_PROMPTS:
+                result = local_task_inference(task, data)
             elif service == "edge_tts" and task == "text-to-speech":
                 result = online_inference.edge_tts_speech(data["text"], ONLINE_SETTINGS.get("edge_tts") or {}, LANGUAGE)
             elif service == "huggingface" and ONLINE_SETTINGS.get("allow_paid"):

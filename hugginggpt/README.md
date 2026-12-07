@@ -104,6 +104,10 @@ python models_server.py --config configs/config.default.yaml # required when `in
 python awesome_chat.py --config configs/config.default.yaml --mode server
 ```
 
+#### No subscription needed: `subscriptions`
+
+Jarvis runs without any subscription. Set what you have in `subscriptions` (`claude`: none, free, pro, max5, max20, api; `chatgpt`: none, free, go, plus, pro, api), and the settings marked `auto` follow from it (`tiers.py`): who leads, the Claude backend, the weekly Claude budget (Pro 25, Max5 125, Max20 500, API 10 USD a week) and how much work the leading model takes. With none, Jarvis runs fully on the local model: `local.model: auto` picks it for the GPU and RAM (qwen3:8b on 8 GB VRAM), `local.vision_model: auto` adds a local vision model for images, task plans are checked for valid JSON and fixed by the local model, and text-to-speech uses the free Edge TTS. Claude Free has no Claude Code, so it counts as none. ChatGPT Free and Go do not list the Codex CLI; Jarvis tries them and sets ChatGPT aside if the plan refuses.
+
 #### Which AI leads: `primary_provider`
 
 `primary_provider` in the config picks the subscription that plans, writes the answers and checks the local model: `claude` (Claude Pro + local), `chatgpt` (ChatGPT through the Codex CLI + local, Claude not used), `both` (Claude leads, ChatGPT takes over and reviews when Claude is unavailable or out of its weekly budget) or `local` (offline, local model only).

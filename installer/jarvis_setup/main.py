@@ -138,6 +138,16 @@ def ask_answers(ctx, hw):
           "Control Jarvis from your iPhone over the internet? (installs Tailscale, free)"), False)
     answers["autostart"] = not a.no_autostart and ui.yes_no(
         t("Spouštět Jarvise automaticky po přihlášení do Windows?", "Start Jarvis automatically when you sign in to Windows?"), True)
+    vram = (hw.get("gpu") or {}).get("vram_gb", 0) if hw.get("cuda") else 0
+    leads = plan_mod.primary_provider(answers["claude"], answers["chatgpt"]) != "local"
+    if a.finetune is not None:
+        answers["finetune"] = a.finetune and vram >= 6
+    elif vram >= 6 and leads:
+        answers["finetune"] = ui.yes_no(t(
+            "Má se lokální model učit z oprav Clauda/ChatGPT? Trénuje se na tvém PC, když je nečinné (30–60 min), data nikam neodchází; asi 15 GB navíc.",
+            "Should the local model learn from Claude's/ChatGPT's corrections? It trains on this PC while idle (30-60 min), no data leaves it; about 15 GB more."), False)
+    else:
+        answers["finetune"] = False
     tier_default = plan_mod.build(hw, {**answers, "tier": "auto"})["tier"]
     answers["tier"] = a.tier or ui.ask(
         t("Kolik expertních modelů (obrázky, řeč, zrak) stáhnout? Co chybí, běží online.",
@@ -532,6 +542,27 @@ def step_signin(ctx, plan):
             ctx.jarvis_script("apps_setup.py", "login", service)
 
 
+def step_finetune(ctx, plan):
+    """Opt-in: a separate environment with Unsloth (its own PyTorch) and an idle-time task in Task Scheduler."""
+    s, ui = ctx.sys, ctx.ui
+    venv = os.path.join(ctx.root, ".venv-finetune")
+    python = os.path.join(venv, "Scripts", "python.exe") if IS_WINDOWS else os.path.join(venv, "bin", "python")
+    if not os.path.exists(python) or s.dry_run:
+        s.run([ctx.uv(), "venv", "--python", "3.11", "--seed", venv], timeout=1800)
+    ui.info(t("  Unsloth a PyTorch pro učení (asi 6 GB)...", "  Unsloth and PyTorch for training (about 6 GB)..."))
+    packages, index = TORCH["cu128"]
+    s.run([ctx.uv(), "pip", "install", "--python", python, "--index-url", index] + packages, timeout=7200)
+    extra = ["unsloth", "pyyaml"] + (["triton-windows"] if IS_WINDOWS or s.dry_run else [])
+    s.run([ctx.uv(), "pip", "install", "--python", python] + extra + packages, timeout=7200,
+          env={"UV_HTTP_TIMEOUT": "300", "UV_LINK_MODE": "copy"})
+    script = os.path.join(ctx.scripts, "finetune-jarvis.ps1")
+    task = t("Jarvis\\Učení modelu", "Jarvis\\Model learning")
+    s.run(["schtasks", "/Create", "/F", "/TN", task, "/SC", "ONIDLE", "/I", "20",
+           "/TR", f'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}"'], check=False)
+    ui.ok(t("Učení lokálního modelu poběží, když bude PC 20 minut nečinné (log: logs/finetune.log).",
+            "Local model learning runs when the PC has been idle for 20 minutes (log: logs/finetune.log)."))
+
+
 def step_check(ctx, plan=None):
     """Tests the install and writes a report. Returns the number of failed checks."""
     s, ui = ctx.sys, ctx.ui
@@ -701,6 +732,8 @@ def cmd_install(ctx):
         ("web", t("Webové okno", "Web window"), lambda: step_web(ctx, plan), False),
         ("shortcuts", t("Zástupci a automatické spuštění", "Shortcuts and autostart"), lambda: step_shortcuts(ctx, plan), True),
     ]
+    if plan.get("finetune"):
+        steps.append(("finetune", t("Učení lokálního modelu (volitelné)", "Local model learning (optional)"), lambda: step_finetune(ctx, plan), False))
     if plan["iphone"]:
         steps.append(("iphone", t("Ovládání z iPhonu (Tailscale)", "iPhone control (Tailscale)"), lambda: step_iphone(ctx, plan), False))
     steps += [
@@ -810,11 +843,16 @@ def cmd_bundle(ctx):
             copy_tree(folder, os.path.join(out, "hf-cache", "hub", os.path.basename(folder)))
     # every local LLM this PC has, so a friend's PC with another GPU finds its size too
     copied = []
-    listed = s.run(["ollama", "list"], check=False).stdout or ""
-    for line in listed.splitlines()[1:]:
-        model = line.split()[0] if line.split() else ""
-        if model and bundle_mod.copy_ollama_model(model, bundle_mod.ollama_models_dir(), os.path.join(out, "ollama")):
+    listed = [line.split()[0] for line in (s.run(["ollama", "list"], check=False).stdout or "").splitlines()[1:] if line.split()]
+    tiers = plan_mod.load_tiers(ctx.server)
+    public = [m for table in ["LOCAL_MODELS", "LOCAL_MODELS_CPU", "VISION_MODELS"]
+              for _, m in getattr(tiers, table, getattr(plan_mod, table))]
+    for model in bundle_mod.shareable_models(listed, public):
+        if bundle_mod.copy_ollama_model(model, bundle_mod.ollama_models_dir(), os.path.join(out, "ollama")):
             copied.append(model)
+    skipped = [m for m in listed if m not in copied]
+    if skipped:
+        ui.info(t(f"  Nepřibaleno (soukromé nebo cizí modely): {', '.join(skipped)}", f"  Not bundled (private or other models): {', '.join(skipped)}"))
     ui.ok(t(f"Lokální modely: {', '.join(copied) or 'žádné'}", f"Local models: {', '.join(copied) or 'none'}"))
     if ctx.args.wheels:
         ui.info(t("  Python balíčky (wheels)...", "  Python packages (wheels)..."))
@@ -846,6 +884,8 @@ def parse_args(argv):
     p.add_argument("--iphone", dest="iphone", action="store_true", default=None)
     p.add_argument("--no-iphone", dest="iphone", action="store_false")
     p.add_argument("--no-autostart", action="store_true")
+    p.add_argument("--finetune", dest="finetune", action="store_true", default=None, help="let the local model learn (LoRA) while idle")
+    p.add_argument("--no-finetune", dest="finetune", action="store_false")
     p.add_argument("--skip-signin", action="store_true")
     p.add_argument("--no-start", action="store_true", help="do not start Jarvis and the Hub at the end")
     p.add_argument("--reconfigure", action="store_true", help="ask the questions again")

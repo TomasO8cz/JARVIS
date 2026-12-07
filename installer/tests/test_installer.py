@@ -253,6 +253,24 @@ class OllamaBundle(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class Privacy(unittest.TestCase):
+    def test_private_ollama_models_stay_home(self):
+        public = [m for _, m in TIERS.LOCAL_MODELS + TIERS.VISION_MODELS] if TIERS else ["qwen3:8b", "gemma3:4b"]
+        listed = ["qwen3:8b", "jarvis-local:latest", "jarvis-local", "gemma3:4b", "someones/private:7b", "llama3.1:8b"]
+        self.assertEqual(bundle.shareable_models(listed, public), ["qwen3:8b", "gemma3:4b"])
+
+    def test_personal_data_is_git_ignored(self):
+        """The USB bundle carries the code as a git bundle, so ignored files can never be in it."""
+        for path in ["hugginggpt/server/data/profile.json", "hugginggpt/server/data/distill/x.jsonl",
+                     "hugginggpt/server/data/finetune/gguf/model.gguf", "hugginggpt/server/data/apps/google_token.json",
+                     "hugginggpt/server/data/comms/telegram.json", "hugginggpt/server/configs/config.user.yaml",
+                     "hugginggpt/remote/config.yaml", "hugginggpt/server/logs/install.log"]:
+            r = subprocess.run(["git", "-C", ROOT, "check-ignore", "-q", path])
+            self.assertEqual(r.returncode, 0, path)
+        r = subprocess.run(["git", "-C", ROOT, "check-ignore", "-q", "hugginggpt/server/data/p0_models.jsonl"])
+        self.assertEqual(r.returncode, 1)  # shipped model list stays in the repo
+
+
 class DryRun(unittest.TestCase):
     """The whole install, update and check, with every Windows command only printed."""
 
@@ -305,6 +323,11 @@ class DryRun(unittest.TestCase):
         self.assertIn("setenv OLLAMA_CONTEXT_LENGTH=8192", joined)
         self.assertIn("--tier full --fast C:\\Jarvis\\models --slow D:\\Jarvis\\models", joined)
         self.assertIn("start-jarvis.ps1", joined)
+        self.assertNotIn("unsloth", joined)  # learning is opt-in
+        m.step_finetune(ctx, dict(p, finetune=True))
+        joined = "\n".join(ctx.sys.commands)
+        self.assertIn("unsloth", joined)
+        self.assertIn("/SC ONIDLE", joined)
 
     def test_plan_command(self):
         code, out = self.run_cli("plan", "--claude", "api", "--chatgpt", "api")

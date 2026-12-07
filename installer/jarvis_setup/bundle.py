@@ -10,7 +10,9 @@
       ollama/manifests, ollama/blobs   the local LLMs
       wheels/ (optional)     Python packages, for PCs with slow internet
 
-Never copied: configs/config.user.yaml, data/ (sign-ins, tokens, memories), logs/, remote/config.yaml.
+Never copied: configs/config.user.yaml, data/ (sign-ins, tokens, the profile data/profile.json, the
+learning data data/distill and data/finetune), logs/, remote/config.yaml, and the fine-tuned Ollama model
+jarvis-local. The code goes in as a git bundle of committed files only, so nothing ignored can slip in.
 """
 import json
 import os
@@ -61,6 +63,23 @@ def copy_ollama_model(model, src_dir, dst_dir):
         copy_file(os.path.join(src_dir, "blobs", blob), os.path.join(dst_dir, "blobs", blob))
     copy_file(manifest, manifest_path(dst_dir, model))
     return True
+
+
+# Never bundled: Jarvis' own fine-tuned model (trained on the owner's conversations) and any
+# other model that is not one of the public base models Jarvis picks for a PC.
+PRIVATE_MODELS = ("jarvis-local",)
+
+
+def shareable_models(listed, public):
+    """Ollama models from `ollama list` that may go on a USB drive: public base models only."""
+    allowed = {m if ":" in m else m + ":latest" for m in public}
+    out = []
+    for model in listed:
+        full = model if ":" in model else model + ":latest"
+        if full.split(":")[0] in PRIVATE_MODELS or full not in allowed:
+            continue
+        out.append(model)
+    return out
 
 
 def bundled_ollama_models(bundle_dir):

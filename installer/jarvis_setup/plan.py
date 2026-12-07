@@ -142,6 +142,7 @@ def build(hw, answers, tiers=None):
         "iphone": bool(answers.get("iphone")),
         "autostart": answers.get("autostart", True),
         "hub": answers.get("hub", True),
+        "finetune": bool(answers.get("finetune")) and bool(hw.get("cuda")),
         "cuda": bool(hw.get("cuda")),
         "device": "cuda:0" if hw.get("cuda") else "cpu",
         "torch": "cu118" if hw.get("cuda") else "cpu",

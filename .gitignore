@@ -187,3 +187,7 @@ hugginggpt/web/.env.local
 hugginggpt/remote/config.yaml
 installer/dist/
 hugginggpt/hub/.hub_instance.json
+# everything Jarvis writes about its user (profile, habits, learning data, sign-ins) stays on the PC
+hugginggpt/server/data/*
+!hugginggpt/server/data/p0_models.jsonl
+.venv-finetune/

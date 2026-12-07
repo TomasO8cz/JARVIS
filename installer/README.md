@@ -53,6 +53,7 @@ Lokální model podle grafiky: 20 GB+ qwen3:32b, 12 GB qwen3:14b, 7–8 GB qwen3
 | Web | webové okno na `http://127.0.0.1:9999`, pro iPhone i `build:phone`. |
 | Zástupci | plocha: *Jarvis*, *Jarvis Hub*; nabídka Start: zastavit, aktualizovat, zkontrolovat, přihlásit účty; složka Po spuštění pro autostart. Jména podle `assistant_name`. |
 | Přihlášení | Claude (`claude auth login`), ChatGPT (`codex login`), iCloud (heslo pro aplikace), upozornění do telefonu (ntfy), Google/Microsoft/Spotify jen s vlastními klíči (viz `hugginggpt/APPS_NAVOD.md`). |
+| Učení (volitelné) | jen na NVIDIA od 6 GB a s Claude/ChatGPT: vlastní `.venv-finetune` s Unsloth a úloha v Plánovači úloh, která při 20 min nečinnosti spustí `finetune/train_lora.py --check` a pak trénink (lokální model se učí z oprav vedoucího modelu, data zůstávají v PC). |
 | Kontrola | Python, GPU, Ollama a odpověď modelu, stažené modely, Claude, Codex, testy Jarvise, `pc_selftest.py`, `apps_setup.py check`, `modes_setup.py status`. Zpráva v `hugginggpt/server/logs/install-check.txt`. |
 
 Instalace jde kdykoli přerušit a spustit znovu: hotové kroky se přeskočí, stahování pokračuje. Log je v `hugginggpt/server/logs/install.log`.
@@ -80,7 +81,7 @@ C:\Jarvis\installer\scripts\update-jarvis.ps1 -Command bundle --out E:\JarvisBun
 # volitelně i Python balíčky pro pomalý internet: ... --out E:\JarvisBundle --wheels
 ```
 
-Na druhém PC spusť z flashky `Instalovat Jarvise.cmd` (nebo `JarvisSetup.exe` položený vedle složky `JarvisBundle`). Velké věci se zkopírují z flashky, zbytek (programy, Python balíčky) se stáhne. Do balíčku se **nikdy** nedostane `config.user.yaml`, složka `data/` (přihlášení, tokeny, paměť), logy ani `remote/config.yaml`. Každý se přihlašuje vlastními účty; Claude Pro i ChatGPT jsou osobní předplatné, každý kamarád potřebuje své (nebo nic, pak běží lokálně).
+Na druhém PC spusť z flashky `Instalovat Jarvise.cmd` (nebo `JarvisSetup.exe` položený vedle složky `JarvisBundle`). Velké věci se zkopírují z flashky, zbytek (programy, Python balíčky) se stáhne. Do balíčku se **nikdy** nedostane `config.user.yaml`, složka `data/` (přihlášení, tokeny, profil `data/profile.json`, učicí data `data/distill` a `data/finetune`), logy, `remote/config.yaml` ani doučený model `jarvis-local`; z Ollamy jdou jen veřejné základní modely. Každý se přihlašuje vlastními účty; Claude Pro i ChatGPT jsou osobní předplatné, každý kamarád potřebuje své (nebo nic, pak běží lokálně).
 
 ## Pro vývojáře
 

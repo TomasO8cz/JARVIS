@@ -191,3 +191,6 @@ hugginggpt/hub/.hub_instance.json
 hugginggpt/server/data/*
 !hugginggpt/server/data/p0_models.jsonl
 .venv-finetune/
+hugginggpt/server/data/memory.jsonl
+hugginggpt/server/data/profile.json
+hugginggpt/server/data/finetune/

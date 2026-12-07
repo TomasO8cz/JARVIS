@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="hub-token" content="__HUB_TOKEN__">
+  <meta name="hub-first-run" content="__FIRST_RUN__">
+  <title>Jarvis Hub</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="side">
+      <div class="brand"><span class="logo">◆</span><span id="brand-name">Jarvis</span> <span class="muted">Hub</span></div>
+      <nav id="nav"></nav>
+      <div class="side-foot">
+        <label class="lang"><span data-t="language"></span>
+          <select id="lang-switch"><option value="cs">Čeština</option><option value="en">English</option></select>
+        </label>
+      </div>
+    </aside>
+    <main id="main">
+      <div id="banner" hidden></div>
+      <div id="content"><div class="loading">…</div></div>
+    </main>
+  </div>
+  <div id="savebar" hidden>
+    <span id="savebar-text"></span>
+    <button id="discard" class="ghost"></button>
+    <button id="save" class="primary"></button>
+  </div>
+  <div id="toast" hidden></div>
+  <dialog id="dialog"><form method="dialog"><div id="dialog-body"></div><menu id="dialog-buttons"></menu></form></dialog>
+  <script src="app.js"></script>
+</body>
+</html>

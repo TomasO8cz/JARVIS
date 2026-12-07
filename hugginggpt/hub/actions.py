@@ -259,7 +259,7 @@ class Actions:
                 "updater": self.updater()}
 
     def updater(self):
-        for rel in ("installer/scripts/update-jarvis.ps1", "installer/update.ps1", "update.ps1"):
+        for rel in ("installer/scripts/update-orion.ps1", "installer/scripts/update-jarvis.ps1", "installer/update.ps1", "update.ps1"):
             path = os.path.join(os.path.dirname(self.p["root"]), rel)
             if os.path.isfile(path):
                 return path
@@ -288,6 +288,34 @@ class Actions:
         if not git:
             raise FileNotFoundError("git")
         return self._job("update", [git, "-C", self.p["root"], "pull", "--ff-only"], self.p["root"], 300)
+
+    # --- start as administrator ------------------------------------------------------------------
+    ADMIN_TASK = "ORION (spravce)"  # the installer's task (installer/scripts/admin-autostart-orion.ps1)
+
+    def admin_script(self):
+        path = os.path.join(os.path.dirname(self.p["root"]), "installer", "scripts", "admin-autostart-orion.ps1")
+        return path if os.path.isfile(path) else None
+
+    def admin_autostart_status(self):
+        """Is the Task Scheduler task that starts ORION as administrator at sign-in there?"""
+        if os.name != "nt":
+            return {"supported": False, "enabled": False, "script": bool(self.admin_script())}
+        code, out, _ = status.run(["schtasks", "/Query", "/TN", self.ADMIN_TASK, "/FO", "LIST"], timeout=15)
+        job = self.jobs.get("admin-autostart")
+        return {"supported": True, "enabled": code == 0, "script": bool(self.admin_script()),
+                "running": bool(job and job["running"])}
+
+    def admin_autostart(self, enable):
+        """Set up or remove the task. The script asks for administrator once (UAC) and waits for it."""
+        script = self.admin_script()
+        if not script:
+            raise FileNotFoundError("installer/scripts/admin-autostart-orion.ps1")
+        if os.name != "nt":
+            raise RuntimeError("Windows only")
+        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script]
+        if not enable:
+            cmd.append("-Remove")
+        return self._job("admin-autostart", cmd, os.path.dirname(script), 300)
 
     # --- folders -------------------------------------------------------------------------------
     def open_folder(self, which):

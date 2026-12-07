@@ -1,4 +1,4 @@
-// Jarvis Hub UI: drawn from the schema the Hub serves; no framework, no build step.
+// ORION Hub UI: drawn from the schema the Hub serves; no framework, no build step.
 "use strict";
 
 const TOKEN = document.querySelector('meta[name="hub-token"]').content;
@@ -7,7 +7,12 @@ const FIRST_RUN = document.querySelector('meta[name="hub-first-run"]').content =
 const T = {
   cs: {
     language: "Jazyk", save: "Uložit", discard: "Zahodit", unsaved: n => `Neuložené změny: ${n}`, saved: "Uloženo. Záloha je v configs/backups.",
-    restart: "Změny se projeví po restartu Jarvise.", restartNow: "Restartovat Jarvis", fixErrors: "Oprav zvýrazněná pole.",
+    tagline: "tvůj osobní asistent", adminTitle: "Spouštění jako správce", adminLabel: "Spouštět Jarvis po přihlášení jako správce",
+    adminHelp: "Úloha „ORION (spravce)“ v Plánovači úloh. Ovládání PC má pak plný přístup (služby, ovladače, registr; před změnou bod obnovení) a hlídání výkonu může zasáhnout. Windows se zeptá jednou (UAC). Vypnuto: Jarvis se spouští bez práv správce.",
+    adminOnConfirm: "Spouštět Jarvis po přihlášení jako správce? Windows se jednou zeptá na povolení (UAC).",
+    adminOffConfirm: "Přestat spouštět Jarvis jako správce? Ovládání PC pak nebude mít přístup ke službám, ovladačům a registru. Windows se jednou zeptá na povolení (UAC).",
+    adminWorking: "Čekám na povolení ve Windows (UAC)…", adminFailed: "Nepovedlo se (povolení nebylo uděleno?).",
+    adminWindowsOnly: "Jen ve Windows.", adminNoScript: "Chybí installer\\scripts\\admin-autostart-orion.ps1 (nainstaluj přes instalátor ORIONa).", restoreDefault: "Po hře: výchozí", restart: "Změny se projeví, až se Jarvis restartuje.", restartNow: "Restartovat Jarvis", fixErrors: "Oprav zvýrazněná pole.",
     auto: "Automaticky", resolvedAs: "teď vychází:", add: "Přidat", remove: "Odebrat", yes: "Ano", no: "Ne", cancel: "Zrušit", ok: "OK",
     running: "běží", stopped: "neběží", start: "Spustit", stop: "Zastavit", services: "Služby", system: "Počítač",
     cpu: "Procesor", ram: "Paměť RAM", gpu: "Grafika", disks: "Disky", budget: "Týdenní limit Clauda", mode: "Režim",
@@ -61,12 +66,17 @@ const T = {
     twilioConfirm: "Zavolá na tvůj iPhone přes Twilio. Hovor je placený (asi 0,15 USD za minutu). Zavolat?",
     twilioOff: "Nejdřív vyplň údaje Twilio a ulož.", opened: "Otevřelo se nové okno, pokračuj v něm.",
     commsMissing: "Zprávy a volání (PR 10) zatím nejsou nainstalované.",
-    restartAsk: "Nastavení je uložené. Jarvis ho načte až po restartu. Restartovat Jarvise teď?", restarted: "Jarvis se restartuje.",
+    restartAsk: "Nastavení je uložené. Jarvis ho načte až po restartu. Restartovat Jarvis teď?", restarted: "Jarvis se restartuje.",
     loraTask: "Naplánovaný trénink", loraTaskNone: "nenaplánováno", loraTaskNext: d => `další spuštění: ${d}`, loraSyncFail: "Naplánování se nepovedlo:",
   },
   en: {
     language: "Language", save: "Save", discard: "Discard", unsaved: n => `Unsaved changes: ${n}`, saved: "Saved. A backup is in configs/backups.",
-    restart: "Changes apply after Jarvis restarts.", restartNow: "Restart Jarvis", fixErrors: "Fix the highlighted fields.",
+    tagline: "your personal assistant", adminTitle: "Start as administrator", adminLabel: "Start Jarvis as administrator at sign-in",
+    adminHelp: "The Task Scheduler task “ORION (spravce)”. PC control then has full access (services, drivers, registry; a restore point before changes) and the performance monitor can act. Windows asks once (UAC). Off: Jarvis starts without administrator rights.",
+    adminOnConfirm: "Start Jarvis as administrator at sign-in? Windows asks for permission once (UAC).",
+    adminOffConfirm: "Stop starting Jarvis as administrator? PC control then cannot reach services, drivers and the registry. Windows asks for permission once (UAC).",
+    adminWorking: "Waiting for permission in Windows (UAC)…", adminFailed: "It did not work (permission not granted?).",
+    adminWindowsOnly: "Windows only.", adminNoScript: "installer\\scripts\\admin-autostart-orion.ps1 is missing (install with the ORION installer).", restoreDefault: "After the game: default", restart: "Changes apply after Jarvis restarts.", restartNow: "Restart Jarvis", fixErrors: "Fix the highlighted fields.",
     auto: "Automatic", resolvedAs: "currently:", add: "Add", remove: "Remove", yes: "Yes", no: "No", cancel: "Cancel", ok: "OK",
     running: "running", stopped: "stopped", start: "Start", stop: "Stop", services: "Services", system: "Computer",
     cpu: "CPU", ram: "RAM", gpu: "GPU", disks: "Drives", budget: "Claude weekly limit", mode: "Mode",
@@ -126,8 +136,15 @@ const T = {
 };
 
 const S = { state: null, lang: "cs", section: "dashboard", draft: { main: {}, remote: {} }, errors: {}, timers: [] };
-const t = (k, ...a) => { const v = (T[S.lang] || T.cs)[k]; return typeof v === "function" ? v(...a) : (v ?? k); };
-const L = obj => (obj && typeof obj === "object") ? (obj[S.lang] ?? obj.cs ?? "") : (obj ?? "");
+// Texts say "Jarvis" for the assistant; it is shown under the name chosen in settings (default ORION).
+const DEFAULT_NAME = "ORION";
+const assistantName = () => {
+  const d = S.draft.main.assistant_name;
+  return String((typeof d === "string" && d.trim()) || S.state?.assistant_name || DEFAULT_NAME).trim();
+};
+const named = v => typeof v === "string" ? v.replace(/\bJarvis\b/g, () => assistantName()) : v;
+const t = (k, ...a) => { const v = (T[S.lang] || T.cs)[k]; return named(typeof v === "function" ? v(...a) : (v ?? k)); };
+const L = obj => named((obj && typeof obj === "object") ? (obj[S.lang] ?? obj.cs ?? "") : (obj ?? ""));
 
 // --- tiny DOM helper -------------------------------------------------------------------
 function h(tag, attrs, ...kids) {
@@ -192,6 +209,7 @@ function setDraft(f, v) {
   else S.draft[f.file][f.key] = v;
   delete S.errors[fid(f)];
   updateSavebar();
+  if (f.key === "assistant_name") brand();  // the new name shows at once
   nav();
   const wrap = document.querySelector(`[data-field="${CSS.escape(fid(f))}"]`);
   if (wrap) { wrap.classList.toggle("dirty", f.key in S.draft[f.file]); wrap.classList.remove("invalid"); const e = wrap.querySelector(".err"); if (e) e.remove(); }
@@ -233,6 +251,29 @@ function listWidget(f, val, onChange, placeholder) {
           oninput: e => { items[i] = e.target.value; onChange(items.filter(x => x !== "")); } }),
         h("button", { type: "button", class: "small ghost", title: t("remove"), onclick: () => { items.splice(i, 1); onChange([...items]); draw(); } }, "✕"))),
       h("button", { type: "button", class: "small", onclick: () => { items.push(""); draw(); box.querySelector(".item:last-of-type input")?.focus(); } }, "+ " + t("add")));
+  };
+  draw();
+  return box;
+}
+
+// Apps closed for a game: "OneDrive.exe" or {name, restore: ask|auto|never, ...}; other keys are kept.
+function appsWidget(f, val, onChange) {
+  const rows = (Array.isArray(val) ? val : []).map(x => (x && typeof x === "object") ? { ...x } : { name: String(x ?? "") });
+  const box = h("div", { class: "list-ed" });
+  const emit = () => onChange(rows.filter(r => (r.name || "").trim()).map(r => {
+    const o = { ...r, name: r.name.trim() };
+    if (!o.restore) delete o.restore;
+    return Object.keys(o).length === 1 ? o.name : o;
+  }));
+  const draw = () => {
+    fill(box,
+      ...rows.map((r, i) => h("div", { class: "item" },
+        h("input", { type: "text", value: r.name || "", placeholder: "WINWORD.EXE", oninput: e => { r.name = e.target.value; emit(); } }),
+        h("select", { onchange: e => { r.restore = e.target.value; emit(); } },
+          h("option", { value: "" }, t("restoreDefault")),
+          ...f.options.map(o => { const el = h("option", { value: o.value }, optLabel(o)); if (o.value === r.restore) el.selected = true; return el; })),
+        h("button", { type: "button", class: "small ghost", title: t("remove"), onclick: () => { rows.splice(i, 1); emit(); draw(); } }, "✕"))),
+      h("button", { type: "button", class: "small", onclick: () => { rows.push({ name: "", restore: "ask" }); draw(); box.querySelector(".item:last-of-type input")?.focus(); } }, "+ " + t("add")));
   };
   draw();
   return box;
@@ -392,6 +433,7 @@ function widget(f, val, onChange) {
     case "time": return h("input", { type: "time", value: val || "", onchange: e => onChange(e.target.value) });
     case "list": case "paths": return listWidget(f, val, onChange, f.type === "paths" ? "D:\\jarvis-models" : (f.exe ? "hra.exe" : ""));
     case "dict": return dictWidget(f, val, onChange);
+    case "apps": return appsWidget(f, val, onChange);
     case "schedule": return scheduleWidget(f, val, onChange);
     case "nightly": return nightlyWidget(f, val, onChange);
     case "notify": return notifyWidget(f, val, onChange);
@@ -440,8 +482,10 @@ function nav() {
 }
 
 function go(id) {
+  if (id !== S.section) S.enter = true;  // the page slides in only when the section changes
   S.section = id;
   render();
+  document.getElementById("main").scrollTop = 0;
 }
 
 function render() {
@@ -451,8 +495,7 @@ function render() {
   document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t(el.dataset.t); });
   document.getElementById("save").textContent = t("save");
   document.getElementById("discard").textContent = t("discard");
-  document.getElementById("brand-name").textContent = S.state.assistant_name;
-  document.title = `${S.state.assistant_name} Hub`;
+  brand();
   updateSavebar();
   const s = S.state.schema.sections.find(x => x.id === S.section);
   const c = document.getElementById("content");
@@ -463,6 +506,23 @@ function render() {
   const top = Array.isArray(sp) ? sp : (sp.top || []);
   const bottom = Array.isArray(sp) ? [] : (sp.bottom || []);
   fill(c, ...head, ...top, ...s.groups.map(groupCard).filter(Boolean), ...bottom);
+  if (S.enter) {
+    S.enter = false;
+    [...c.children].forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
+    c.classList.remove("enter"); void c.offsetWidth; c.classList.add("enter");
+  }
+}
+
+function brand() {
+  const name = assistantName();
+  document.getElementById("brand-name").textContent = name;
+  document.title = `${name} Hub`;
+  // The ORION tagline only fits the ORION name; another name gets a neutral one.
+  document.getElementById("brand-tag").textContent = /^orion$/i.test(name.replace(/\./g, "")) ? "the intelligence behind everything" : t("tagline");
+  const intro = document.getElementById("intro-name");
+  if (intro) intro.textContent = name;
+  const sub = document.querySelector(".intro-sub");
+  if (sub) sub.hidden = !/^orion$/i.test(name.replace(/\./g, ""));
 }
 
 // Special panels: return {top: [...], bottom: [...]} or an array (top).
@@ -479,7 +539,7 @@ function every(ms, fn) { fn(); S.timers.push(setInterval(fn, ms)); }
 SPECIAL.dashboard = () => {
   const out = [];
   if (FIRST_RUN && !localStorage.getItem("hub-welcome-done")) {
-    const card = h("div", { class: "card" }, h("h2", {}, t("welcome", S.state.assistant_name)), h("p", {}, t("welcomeText")),
+    const card = h("div", { class: "card" }, h("h2", {}, t("welcome", assistantName())), h("p", {}, t("welcomeText")),
       h("ol", {}, h("li", {}, t("step1")), h("li", {}, t("step2")), h("li", {}, t("step3")), h("li", {}, t("step4"))),
       h("button", { class: "primary", onclick: () => { localStorage.setItem("hub-welcome-done", "1"); card.remove(); } }, t("gotIt")));
     out.push(card);
@@ -622,8 +682,32 @@ SPECIAL.pc = () => {
         : h("p", { class: "muted" }, t("nothing")));
   };
   draw();
-  return { top: [], bottom: [card] };
+  return { top: [adminCard()], bottom: [card] };
 };
+
+// Start as administrator at sign-in: the installer's Task Scheduler task "ORION (spravce)".
+function adminCard() {
+  const card = h("div", { class: "card" }, h("h2", {}, t("adminTitle")));
+  const out = h("pre", { class: "out", hidden: true });
+  const draw = async () => {
+    let r; try { r = await api("/api/admin-autostart"); } catch (e) { return; }
+    const sw = h("input", { type: "checkbox", checked: r.enabled, disabled: !r.supported || !r.script || r.running,
+      onchange: async e => {
+        const want = e.target.checked;
+        if (!(await confirmBox(want ? t("adminOnConfirm") : t("adminOffConfirm")))) { e.target.checked = !want; return; }
+        out.hidden = false; out.textContent = t("adminWorking");
+        try { await api("/api/admin-autostart", { enabled: want }); pollJob("admin-autostart", out, j => { if (j.code === 0) out.hidden = true; else out.textContent = (j.output || "") + "\n" + t("adminFailed"); draw(); }); }
+        catch (err) { out.textContent = err.message; e.target.checked = !want; }
+      } });
+    fill(card, h("h2", {}, t("adminTitle")),
+      h("div", { class: "field" }, h("label", {}, t("adminLabel")),
+        h("div", {}, h("label", { class: "switch" }, sw, h("span")),
+          h("div", { class: "help" }, !r.supported ? t("adminWindowsOnly") : !r.script ? t("adminNoScript") : t("adminHelp")))),
+      out);
+  };
+  draw();
+  return card;
+}
 
 SPECIAL.iphone = () => {
   const card = h("div", { class: "card" }, h("h2", {}, "iPhone"));

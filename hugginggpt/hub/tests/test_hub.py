@@ -636,3 +636,45 @@ def test_finetune_python_prefers_venv_finetune(tmp_path):
     exe.parent.mkdir(parents=True)
     exe.write_text("")
     assert a.python_finetune() == str(exe)
+
+
+def test_close_apps_accepts_rules_and_names(tmp_path):
+    f = schema.find("modes.game.close_apps", schema.MAIN)
+    v = schema.validate(f, ["OneDrive.exe", {"name": "WINWORD.EXE", "restore": "ask"},
+                            {"name": "EXCEL.EXE", "restore": "", "save": True}, {"name": "", "restore": "ask"}])
+    assert v == ["OneDrive.exe", {"name": "WINWORD.EXE", "restore": "ask"}, {"name": "EXCEL.EXE", "save": True}]
+    for bad in (["notes.txt"], [{"name": "a.exe", "restore": "sometimes"}], "WINWORD.EXE", [{"name": "a.exe", "save": "yes"}]):
+        with pytest.raises(schema.Invalid):
+            schema.validate(f, bad)
+    # PR 4's config shape goes through the store and keeps the comment after the list
+    path = tmp_path / "c.yaml"
+    path.write_text("modes:\n  game:\n    close_apps:\n      - {name: WINWORD.EXE, restore: ask}\n"
+                    "      - {name: EXCEL.EXE, restore: ask}\n    # - {name: OneDrive.exe, restore: auto}\n"
+                    "    close_wait_seconds: 10\n", encoding="utf-8")
+    store = ConfigStore(str(path), backup_dir=str(tmp_path / "b"))
+    schema.validate(f, get_path(store.plain(), "modes.game.close_apps"))
+    store.update({"modes.game.close_apps": [{"name": "WINWORD.EXE", "restore": "auto"}, "Teams.exe"]})
+    text = path.read_text(encoding="utf-8")
+    assert "# - {name: OneDrive.exe, restore: auto}" in text and "close_wait_seconds: 10" in text
+    assert yaml.safe_load(text)["modes"]["game"]["close_apps"] == [{"name": "WINWORD.EXE", "restore": "auto"}, "Teams.exe"]
+
+
+def test_updater_prefers_update_orion_and_admin_autostart(tmp_path):
+    from actions import Actions
+    repo = tmp_path / "ORION"
+    root = repo / "hugginggpt"
+    (root / "server").mkdir(parents=True)
+    scripts = repo / "installer" / "scripts"
+    scripts.mkdir(parents=True)
+    for n in ("update-jarvis.ps1", "update-orion.ps1"):
+        (scripts / n).write_text("")
+    a = Actions({"root": str(root), "server": str(root / "server"), "remote": "", "hub": "", "config": "", "remote_config": ""})
+    assert a.updater().endswith("update-orion.ps1")
+    assert a.admin_script() is None
+    (scripts / "admin-autostart-orion.ps1").write_text("")
+    assert a.admin_script().endswith("admin-autostart-orion.ps1")
+    st = a.admin_autostart_status()
+    if os.name != "nt":
+        assert st == {"supported": False, "enabled": False, "script": True}
+        with pytest.raises(RuntimeError):
+            a.admin_autostart(True)

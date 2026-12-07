@@ -120,6 +120,9 @@ def _assign(node, key, value):
         if flow:
             old.fa.set_flow_style()
         return
+    if isinstance(old, CommentedSeq) and isinstance(value, list) and not old.fa.flow_style():
+        old[:] = [_to_yaml(v) for v in value]  # e.g. close_apps rules: keeps the list's comments
+        return
     if old is not _MISSING and old == value and type(old) is type(value):
         return  # unchanged: keep quoting and formatting
     node[key] = _to_yaml(value)

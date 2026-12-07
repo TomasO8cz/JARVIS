@@ -1,4 +1,4 @@
-"""Every Jarvis setting the Hub shows: where it lives, its type, limits and Czech/English texts.
+"""Every ORION (Jarvis) setting the Hub shows: where it lives, its type, limits and Czech/English texts.
 
 The UI is drawn from this list (GET /api/schema), and every value the UI sends back is
 checked here before anything is written (validate()). Keys follow config.pc.yaml of the
@@ -70,15 +70,15 @@ SECTIONS = [
         G("identity", "Asistent", "Assistant", [
             F("assistant_name", "text", "Jméno asistenta", "Assistant's name",
               "Jak se asistent jmenuje v odpovědích, v hlasu i v aplikaci.", "The name in answers, voice and the apps.",
-              default="Jarvis", min_len=1, max_len=40),
-            F("language", "select", "Jazyk", "Language", "Jazyk Jarvise i tohoto Hubu.", "Language of Jarvis and of this Hub.",
+              default="ORION", min_len=1, max_len=40),
+            F("language", "select", "Jazyk", "Language", "V tomto jazyce mluví Jarvis i tento Hub.", "Language of Jarvis and of this Hub.",
               options=[("cs", "Čeština"), ("en", "English")], default="cs"),
         ]),
         G("network", "Síť", "Network", [
-            F("http_listen.host", "text", "Adresa serveru Jarvise", "Jarvis server address",
+            F("http_listen.host", "text", "Adresa serveru", "Server address",
               "Nech 127.0.0.1: Jarvis je pak dostupný jen z tohoto PC (iPhone jde přes Tailscale).",
               "Keep 127.0.0.1 so only this PC reaches Jarvis (the iPhone goes through Tailscale).", default="127.0.0.1", host=True),
-            F("http_listen.port", "int", "Port serveru Jarvise", "Jarvis server port", default=8004, min=1024, max=65535),
+            F("http_listen.port", "int", "Port serveru", "Server port", default=8004, min=1024, max=65535),
             F("proxy", "text", "Proxy (nepovinné)", "Proxy (optional)", "např. http://10.0.0.1:3128", "e.g. http://10.0.0.1:3128",
               default="", pattern=r"^(https?://\S+)?$"),
         ]),
@@ -303,7 +303,12 @@ SECTIONS = [
             F("modes.game.game_priority", "select", "Priorita hry", "Game priority",
               options=[("normal", "Normální", "Normal"), ("above_normal", "Nadprůměrná", "Above normal"), ("high", "Vysoká", "High")],
               default="high"),
-            F("modes.game.close_apps", "list", "Zavřít při hraní", "Close while gaming", default=[], exe=True),
+            F("modes.game.close_apps", "apps", "Zavřít při hraní", "Close while gaming",
+              "Word, Excel a PowerPoint nejdřív uloží všechny dokumenty. Po hře: zeptat se („obnov“), otevřít samo, nebo nechat zavřené.",
+              "Word, Excel and PowerPoint save every document first. After the game: ask (“obnov”), reopen by itself, or leave closed.",
+              default=[{"name": "WINWORD.EXE", "restore": "ask"}, {"name": "EXCEL.EXE", "restore": "ask"},
+                       {"name": "POWERPNT.EXE", "restore": "ask"}],
+              options=[("ask", "Zeptat se", "Ask"), ("auto", "Otevřít samo", "Reopen by itself"), ("never", "Nechat zavřené", "Leave closed")]),
             F("modes.game.announce", "bool", "Oznámit na iPhone", "Announce on the iPhone", default=True),
         ]),
         G("school", "Škola (dvoutýdenní rozvrh)", "School (two-week timetable)", [
@@ -347,8 +352,8 @@ SECTIONS = [
             F("pc_control.files.protected_folders", "paths", "Chráněné složky (nikdy neměnit)", "Protected folders (never change)", default=[]),
             F("pc_control.files.private_folders", "paths", "Soukromé složky (číst jen po dotazu)", "Private folders (read only after asking)",
               default=[]),
-            F("pc_control.files.trash_days", "int", "Koš Jarvise mazat po (dnech)", "Empty Jarvis' trash after (days)", default=30, min=1, max=365),
-            F("pc_control.files.trash_max_mb", "int", "Max. velikost do koše Jarvise (MB)", "Max size into Jarvis' trash (MB)",
+            F("pc_control.files.trash_days", "int", "Vysypat koš po (dnech)", "Empty the trash after (days)", default=30, min=1, max=365),
+            F("pc_control.files.trash_max_mb", "int", "Max. velikost do koše (MB)", "Max size into the trash (MB)",
               default=2048, min=0, max=100000),
         ]),
         G("cmd", "Příkazy a obrazovka", "Commands and screen", [
@@ -374,7 +379,7 @@ SECTIONS = [
             F("comms.stt.model", "select", "Rozpoznávání řeči", "Speech recognition",
               options=[("small", "small (rychlé)", "small (fast)"), ("medium", "medium"), ("large-v3", "large-v3 (přesné)", "large-v3 (exact)")],
               default="medium"),
-            F("comms.tts.voice", "select", "Hlas Jarvise", "Jarvis' voice",
+            F("comms.tts.voice", "select", "Hlas", "Voice",
               options=[("", "Antonín (muž)", "Antonín (male)"), ("cs-CZ-VlastaNeural", "Vlasta (žena)", "Vlasta (female)")], default="", free=True),
         ]),
         G("callpage", "Hovor v Safari (zdarma)", "Call in Safari (free)", [
@@ -657,6 +662,8 @@ def validate(f, value):
                 if not re.search(r"\.exe$", s, re.I):
                     raise Invalid(key, f"„{s}“ není .exe soubor.", f"“{s}” is not an .exe file.")
         return out
+    if t == "apps":
+        return validate_apps(f, value)
     if t == "dict":
         if not isinstance(value, dict):
             raise Invalid(key, "Očekávají se dvojice název → hodnota.", "Name → value pairs are expected.")
@@ -692,6 +699,41 @@ def validate(f, value):
             out[stage] = who
         return out
     raise Invalid(key, "Neznámý typ pole.", "Unknown field type.")
+
+
+def validate_apps(f, value):
+    """Apps closed for a game: "OneDrive.exe" or {name: WINWORD.EXE, restore: ask|auto|never, save: bool}.
+    Other keys of a dict (a newer core may add some) are kept as they are."""
+    key = f["key"]
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        raise Invalid(key, "Očekává se seznam.", "A list is expected.")
+    allowed = [o["value"] for o in f.get("options", [])]
+    out, seen = [], set()
+    for item in value:
+        rule = dict(item) if isinstance(item, dict) else {"name": item}
+        name = rule.get("name")
+        name = str(name).strip() if isinstance(name, (str, int, float)) and not isinstance(name, bool) else ""
+        if not name:
+            if isinstance(item, dict) and any(str(v or "").strip() for k, v in item.items() if k != "restore"):
+                raise Invalid(key, "U aplikace chybí název .exe.", "An app has no .exe name.")
+            continue  # an empty row from the UI
+        if not re.search(r"\.exe$", name, re.I) or "\n" in name or len(name) > 260:
+            raise Invalid(key, f"„{name}“ není .exe soubor.", f"“{name}” is not an .exe file.")
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        rule["name"] = name
+        restore = rule.get("restore")
+        if restore in (None, ""):
+            rule.pop("restore", None)
+        elif restore not in allowed:
+            raise Invalid(key, f"Neznámá volba obnovení „{restore}“.", f"Unknown restore option “{restore}”.")
+        if "save" in rule and not isinstance(rule["save"], bool):
+            raise Invalid(key, "save musí být ano/ne.", "save must be yes/no.")
+        out.append(name if list(rule) == ["name"] else rule)  # a bare name stays a plain string
+    return out
 
 
 def _minutes(t):
@@ -785,7 +827,7 @@ def cross_check(values, ram_gb=None):
         w.append({"cs": cs, "en": en})
 
     if values.get("http_listen.host") not in (None, "127.0.0.1", "localhost", "::1"):
-        warn("Server Jarvise poslouchá i mimo tento PC. Bezpečnější je 127.0.0.1 (iPhone jde přes Tailscale).",
+        warn("Server, na kterém Jarvis běží, poslouchá i mimo tento PC. Bezpečnější je 127.0.0.1 (iPhone jde přes Tailscale).",
              "The Jarvis server listens beyond this PC. 127.0.0.1 is safer (the iPhone goes through Tailscale).")
     ram = values.get("lazy_loading.max_ram_gb")
     if ram_gb and isinstance(ram, (int, float)) and ram > ram_gb * 0.6:

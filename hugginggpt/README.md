@@ -146,6 +146,8 @@ Sign in once on the PC: `python apps_setup.py login google`, `login microsoft`, 
 
 JARVIS has notification modes (`modes` in `configs/config.pc.yaml`, code in `server/modes/`). Each mode says where JARVIS' notifications go: a Windows notification on the PC, a push to the iPhone (free ntfy app), both, a summary when the mode ends, or nowhere. Game mode turns on by itself when a program you marked as a game starts ("tohle je hra" while it runs, or `python modes_setup.py add hra.exe`): notifications go to the phone, the local model leaves the GPU, expert models run online, background work waits, the High performance power plan and a higher game priority are set, and listed apps close; everything is put back when the game ends (also after a crash). School mode follows a two-week timetable or a command ("jsem ve škole do 14:30"), work mode follows shift events in the calendar, night mode a schedule. Setup: [MODES_NAVOD.md](MODES_NAVOD.md) (Czech), [MODES_GUIDE.md](MODES_GUIDE.md) (English).
 
+**iCloud and iPhone** (tasks `icloud-photos`, `icloud-drive`, `contacts`, `iphone-notifications`, `iphone-send`, `phone-call`, and `icloud` as a calendar): iCloud Calendar and Contacts over CalDAV/CardDAV with an app-specific password (`python apps_setup.py login icloud`), photos and iCloud Drive through the iCloud for Windows folders, texts, calls and notifications through Microsoft Phone Link, and Apple Shortcuts through `server/iphone_bridge.py`. Texts are sent only after you confirm. What works and what Apple does not allow: [ICLOUD_IPHONE_NAVOD.md](ICLOUD_IPHONE_NAVOD.md) (Czech), [ICLOUD_IPHONE_GUIDE.md](ICLOUD_IPHONE_GUIDE.md) (English).
+
 Now you can access Jarvis' services by the Web API. 
 
 + `/hugginggpt` --method `POST`, access the full service.

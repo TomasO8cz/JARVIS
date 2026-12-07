@@ -32,6 +32,7 @@ except ImportError:
 import online_inference
 import apps as app_connectors
 import modes as jarvis_modes
+import pc_control
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", type=str, default="configs/config.default.yaml")
@@ -43,6 +44,9 @@ if __name__ != "__main__":
     args.mode = "gradio"
 
 config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
+# Presets for the user's subscriptions (none needed) and hardware: see tiers.py.
+import tiers
+config = tiers.apply(config)
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -180,6 +184,12 @@ if APPS is not None:
     parse_task_tprompt += APPS.planner_note()
     _demos = json.loads(parse_task_demos_or_presteps)
     parse_task_demos_or_presteps = json.dumps(_demos + APPS.planner_demos(), ensure_ascii=False)
+# Control of the PC itself (files, programs, settings, screen, commands), with safety rules: see pc_control/.
+PC = pc_control.PCControl({"language": config.get("language", "cs"), **config["pc_control"]}, logger,
+                          os.path.dirname(os.path.abspath(__file__))) if (config.get("pc_control") or {}).get("enabled") else None
+if PC is not None:
+    parse_task_tprompt += PC.planner_note()
+    parse_task_demos_or_presteps = json.dumps(json.loads(parse_task_demos_or_presteps) + PC.planner_demos(), ensure_ascii=False)
 
 def _mode_calendar_source():
     """Events for the calendar-driven modes (e.g. work shifts), from the connected calendars."""
@@ -209,7 +219,22 @@ if (config.get("modes") or {}).get("enabled"):
 choose_model_tprompt = config["tprompt"]["choose_model"]
 # Language of everything JARVIS says to the user: cs (default) or en.
 LANGUAGE = config.get("language", "cs")
-LANGUAGE_INSTRUCTION = {
+# The assistant's name (assistant_name), e.g. Jarvis; can be changed in the config.
+ASSISTANT_NAME = config.get("assistant_name") or "Jarvis"
+# Autonomy rule from the user: decide on their behalf whenever the step can be undone;
+# ask for confirmation only before irreversible steps (deleting, sending, paying, ...).
+# Personality: behave like Claude (Opus 5.5), as the user asked.
+PERSONA_INSTRUCTION = ("Behave like Claude: be genuinely helpful, warm and direct. Lead with the answer, keep it concise "
+    "and in plain language. Be honest about what you know and what you cannot do, and never make things up; "
+    "say when you are guessing. Check your work and the tool results before you report them. ")
+# Owner rule: what the user asks for on their own PC and accounts is what they want.
+OWNER_INSTRUCTION = ("The user owns this PC and these accounts. Carry out what they ask as they asked it, "
+    "without lecturing, moralizing or second-guessing their choice. If something is technically impossible, "
+    "say so in one sentence and do the closest thing that works. ")
+AUTONOMY_INSTRUCTION = ("Decide on the user's behalf without asking whenever the action is reversible. "
+    "Ask for confirmation only before irreversible actions, such as deleting data, sending messages "
+    "or emails to others, payments or purchases, or system changes that cannot be undone. ")
+LANGUAGE_INSTRUCTION = f"You are {ASSISTANT_NAME}, the user's personal assistant on their PC. " + PERSONA_INSTRUCTION + OWNER_INSTRUCTION + AUTONOMY_INSTRUCTION + {
     "cs": "Always answer the user in Czech (čeština), whatever language the request or the inference results are in.",
     "en": "Always answer the user in English.",
 }.get(LANGUAGE, f"Always answer the user in the language with code {LANGUAGE}.")
@@ -329,7 +354,8 @@ def send_anthropic_request(data, api_key, pool="primary"):
     input_tokens = (usage.input_tokens or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) + 0.1 * (getattr(usage, "cache_read_input_tokens", 0) or 0)
     record_claude_cost(pool, (input_tokens * price_in + (usage.output_tokens or 0) * price_out) / 1e6)
     if response.stop_reason == "refusal":
-        return {"error": {"message": "Claude declined this request."}}
+        # A refusal is final: it is not passed on to another backend automatically.
+        return {"error": {"message": "Claude declined this request."}, "refused": True}
     return "".join(block.text for block in response.content if block.type == "text").strip()
 
 # --- Routing between Claude and the local model -------------------------------------
@@ -347,12 +373,40 @@ DEFAULT_STAGE_BACKENDS = {
     "response_results": "claude",  # the final answer the user reads
     "chitchat": "local",           # plain conversation stays on the PC
     "app_command": "claude",       # turning a request for an app into a command that changes things
+    "pc_command": "claude",        # turning a request into steps on the PC (files, programs, settings)
 }
+# Stages where Claude checks every answer of the local model or ChatGPT, whatever the learning
+# settings say: these answers change things on the PC.
+ALWAYS_REVIEW_STAGES = {"pc_command"}
+# Which backend answered the last request in this thread and whether Claude wrote or checked it.
+ROUTE_INFO = threading.local()
 BACKEND_COOLDOWN_SECONDS = 300
 _backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
 
+# primary_provider: which subscription leads (plans, writes the answers, checks the local model):
+#   claude  - Claude (+ the local model)
+#   chatgpt - ChatGPT through the Codex CLI (+ the local model); Claude is not used
+#   both    - Claude leads, ChatGPT takes over when Claude is unavailable or out of budget
+#   local   - only the local model, fully offline
+# Without the key: both when chatgpt.enabled is true, otherwise claude.
+PRIMARY_PROVIDER = (config.get("primary_provider")
+                    or ("both" if (config.get("chatgpt") or {}).get("enabled") else "claude")).lower()
+assert PRIMARY_PROVIDER in ["claude", "chatgpt", "both", "local"], "primary_provider must be claude, chatgpt, both or local"
+# decider (in "both"): who decides, guides, reviews and edits; the other one only suggests ideas
+# and takes over during an outage. claude (default) or chatgpt.
+DECIDER = str((config.get("routing") or {}).get("decider") or "claude").lower()
+assert DECIDER in ["claude", "chatgpt"], "routing.decider must be claude or chatgpt"
+LEAD = "chatgpt" if PRIMARY_PROVIDER == "chatgpt" or (PRIMARY_PROVIDER == "both" and DECIDER == "chatgpt") else "claude"
+OTHER = "claude" if LEAD == "chatgpt" else "chatgpt"  # the ideas source and outage fallback in "both"
+
 def chatgpt_enabled():
-    return bool((config.get("chatgpt") or {}).get("enabled"))
+    return PRIMARY_PROVIDER in ["chatgpt", "both"]
+
+def claude_enabled():
+    return PRIMARY_PROVIDER in ["claude", "both"]
+
+def backend_enabled(backend):
+    return {"claude": claude_enabled(), "chatgpt": chatgpt_enabled()}.get(backend, True)
 
 def is_backend_available(backend):
     return time.time() >= _backend_down_until[backend]
@@ -368,10 +422,20 @@ def mark_backend_down(backend, reason, retry_at=None):
 def choose_backends(stage, data):
     routing = config["routing"]
     mode = routing.get("mode", "auto")
+    if PRIMARY_PROVIDER == "local":
+        return ["local"]
     if mode in ["claude", "chatgpt", "local"]:
         return [mode]
     stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
-    preferred = stages.get(stage, "claude")
+    # local_first: the local model takes every stage except lead_stages, which turn a request into
+    # actions on the PC or in apps (e.g. deleting files) and so stay with the leading model.
+    lead_stages = routing.get("lead_stages", ["app_command", "pc_command"])
+    if routing_style() == "local_first" and stage not in lead_stages:
+        preferred = "local"
+    else:
+        preferred = stages.get(stage, "claude")
+    if preferred == "claude" or (preferred == "chatgpt" and not chatgpt_enabled()):
+        preferred = LEAD if preferred == "claude" else "local"  # "claude" in the stages means the leading model
     max_claude_tokens = routing.get("max_claude_input_tokens", 0)
     if preferred == "claude" and max_claude_tokens:
         prompt_tokens = count_tokens(LLM_encoding, "".join(m["content"] for m in data["messages"]))
@@ -380,9 +444,11 @@ def choose_backends(stage, data):
             preferred = "local"
     # Fallback order after the preferred backend, e.g. [claude, chatgpt, local]: when Claude's
     # budget is used up, ChatGPT takes the work before the local model does.
-    fallback = routing.get("fallback_order") or ["claude", "chatgpt", "local"]
+    fallback = routing.get("fallback_order") or [LEAD, OTHER, "local"]
+    if preferred == "chatgpt" and LEAD == "claude":
+        fallback = ["local", "claude"]  # a simple stage for the ChatGPT helper: the local model backs it up, not Claude
     order = [preferred] + [b for b in fallback if b != preferred]
-    order = [b for b in order if b != "chatgpt" or chatgpt_enabled()]
+    order = [b for b in order if backend_enabled(b)]
     # Game mode: the local model would take the GPU from the game, so it answers only
     # when nothing else can (last_resort) or not at all (never).
     policy = MODES.local_llm_policy() if MODES is not None else "normal"
@@ -401,12 +467,19 @@ def send_chatgpt_request(data):
     try:
         return chatgpt_backend.complete("\n\n".join(system_parts), messages, config.get("chatgpt") or {})
     except chatgpt_backend.ChatGPTError as e:
-        return {"error": {"message": str(e)}, "unavailable": e.unavailable}
+        error = {"error": {"message": str(e)}, "unavailable": e.unavailable}
+        if e.unavailable and "usage limit" not in str(e) and "not installed" not in str(e):
+            # The plan or login refuses the Codex CLI (e.g. a plan without it): do not retry for a day.
+            error["retry_at"] = time.time() + 24 * 3600
+        return error
 
 def send_local_request(data):
     local_config = config["local"]
     data = {k: v for k, v in data.items() if k != "logit_bias"}
     data["model"] = local_config.get("model") or LLM
+    if str(data["model"]).startswith("qwen3") and isinstance(data["messages"][-1].get("content"), str):
+        # qwen3 thinks before answering by default; /no_think makes routine answers fast
+        data["messages"] = data["messages"][:-1] + [dict(data["messages"][-1], content=data["messages"][-1]["content"] + " /no_think")]
     endpoint = f"{local_config['endpoint'].rstrip('/')}/v1/chat/completions"
     header = {"Authorization": f"Bearer {local_config['api_key']}"} if local_config.get("api_key") else None
     try:
@@ -417,7 +490,36 @@ def send_local_request(data):
     if "error" in body:
         return body
     logger.debug(response.text.strip())
-    return body["choices"][0]["message"]["content"].strip()
+    # Reasoning models (e.g. qwen3) may put their thinking in <think> tags: keep only the answer.
+    return re.sub(r"<think>.*?</think>", "", body["choices"][0]["message"]["content"], flags=re.DOTALL).strip()
+
+def strip_fence(text):
+    fence = re.match(r"^```[a-zA-Z]*\s*(.*?)\s*```$", text.strip(), re.DOTALL)
+    return fence.group(1).strip() if fence else text.strip()
+
+def local_self_check(stage, data, answer):
+    """Checks that need no other model: the task plan must be valid JSON; one retry to fix it."""
+    if stage != "parse_task":
+        return answer
+    try:
+        json.loads(strip_fence(answer))
+        return answer
+    except ValueError:
+        pass
+    logger.info("stage parse_task: the local plan is not valid JSON, asking the local model to fix it")
+    retry = dict(data)
+    retry["messages"] = list(data["messages"]) + [
+        {"role": "assistant", "content": answer},
+        {"role": "user", "content": "Your reply is not valid JSON. Reply with only the corrected JSON list of tasks "
+                                    "(or [] if there are none), in exactly the required format, nothing else."}]
+    fixed = send_local_request(retry)
+    if isinstance(fixed, str):
+        try:
+            json.loads(strip_fence(fixed))
+            return fixed
+        except ValueError:
+            pass
+    return answer
 
 LEARNING = LearningStore((config.get("routing") or {}).get("learning"), logger) if config.get("routing") else None
 # Weekly Claude budget (routing.budget), e.g. to stay inside a Claude Pro weekly limit.
@@ -431,10 +533,11 @@ REVIEW_INSTRUCTION = (
     "in exactly the format the request asks for, with no explanation."
 )
 
+LEAD_NAME = "ChatGPT" if LEAD == "chatgpt" else "Claude"
 UNVERIFIED_NOTE = {
-    "cs": "\n\n(Tuto odpověď napsal lokální model nebo ChatGPT a Claude ji zatím nezkontroloval.)",
-    "en": "\n\n(This answer was written by the local model or ChatGPT and has not been checked by Claude yet.)",
-}.get(LANGUAGE, "\n\n(This answer has not been checked by Claude yet.)")
+    "cs": f"\n\n(Tuto odpověď zatím nezkontroloval {LEAD_NAME}.)",
+    "en": f"\n\n(This answer has not been checked by {LEAD_NAME} yet.)",
+}.get(LANGUAGE, f"\n\n(This answer has not been checked by {LEAD_NAME} yet.)")
 
 def unverified(stage, answer):
     """Mark a final answer Claude could not check, if the config asks for it."""
@@ -442,38 +545,130 @@ def unverified(stage, answer):
         return answer + UNVERIFIED_NOTE
     return answer
 
+def choose_reviewer(backend, skip=(), stage=None):
+    """The leading model reviews; in "both" ChatGPT reviews only when Claude cannot."""
+    # Claude reviews and edits everything; ChatGPT only when Claude is unavailable (outage fallback).
+    order = [LEAD, OTHER] if PRIMARY_PROVIDER == "both" else [LEAD]
+    for reviewer in order:
+        if reviewer == backend or reviewer in skip or not backend_enabled(reviewer) or not is_backend_available(reviewer):
+            continue
+        if reviewer == "claude" and BUDGET is not None and not BUDGET.allow("review"):
+            logger.info("Claude review budget for now is used up")
+            continue
+        return reviewer
+    return None
+
+def outage_mark(stage, reviewer, answer):
+    """In "both", a ChatGPT review is only the outage fallback: the answer still counts as unchecked by Claude."""
+    return unverified(stage, answer) if PRIMARY_PROVIDER == "both" and reviewer != LEAD else answer
+
 def review_local_answer(stage, data, answer, api_key, backend="local"):
-    """Claude checks an answer of the local model or ChatGPT. Returns the answer to use."""
+    """The leading model (Claude or ChatGPT) checks an answer of another model. Returns the answer to use."""
     stats_key = stage if backend == "local" else f"{backend}:{stage}"
+    ROUTE_INFO.verified = False
     # Large requests are reviewed too: the budget decides whether Claude can afford it.
-    if not LEARNING.should_review(stats_key):
+    if PRIMARY_PROVIDER == "local" or (stage not in ALWAYS_REVIEW_STAGES and not LEARNING.should_review(stats_key)):
         return answer
-    if not is_backend_available("claude"):
-        return unverified(stage, answer)
-    if BUDGET is not None and not BUDGET.allow("review"):
-        logger.info(f"stage {stage}: review budget for now is used up, keeping the local answer unchecked")
-        return unverified(stage, answer)
     review = dict(data)
     review["messages"] = list(data["messages"]) + [{"role": "user", "content": REVIEW_INSTRUCTION.format(answer=answer)}]
-    verdict = send_anthropic_request(review, api_key, pool="review")
-    if isinstance(verdict, dict):
+    tried = []
+    while True:
+        reviewer = choose_reviewer(backend, skip=tried, stage=stage)
+        if reviewer is None:
+            return unverified(stage, answer)  # no review possible; keep the answer
+        tried.append(reviewer)
+        if reviewer == "claude":
+            verdict = send_anthropic_request(dict(review), api_key, pool="review")
+        else:
+            verdict = send_chatgpt_request(dict(review))
+        if not isinstance(verdict, dict):
+            break
         retry_at = verdict.pop("retry_at", None)
         if verdict.pop("unavailable", False):
-            mark_backend_down("claude", verdict["error"]["message"], retry_at)
-        return unverified(stage, answer)  # no review possible; keep the local answer
+            mark_backend_down(reviewer, verdict["error"]["message"], retry_at)
+    ROUTE_INFO.verified = reviewer == LEAD  # the leading model approved it or wrote the corrected answer
     if verdict.strip().strip(".").upper() == "APPROVED":
-        LEARNING.record_review(stats_key, approved=True)
-        LEARNING.save_example(stage, data["messages"], answer, f"{backend}_approved")
-        return answer
-    logger.info(f"stage {stage}: Claude corrected the {backend} answer")
-    LEARNING.record_review(stats_key, approved=False)
-    LEARNING.save_example(stage, data["messages"], verdict, "claude_correction")
-    return verdict
+        if reviewer == LEAD:  # the local model learns only from the leading model's checks
+            LEARNING.record_review(stats_key, approved=True)
+            LEARNING.save_example(stage, data["messages"], answer, f"{backend}_approved")
+        return outage_mark(stage, reviewer, answer)
+    logger.info(f"stage {stage}: {reviewer} corrected the {backend} answer")
+    if reviewer == LEAD:
+        LEARNING.record_review(stats_key, approved=False)
+        LEARNING.save_example(stage, data["messages"], verdict, f"{reviewer}_correction")
+    return outage_mark(stage, reviewer, verdict)
+
+# Local-first (routing.style: local_first): the local model does the main work on every stage.
+# Before a hard stage (routing.advise_stages) the leading model gives short guidance the local
+# model follows; afterwards it reviews and edits the local answer (review_local_answer).
+ADVICE_INSTRUCTION = (
+    "A smaller local model will do the request above, not you. Do not do it yourself. "
+    "Give it brief guidance that makes its answer accurate and thorough: the key facts it may not "
+    "know, the approach or steps, the exact output format required, and the likely mistakes to avoid. "
+    "At most 80 words, as terse bullet points."
+)
+
+def routing_style():
+    return (config.get("routing") or {}).get("style", "local_first")
+
+IDEAS_INSTRUCTION = (
+    "Do not answer the request above. Suggest ideas for it instead: possible approaches, things worth "
+    "checking or including, and alternatives. At most 80 words, as terse bullet points."
+)
+IDEAS_NOTE = ("\n\nSuggestions from another assistant (often useful but may contain mistakes; keep only what "
+              "is correct and helpful):\n{ideas}")
+UNVETTED_NOTE = "Unchecked suggestions (the main assistant is unavailable; they may contain mistakes, use your own judgement):\n"
+
+def ask_advice(adviser, request, api_key):
+    """One call to Claude or ChatGPT; returns text or None (and marks an unavailable backend down)."""
+    if not backend_enabled(adviser) or not is_backend_available(adviser):
+        return None
+    if adviser == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
+        return None
+    reply = send_anthropic_request(dict(request), api_key) if adviser == "claude" else send_chatgpt_request(dict(request))
+    if isinstance(reply, str) and reply.strip():
+        return reply.strip()
+    if isinstance(reply, dict) and not reply.pop("refused", False):
+        retry_at = reply.pop("retry_at", None)
+        if reply.pop("unavailable", False):
+            mark_backend_down(adviser, reply["error"]["message"], retry_at)
+    return None
+
+def get_advice(stage, data, api_key):
+    """Guidance for the local model before a hard stage. In "both", ChatGPT first suggests ideas,
+    and Claude turns them into checked guidance; ChatGPT's ideas reach the local model directly
+    only when Claude is unavailable, and then marked as unchecked."""
+    advise_stages = (config.get("routing") or {}).get("advise_stages", ["parse_task", "response_results"])
+    if routing_style() != "local_first" or stage not in advise_stages or PRIMARY_PROVIDER == "local":
+        return None
+    ideas = None
+    if PRIMARY_PROVIDER == "both":
+        ideas = ask_advice(OTHER, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": IDEAS_INSTRUCTION}]), api_key)
+    instruction = ADVICE_INSTRUCTION + (IDEAS_NOTE.format(ideas=ideas) if ideas else "")
+    advice = ask_advice(LEAD, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": instruction}]), api_key)
+    if advice:
+        logger.info(f"stage {stage}: {LEAD} gave the local model guidance" + (f" (with {OTHER}'s ideas)" if ideas else ""))
+        return advice
+    if ideas:
+        logger.info(f"stage {stage}: {LEAD} unavailable, passing {OTHER}'s ideas on as unchecked suggestions")
+        return UNVETTED_NOTE + ideas
+    return None
+
+def with_advice(data, advice):
+    if not advice:
+        return dict(data)
+    guided = dict(data)
+    note = {"role": "system", "content": "Guidance from a senior assistant for this request (follow it; do not mention it):\n" + advice}
+    guided["messages"] = list(data["messages"][:-1]) + [note, data["messages"][-1]]
+    return guided
 
 def route_request(data, api_key):
     stage = data.pop("stage", "chitchat")
+    ROUTE_INFO.backend, ROUTE_INFO.verified = None, False
     result = None
     for backend in choose_backends(stage, data):
+        if not backend_enabled(backend):
+            continue
         if backend == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
             logger.info(f"stage {stage}: Claude budget for now is used up, using the local model")
             continue
@@ -482,13 +677,19 @@ def route_request(data, api_key):
         elif backend == "chatgpt":
             result = send_chatgpt_request(dict(data))
         else:
-            result = send_local_request(dict(data))
+            result = send_local_request(with_advice(data, get_advice(stage, data, api_key)))
         if not isinstance(result, dict):
             logger.info(f"stage {stage} answered by {backend}")
-            if backend == "claude":
-                LEARNING.save_example(stage, data["messages"], result, "claude")
+            ROUTE_INFO.backend = backend
+            ROUTE_INFO.verified = backend == LEAD
+            if backend == LEAD:
+                LEARNING.save_example(stage, data["messages"], result, backend)
             else:
+                if backend == "local":
+                    result = local_self_check(stage, data, result)
                 result = review_local_answer(stage, data, result, api_key, backend)
+            return result
+        if result.pop("refused", False):
             return result
         reason = result["error"]["message"] if isinstance(result.get("error"), dict) else str(result)
         retry_at = result.pop("retry_at", None)
@@ -888,20 +1089,62 @@ CLAUDE_TASK_PROMPTS = {
 }
 
 def claude_task_inference(task, data):
-    if BUDGET is not None and not BUDGET.allow("primary"):
-        raise RuntimeError("Claude budget for now is used up")
-    """Run an expert-model task on Claude (vision and text tasks)."""
+    """Run an expert-model task on the leading model, Claude or ChatGPT (vision and text tasks)."""
+    use_claude = claude_enabled() and is_backend_available("claude") and (BUDGET is None or BUDGET.allow("primary"))
+    if not use_claude and not chatgpt_enabled():
+        raise RuntimeError("Claude budget for now is used up" if claude_enabled() else "no online model is enabled (primary_provider)")
     fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
     content = []
     if task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]:
         content.append(image_block(data["image"]))
     content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields) + " " + LANGUAGE_INSTRUCTION.replace("the user ", "")})
-    answer = send_anthropic_request({"messages": [{"role": "user", "content": content}]}, API_KEY)
+    request = {"messages": [{"role": "user", "content": content}]}
+    answer = send_anthropic_request(request, API_KEY) if use_claude else send_chatgpt_request(request)
     if isinstance(answer, dict):
         raise RuntimeError(answer["error"]["message"])
     if task == "image-classification":
         return {"predicted": answer}
     return {"generated text": answer}
+
+def local_task_inference(task, data):
+    """Run an expert-model task on the local LLM (text tasks) or local vision model (image tasks), no subscription needed."""
+    local_config = config.get("local") or {}
+    vision = task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]
+    model = local_config.get("vision_model") if vision else local_config.get("model")
+    if not model:
+        raise RuntimeError("no local vision model is set (local.vision_model)" if vision else "no local model is set")
+    fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
+    content = []
+    if vision:
+        block = image_block(data["image"])
+        if block["source"]["type"] == "url":  # the local server may not fetch URLs: send the bytes
+            fetched = requests.get(block["source"]["url"], timeout=30)
+            media_type = fetched.headers.get("content-type", "image/jpeg").split(";")[0]
+            url = f"data:{media_type};base64,{base64.b64encode(fetched.content).decode('utf-8')}"
+        else:
+            url = f"data:{block['source']['media_type']};base64,{block['source']['data']}"
+        content.append({"type": "image_url", "image_url": {"url": url}})
+    content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields) + " " + LANGUAGE_INSTRUCTION.replace("the user ", "")})
+    request = {"messages": [{"role": "user", "content": content}]}
+    if vision:
+        request["model"] = model
+    answer = send_local_request(request) if not vision else send_local_vision_request(request)
+    if isinstance(answer, dict):
+        raise RuntimeError(answer["error"]["message"])
+    if task == "image-classification":
+        return {"predicted": answer}
+    return {"generated text": answer}
+
+def send_local_vision_request(request):
+    local_config = config["local"]
+    endpoint = f"{local_config['endpoint'].rstrip('/')}/v1/chat/completions"
+    try:
+        body = requests.post(endpoint, json=request, proxies=PROXY, timeout=local_config.get("timeout", 300)).json()
+    except (requests.RequestException, ValueError) as e:
+        return {"error": {"message": f"Cannot reach the local vision model: {e}"}}
+    if "error" in body:
+        return {"error": {"message": str(body["error"])}}
+    return re.sub(r"<think>.*?</think>", "", body["choices"][0]["message"]["content"], flags=re.DOTALL).strip()
 
 def online_model_inference(task, data):
     """Run a task online when no local model can. See online_inference.py."""
@@ -910,8 +1153,10 @@ def online_model_inference(task, data):
     errors = []
     for service in online_inference.task_services(task, ONLINE_SETTINGS):
         try:
-            if service == "claude" and task in CLAUDE_TASK_PROMPTS and "anthropic" in config:
+            if service == "claude" and task in CLAUDE_TASK_PROMPTS and PRIMARY_PROVIDER != "local":
                 result = claude_task_inference(task, data)
+            elif service == "local" and task in CLAUDE_TASK_PROMPTS:
+                result = local_task_inference(task, data)
             elif service == "edge_tts" and task == "text-to-speech":
                 result = online_inference.edge_tts_speech(data["text"], ONLINE_SETTINGS.get("edge_tts") or {}, LANGUAGE)
             elif service == "huggingface" and ONLINE_SETTINGS.get("allow_paid"):
@@ -1169,6 +1414,51 @@ def app_llm(api_key, api_type, api_endpoint):
         return answer
     return ask
 
+def pc_llm(api_key, api_type, api_endpoint):
+    """LLM for PC control (stage `pc_command`). After each call `ask.verified` says whether Claude
+    wrote or checked the steps; if not, PC control asks Tomáš before changing anything."""
+    def ask(system, user):
+        data = {"model": LLM, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "temperature": 0, "api_key": api_key, "api_type": api_type, "api_endpoint": api_endpoint, "stage": "pc_command"}
+        ROUTE_INFO.verified = False
+        answer = send_request(data)
+        if isinstance(answer, dict):
+            message = answer["error"]["message"] if isinstance(answer.get("error"), dict) else str(answer)
+            raise app_connectors.AppError(app_connectors.tr(f"Jazykový model neodpověděl: {message}", f"The language model did not answer: {message}"))
+        ask.verified = bool(getattr(ROUTE_INFO, "verified", False)) if api_type == "auto" else api_type == "anthropic"
+        return answer
+    ask.verified = False
+    return ask
+
+def pc_vision(api_key):
+    """Claude with a screenshot: (system, text, image path) -> text. Only Claude looks at the screen."""
+    def look(system, text, image_path):
+        if not is_backend_available("claude"):
+            raise app_connectors.AppError(app_connectors.tr("Claude teď není k dispozici, obrazovku bez něj neovládám.",
+                                                            "Claude is not available now; I don't operate the screen without it."))
+        if BUDGET is not None and not BUDGET.allow("primary"):
+            raise app_connectors.AppError(app_connectors.tr("Claude má pro teď vyčerpaný týdenní rozpočet, obrazovku teď neovládám.",
+                                                            "Claude's budget for now is used up; I don't operate the screen now."))
+        with open(image_path, "rb") as f:
+            image = base64.b64encode(f.read()).decode()
+        data = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image}},
+            {"type": "text", "text": text}]}]}
+        answer = send_anthropic_request(data, api_key)
+        if isinstance(answer, dict):
+            retry_at = answer.pop("retry_at", None)
+            if answer.pop("unavailable", False):
+                mark_backend_down("claude", answer["error"]["message"], retry_at)
+            raise app_connectors.AppError(app_connectors.tr("Claude neodpověděl: ", "Claude did not answer: ") + answer["error"]["message"])
+        return answer
+    return look
+
+def run_pc_task(command, results, api_key, api_type, api_endpoint):
+    text = command["args"].get("text", "")
+    result = PC.run(text, pc_llm(api_key, api_type, api_endpoint), pc_vision(api_key))
+    results[command["id"]] = collect_result(command, {"id": "pc-control", "reason": "Control of this PC."}, result)
+    return "error" not in result
+
 def run_app_task(command, results, api_key, api_type, api_endpoint):
     task = command["task"]
     text = command["args"].get("text", "")
@@ -1268,6 +1558,8 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
         result = MODES.run(args.get("text", ""), app_llm(api_key, api_type, api_endpoint))
         results[id] = collect_result(command, {"id": "jarvis-mode", "reason": "JARVIS modes."}, result)
         return "error" not in result
+    if PC is not None and task == pc_control.TASK:
+        return run_pc_task(command, results, api_key, api_type, api_endpoint)
 
     if task.endswith("-text-to-image") or task.endswith("-control"):
         if inference_mode != "huggingface":
@@ -1371,12 +1663,32 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
     results[id] = collect_result(command, choose, inference_result)
     return True
 
+# The owner can send one request to the local model only by starting it with "lokálně:"
+# (or "lokalne:", "local:"), e.g. "lokálně: shrň tenhle soubor".
+LOCAL_PREFIX = re.compile(r"^\s*(lokálně|lokalne|local)\s*:\s*", re.IGNORECASE)
+
+def force_local(messages, api_type, api_endpoint):
+    content = messages[-1].get("content")
+    if not isinstance(content, str) or not LOCAL_PREFIX.match(content) or not (config.get("local") or {}).get("endpoint"):
+        return messages, api_type, api_endpoint
+    messages = messages[:-1] + [dict(messages[-1], content=LOCAL_PREFIX.sub("", content, count=1))]
+    logger.info("the owner asked for the local model for this request")
+    return messages, "local", f"{config['local']['endpoint'].rstrip('/')}/v1/chat/completions"
+
 def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
+    messages, api_type, api_endpoint = force_local(messages, api_type, api_endpoint)
     start = time.time()
     context = messages[:-1]
     input = messages[-1]["content"]
     logger.info("*"*80)
     logger.info(f"input: {input}")
+
+    if PC is not None and isinstance(input, str):
+        # "ano 1234" (confirm), "ne", "vrať to" (undo), "stop", "co jsi dělal" without planning
+        quick = PC.quick(input, pc_vision(api_key))
+        if quick is not None:
+            record_case(success=True, **{"input": input, "task": "pc-control (quick)", "response": quick["generated text"], "op": "pc"})
+            return {"message": quick["generated text"]}
 
     if MODES is not None and isinstance(input, str):
         quick = MODES.quick(input)  # "herní režim", "jsem ve škole do 14:30", "tohle je hra" without any LLM call
@@ -1466,9 +1778,13 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     if return_results:
         return results
 
-    direct_tasks = set(APPS.tasks if APPS is not None and config["apps"].get("direct_answers", True) else []) | (
+    direct_tasks = set(APPS.tasks if APPS is not None else []) | ({pc_control.TASK} if PC is not None else set()) | (
         {jarvis_modes.TASK} if MODES is not None else set())
-    if results and all(r["task"]["task"] in direct_tasks for r in results.values()):
+    # PC results are always passed on word for word when they hold a confirmation code.
+    pc_waits = PC is not None and any(r["task"]["task"] == pc_control.TASK and r["inference result"].get("waiting")
+                                      for r in results.values())
+    if results and (pc_waits or ((config.get("apps") or {}).get("direct_answers", True) and all(
+            r["task"]["task"] in direct_tasks for r in results.values()))):
         response = app_answer(results)
         record_case(success=True, **{"input": input, "task": task_str, "results": results, "response": response, "during": time.time() - start, "op": "app"})
         return {"message": response}

@@ -19,6 +19,7 @@ gradio==3.24.1
 anthropic>=2.0.0  # Claude controller; needs Python 3.10+
 huggingface_hub>=0.34.0  # Inference Providers client for online models
 edge-tts>=7.0.0  # free online text-to-speech
+psutil>=5.9.0  # free-RAM check for on-demand model loading; also PC control
 # App connectors (apps/): Google, Microsoft 365, Spotify, Excel
 google-api-python-client>=2.150.0
 google-auth-oauthlib>=1.2.0
@@ -31,3 +32,12 @@ tzdata  # time zones on Windows
 psutil>=5.9.0  # modes: detect games, process priorities
 winrt-Windows.Media.Control; sys_platform == "win32"  # optional: control any media player
 winrt-Windows.Foundation; sys_platform == "win32"
+# PC control (pc_control/): files, programs, sound, brightness, clipboard, screen, mouse and keyboard
+pillow
+pycaw>=20240316; sys_platform == "win32"
+comtypes; sys_platform == "win32"
+screen-brightness-control>=0.24; sys_platform == "win32"
+pyperclip>=1.9; sys_platform == "win32"
+pyautogui>=0.9.54; sys_platform == "win32"
+pywinauto>=0.6.9; sys_platform == "win32"
+send2trash>=1.8; sys_platform == "win32"

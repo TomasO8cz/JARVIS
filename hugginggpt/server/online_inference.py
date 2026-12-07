@@ -25,14 +25,14 @@ import requests
 # Tasks each service can do. awesome_chat.py tries the services listed for a task in
 # `online.tasks` (config), in order; these are the defaults.
 DEFAULT_TASK_SERVICES = {
-    "image-to-text": ["claude"],
-    "visual-question-answering": ["claude"],
-    "document-question-answering": ["claude"],
-    "image-classification": ["claude", "huggingface"],
-    "question-answering": ["claude"],
-    "text-classification": ["claude"],
-    "token-classification": ["claude"],
-    "sentence-similarity": ["claude"],
+    "image-to-text": ["claude", "local"],
+    "visual-question-answering": ["claude", "local"],
+    "document-question-answering": ["claude", "local"],
+    "image-classification": ["claude", "local", "huggingface"],
+    "question-answering": ["claude", "local"],
+    "text-classification": ["claude", "local"],
+    "token-classification": ["claude", "local"],
+    "sentence-similarity": ["claude", "local"],
     "text-to-speech": ["edge_tts", "huggingface"],
     "text-to-image": ["huggingface"],
     "image-to-image": ["huggingface"],

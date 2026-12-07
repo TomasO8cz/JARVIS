@@ -16,3 +16,7 @@ typeguard==2.13.3
 accelerate==0.18.0
 pytesseract==0.3.10
 gradio==3.24.1
+anthropic>=2.0.0  # Claude controller; needs Python 3.10+
+huggingface_hub>=0.34.0  # Inference Providers client for online models
+edge-tts>=7.0.0  # free online text-to-speech
+psutil>=5.9.0  # free-RAM check for on-demand model loading

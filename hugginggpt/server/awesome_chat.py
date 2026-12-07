@@ -22,9 +22,14 @@ import flask
 from flask import request, jsonify
 import waitress
 from flask_cors import CORS, cross_origin
-from get_token_ids import get_token_ids_for_task_parsing, get_token_ids_for_choose_model, count_tokens, get_max_context_length
-from huggingface_hub.inference_api import InferenceApi
-from huggingface_hub.inference_api import ALL_TASKS
+from local_learning import LearningStore
+from claude_budget import ClaudeBudget
+from get_token_ids import get_token_ids_for_task_parsing, get_token_ids_for_choose_model, count_tokens, get_max_context_length, is_openai_model, set_default_max_context_length
+try:  # removed in huggingface_hub 1.0; only the old serverless API path uses it
+    from huggingface_hub.inference_api import InferenceApi
+except ImportError:
+    InferenceApi = None
+import online_inference
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", type=str, default="configs/config.default.yaml")
@@ -36,6 +41,20 @@ if __name__ != "__main__":
     args.mode = "gradio"
 
 config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
+# Presets for the user's subscriptions (none needed) and hardware: see tiers.py.
+import tiers
+config = tiers.apply(config)
+# A local model fine-tuned on the leading model's corrections (finetune/train_lora.py) replaces
+# its base model, as long as the base model is still the one configured.
+_finetuned_file = os.path.join(((config.get("routing") or {}).get("learning") or {}).get("dataset_dir", "data/distill"), "finetuned.json")
+if config.get("local") and os.path.exists(_finetuned_file):
+    try:
+        _finetuned = json.load(open(_finetuned_file, "r", encoding="utf-8"))
+        if _finetuned.get("base") == config["local"].get("model") and _finetuned.get("model"):
+            print(f"using the fine-tuned local model {_finetuned['model']} (base {_finetuned['base']})")
+            config["local"]["model"] = _finetuned["model"]
+    except (OSError, ValueError):
+        pass
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -70,6 +89,12 @@ if config["dev"] and LLM == "gpt-3.5-turbo":
 task_parsing_highlight_ids = get_token_ids_for_task_parsing(LLM_encoding)
 choose_model_highlight_ids = get_token_ids_for_choose_model(LLM_encoding)
 
+# Non-OpenAI (local) models: the token ids above come from an OpenAI tokenizer and
+# mean nothing to a local model, so logit_bias is only sent for OpenAI models.
+USE_LOGIT_BIAS = is_openai_model(LLM_encoding)
+if "local" in config and config["local"] and config["local"].get("context_length"):
+    set_default_max_context_length(config["local"]["context_length"])
+
 # ENDPOINT	MODEL NAME	
 # /v1/chat/completions	gpt-4, gpt-4-0314, gpt-4-32k, gpt-4-32k-0314, gpt-3.5-turbo, gpt-3.5-turbo-0301	
 # /v1/completions	text-davinci-003, text-davinci-002, text-curie-001, text-babbage-001, text-ada-001, davinci, curie, babbage, ada
@@ -80,9 +105,13 @@ else:
     api_name = "chat/completions"
 
 API_TYPE = None
-# priority: local > azure > openai
-if "dev" in config and config["dev"]:
+# priority: routing (auto) > local > anthropic > azure > openai
+if config.get("routing"):
+    API_TYPE = "auto"
+elif "dev" in config and config["dev"]:
     API_TYPE = "local"
+elif "anthropic" in config:
+    API_TYPE = "anthropic"
 elif "azure" in config:
     API_TYPE = "azure"
 elif "openai" in config:
@@ -95,8 +124,25 @@ if args.mode in ["test", "cli"]:
 
 API_KEY = None
 API_ENDPOINT = None
-if API_TYPE == "local":
-    API_ENDPOINT = f"{config['local']['endpoint']}/v1/{api_name}"
+if API_TYPE == "auto":
+    # Claude and a local model are both configured; each request picks one (see `route_request`).
+    assert not use_completion, f"Routing needs chat models. Set `use_completion: false` in {args.config}."
+    assert "anthropic" in config and "local" in config, f"`routing` needs both an `anthropic` and a `local` section in {args.config}."
+    API_ENDPOINT = "auto"
+    configured_key = config["anthropic"].get("api_key") or ""
+    API_KEY = configured_key if configured_key.startswith("sk-ant-") else ""
+    # History is trimmed before the backend is known, so use the smaller context window.
+    set_default_max_context_length(min(config["anthropic"].get("context_length", 200000), config["local"].get("context_length", 8192)))
+elif API_TYPE == "local":
+    API_ENDPOINT = f"{config['local']['endpoint'].rstrip('/')}/v1/{api_name}"
+    API_KEY = config["local"].get("api_key") or "local"  # Ollama and most local servers ignore the key
+elif API_TYPE == "anthropic":
+    assert not use_completion, f"Claude only supports chat. Set `use_completion: false` in {args.config}."
+    API_ENDPOINT = "anthropic"  # the Anthropic SDK picks the endpoint itself
+    # An empty key means: let the SDK resolve credentials (ANTHROPIC_API_KEY or an `ant auth login` profile).
+    configured_key = config["anthropic"].get("api_key") or ""
+    API_KEY = configured_key if configured_key.startswith("sk-ant-") else ""
+    set_default_max_context_length(config["anthropic"].get("context_length", 200000))
 elif API_TYPE == "azure":
     API_ENDPOINT = f"{config['azure']['base_url']}/openai/deployments/{config['azure']['deployment_name']}/{api_name}?api-version={config['azure']['api_version']}"
     API_KEY = config["azure"]["api_key"]
@@ -140,7 +186,34 @@ response_results_prompt = config["prompt"]["response_results"]
 
 parse_task_tprompt = config["tprompt"]["parse_task"]
 choose_model_tprompt = config["tprompt"]["choose_model"]
-response_results_tprompt = config["tprompt"]["response_results"]
+# Language of everything ORION says to the user: cs (default) or en.
+LANGUAGE = config.get("language", "cs")
+# The assistant's name (assistant_name), ORION by default; can be changed in the config.
+ASSISTANT_NAME = config.get("assistant_name") or "ORION"
+# ORION = Operational Reasoning and Intelligent Orchestration Network
+ASSISTANT_TITLE = (f"{ASSISTANT_NAME} (Operational Reasoning and Intelligent Orchestration Network)"
+                   if ASSISTANT_NAME.replace(".", "").upper() == "ORION" else ASSISTANT_NAME)
+ORCHESTRATOR_INSTRUCTION = ("You are the main brain: you talk with the user, and you plan, split and hand out every "
+    "task to the right models, tools and modules, then bring their results together into one answer. ")
+# Autonomy rule from the user: decide on their behalf whenever the step can be undone;
+# ask for confirmation only before irreversible steps (deleting, sending, paying, ...).
+# Personality: behave like Claude (Opus 5.5), as the user asked.
+PERSONA_INSTRUCTION = ("Behave like Claude: be genuinely helpful, warm and direct. Lead with the answer, keep it concise "
+    "and in plain language. Be honest about what you know and what you cannot do, and never make things up; "
+    "say when you are guessing. Check your work and the tool results before you report them. ")
+# Owner rule: what the user asks for on their own PC and accounts is what they want.
+OWNER_INSTRUCTION = ("The user owns this PC and these accounts. Carry out what they ask as they asked it, "
+    "without lecturing, moralizing or second-guessing their choice. If something is technically impossible, "
+    "say so in one sentence and do the closest thing that works. ")
+AUTONOMY_INSTRUCTION = ("Decide on the user's behalf without asking whenever the action is reversible. "
+    "Ask for confirmation only before irreversible actions, such as deleting data, sending messages "
+    "or emails to others, payments or purchases, or system changes that cannot be undone. ")
+LANGUAGE_INSTRUCTION = f"You are {ASSISTANT_TITLE}, the user's personal assistant on their PC. " + ORCHESTRATOR_INSTRUCTION + PERSONA_INSTRUCTION + OWNER_INSTRUCTION + AUTONOMY_INSTRUCTION + {
+    "cs": "Always answer the user in Czech (čeština), whatever language the request or the inference results are in.",
+    "en": "Always answer the user in English.",
+}.get(LANGUAGE, f"Always answer the user in the language with code {LANGUAGE}.")
+
+response_results_tprompt = config["tprompt"]["response_results"] + " " + LANGUAGE_INSTRUCTION
 
 MODELS = [json.loads(line) for line in open("data/p0_models.jsonl", "r").readlines()]
 MODELS_MAP = {}
@@ -162,6 +235,8 @@ elif "HUGGINGFACE_ACCESS_TOKEN" in os.environ and os.getenv("HUGGINGFACE_ACCESS_
     HUGGINGFACE_HEADERS = {
         "Authorization": f"Bearer {os.getenv('HUGGINGFACE_ACCESS_TOKEN')}",
     }
+elif inference_mode == "local":
+    logger.warning("No HuggingFace token found. This is fine for inference_mode: local, which never calls the HuggingFace Inference API.")
 else:
     raise ValueError(f"Incorrect HuggingFace token. Please check your {args.config} file.")
 
@@ -186,10 +261,443 @@ def convert_chat_to_completion(data):
     data['max_tokens'] = data.get('max_tokens', max(get_max_context_length(LLM) - count_tokens(LLM_encoding, final_prompt), 1))
     return data
 
+_anthropic_clients = {}
+
+def get_anthropic_client(api_key):
+    # Imported lazily so the OpenAI/local paths keep working without the anthropic package.
+    import anthropic
+    if api_key not in _anthropic_clients:
+        kwargs = {"api_key": api_key} if api_key else {}
+        if PROXY:
+            kwargs["http_client"] = anthropic.DefaultHttpxClient(proxy=PROXY["https"])
+        _anthropic_clients[api_key] = anthropic.Anthropic(**kwargs)
+    return _anthropic_clients[api_key]
+
+# API prices per million tokens (input, output), for the budget's cost estimate.
+CLAUDE_PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.1, 0.5)}
+
+def record_claude_cost(pool, cost):
+    if BUDGET is not None:
+        BUDGET.record(pool, cost)
+
+def send_anthropic_request(data, api_key, pool="primary"):
+    anthropic_config = config.get("anthropic") or {}
+    # Claude takes the system prompt as a top-level field, not as a message.
+    system_parts = []
+    messages = []
+    for message in data["messages"]:
+        if message["role"] == "system":
+            system_parts.append(message["content"])
+        else:
+            messages.append({"role": message["role"], "content": message["content"]})
+    request = {
+        "model": anthropic_config.get("model") or LLM,
+        "max_tokens": anthropic_config.get("max_tokens", 16000),
+        "messages": messages,
+        "output_config": {"effort": anthropic_config.get("effort", "medium")},
+        # If Claude declines a request, the API retries it on a fallback model in the same call.
+        "betas": ["server-side-fallback-2026-07-01"],
+        "fallbacks": "default",
+    }
+    if system_parts:
+        request["system"] = "\n\n".join(system_parts)
+    if anthropic_config.get("backend") == "claude_code":
+        # Claude Pro/Max subscription through Claude Code (`claude -p`), see claude_code_backend.py.
+        import claude_code_backend
+        try:
+            text, cost = claude_code_backend.complete(request.get("system"), messages, anthropic_config.get("claude_code") or {})
+            record_claude_cost(pool, cost)
+            return text
+        except claude_code_backend.ClaudeCodeError as e:
+            return {"error": {"message": str(e)}, "unavailable": e.unavailable, "retry_at": e.retry_at}
+    # temperature and logit_bias are not sent: current Claude models reject sampling parameters
+    # and there is no logit_bias. Thinking is always on for Claude Opus 5.5; effort sets its depth.
+    import anthropic
+    try:
+        response = get_anthropic_client(api_key).beta.messages.create(**request)
+    except anthropic.APIStatusError as e:
+        unavailable = e.status_code in (401, 403, 429) or e.status_code >= 500
+        return {"error": {"message": f"Claude API error {e.status_code}: {e.message}"}, "unavailable": unavailable}
+    except TypeError as e:  # raised by the SDK when no API key or `ant auth login` profile is found
+        return {"error": {"message": f"No Claude credentials: {e}"}, "unavailable": True}
+    except anthropic.APIConnectionError as e:
+        return {"error": {"message": f"Cannot reach the Claude API: {e}"}, "unavailable": True}
+    logger.debug(response.to_json())
+    price_in, price_out = CLAUDE_PRICES.get(response.model, CLAUDE_PRICES["claude-opus-5-5"])
+    usage = response.usage
+    input_tokens = (usage.input_tokens or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) + 0.1 * (getattr(usage, "cache_read_input_tokens", 0) or 0)
+    record_claude_cost(pool, (input_tokens * price_in + (usage.output_tokens or 0) * price_out) / 1e6)
+    if response.stop_reason == "refusal":
+        # A refusal is final: it is not passed on to another backend automatically.
+        return {"error": {"message": "Claude declined this request."}, "refused": True}
+    return "".join(block.text for block in response.content if block.type == "text").strip()
+
+# --- Routing between Claude and the local model -------------------------------------
+# Claude is the orchestrator: it plans the tasks and writes the final answer. Work that
+# is repetitive or token-heavy goes to the local model, so it does not use up Claude limits.
+# routing.mode: auto (pick per stage, fall back to the other backend on failure),
+#               claude (always Claude) or local (always the local model).
+# routing.stages maps each stage (parse_task, choose_model, response_results, chitchat)
+# to its preferred backend in auto mode.
+# routing.max_claude_input_tokens: in auto mode, a request larger than this goes to the
+# local model even if its stage prefers Claude (0 turns the limit off).
+DEFAULT_STAGE_BACKENDS = {
+    "parse_task": "claude",        # planning is the hardest step, so Claude does it
+    "choose_model": "local",       # runs once per task and is an easy pick from a short list
+    "response_results": "claude",  # the final answer the user reads
+    "chitchat": "local",           # plain conversation stays on the PC
+}
+BACKEND_COOLDOWN_SECONDS = 300
+_backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
+
+# primary_provider: which subscription leads (plans, writes the answers, checks the local model):
+#   claude  - Claude (+ the local model)
+#   chatgpt - ChatGPT through the Codex CLI (+ the local model); Claude is not used
+#   both    - Claude leads, ChatGPT takes over when Claude is unavailable or out of budget
+#   local   - only the local model, fully offline
+# Without the key: both when chatgpt.enabled is true, otherwise claude.
+PRIMARY_PROVIDER = (config.get("primary_provider")
+                    or ("both" if (config.get("chatgpt") or {}).get("enabled") else "claude")).lower()
+assert PRIMARY_PROVIDER in ["claude", "chatgpt", "both", "local"], "primary_provider must be claude, chatgpt, both or local"
+# decider (in "both"): who decides, guides, reviews and edits; the other one only suggests ideas
+# and takes over during an outage. claude (default) or chatgpt.
+DECIDER = str((config.get("routing") or {}).get("decider") or "claude").lower()
+assert DECIDER in ["claude", "chatgpt"], "routing.decider must be claude or chatgpt"
+LEAD = "chatgpt" if PRIMARY_PROVIDER == "chatgpt" or (PRIMARY_PROVIDER == "both" and DECIDER == "chatgpt") else "claude"
+OTHER = "claude" if LEAD == "chatgpt" else "chatgpt"  # the ideas source and outage fallback in "both"
+
+def chatgpt_enabled():
+    return PRIMARY_PROVIDER in ["chatgpt", "both"]
+
+def claude_enabled():
+    return PRIMARY_PROVIDER in ["claude", "both"]
+
+def backend_enabled(backend):
+    return {"claude": claude_enabled(), "chatgpt": chatgpt_enabled()}.get(backend, True)
+
+def is_backend_available(backend):
+    return time.time() >= _backend_down_until[backend]
+
+def mark_backend_down(backend, reason, retry_at=None):
+    cooldown = config["routing"].get("cooldown_seconds", BACKEND_COOLDOWN_SECONDS)
+    if backend == "claude" and BUDGET is not None:
+        BUDGET.on_limit_hit(retry_at)
+    # A Claude Pro usage limit says when it resets; wait until then instead of the cooldown.
+    _backend_down_until[backend] = retry_at if retry_at and retry_at > time.time() else time.time() + cooldown
+    logger.warning(f"{backend} backend unavailable ({reason}); using the other backend for a while.")
+
+def choose_backends(stage, data):
+    routing = config["routing"]
+    mode = routing.get("mode", "auto")
+    if PRIMARY_PROVIDER == "local":
+        return ["local"]
+    if mode in ["claude", "chatgpt", "local"]:
+        return [mode]
+    stages = {**DEFAULT_STAGE_BACKENDS, **(routing.get("stages") or {})}
+    # local_first: the local model takes every stage except lead_stages, which turn a request into
+    # actions on the PC or in apps (e.g. deleting files) and so stay with the leading model.
+    lead_stages = routing.get("lead_stages", ["app_command", "pc_command"])
+    if routing_style() == "local_first" and stage not in lead_stages:
+        preferred = "local"
+    else:
+        preferred = stages.get(stage, "claude")
+    if preferred == "claude" or (preferred == "chatgpt" and not chatgpt_enabled()):
+        preferred = LEAD if preferred == "claude" else "local"  # "claude" in the stages means the leading model
+    max_claude_tokens = routing.get("max_claude_input_tokens", 0)
+    if preferred == "claude" and max_claude_tokens:
+        prompt_tokens = count_tokens(LLM_encoding, "".join(m["content"] for m in data["messages"]))
+        if prompt_tokens > max_claude_tokens:
+            logger.info(f"stage {stage}: {prompt_tokens} tokens is over max_claude_input_tokens, using the local model")
+            preferred = "local"
+    # Fallback order after the preferred backend, e.g. [claude, chatgpt, local]: when Claude's
+    # budget is used up, ChatGPT takes the work before the local model does.
+    fallback = routing.get("fallback_order") or [LEAD, OTHER, "local"]
+    if preferred == "chatgpt" and LEAD == "claude":
+        fallback = ["local", "claude"]  # a simple stage for the ChatGPT helper: the local model backs it up, not Claude
+    order = [preferred] + [b for b in fallback if b != preferred]
+    order = [b for b in order if backend_enabled(b)]
+    # Skip a backend that failed recently (offline, no credentials, usage limit, local
+    # server stopped), unless all did.
+    available = [b for b in order if is_backend_available(b)]
+    return available or order
+
+def send_chatgpt_request(data):
+    """ChatGPT through the Codex CLI with a ChatGPT plan login (chatgpt_backend.py)."""
+    import chatgpt_backend
+    system_parts = [m["content"] for m in data["messages"] if m["role"] == "system"]
+    messages = [m for m in data["messages"] if m["role"] != "system"]
+    try:
+        return chatgpt_backend.complete("\n\n".join(system_parts), messages, config.get("chatgpt") or {})
+    except chatgpt_backend.ChatGPTError as e:
+        error = {"error": {"message": str(e)}, "unavailable": e.unavailable}
+        if e.unavailable and "usage limit" not in str(e) and "not installed" not in str(e):
+            # The plan or login refuses the Codex CLI (e.g. a plan without it): do not retry for a day.
+            error["retry_at"] = time.time() + 24 * 3600
+        return error
+
+def send_local_request(data):
+    local_config = config["local"]
+    data = {k: v for k, v in data.items() if k != "logit_bias"}
+    data["model"] = local_config.get("model") or LLM
+    if str(data["model"]).startswith("qwen3") and isinstance(data["messages"][-1].get("content"), str):
+        # qwen3 thinks before answering by default; /no_think makes routine answers fast
+        data["messages"] = data["messages"][:-1] + [dict(data["messages"][-1], content=data["messages"][-1]["content"] + " /no_think")]
+    endpoint = f"{local_config['endpoint'].rstrip('/')}/v1/chat/completions"
+    header = {"Authorization": f"Bearer {local_config['api_key']}"} if local_config.get("api_key") else None
+    try:
+        response = requests.post(endpoint, json=data, headers=header, proxies=PROXY, timeout=local_config.get("timeout", 300))
+        body = response.json()
+    except (requests.RequestException, ValueError) as e:
+        return {"error": {"message": f"Cannot reach the local model at {endpoint}: {e}"}, "unavailable": True}
+    if "error" in body:
+        return body
+    logger.debug(response.text.strip())
+    # Reasoning models (e.g. qwen3) may put their thinking in <think> tags: keep only the answer.
+    return re.sub(r"<think>.*?</think>", "", body["choices"][0]["message"]["content"], flags=re.DOTALL).strip()
+
+def strip_fence(text):
+    fence = re.match(r"^```[a-zA-Z]*\s*(.*?)\s*```$", text.strip(), re.DOTALL)
+    return fence.group(1).strip() if fence else text.strip()
+
+def local_self_check(stage, data, answer):
+    """Checks that need no other model: the task plan must be valid JSON; one retry to fix it."""
+    if stage != "parse_task":
+        return answer
+    try:
+        json.loads(strip_fence(answer))
+        return answer
+    except ValueError:
+        pass
+    logger.info("stage parse_task: the local plan is not valid JSON, asking the local model to fix it")
+    retry = dict(data)
+    retry["messages"] = list(data["messages"]) + [
+        {"role": "assistant", "content": answer},
+        {"role": "user", "content": "Your reply is not valid JSON. Reply with only the corrected JSON list of tasks "
+                                    "(or [] if there are none), in exactly the required format, nothing else."}]
+    fixed = send_local_request(retry)
+    if isinstance(fixed, str):
+        try:
+            json.loads(strip_fence(fixed))
+            return fixed
+        except ValueError:
+            pass
+    return answer
+
+# What ORION learns about the user's preferences and habits (user_profile.py, data/profile.json).
+from user_profile import ProfileStore
+from local_learning import last_user_text
+PROFILE = ProfileStore(config.get("profile"), logger)
+
+def profile_prompt(query=""):
+    try:
+        return PROFILE.prompt(query)
+    except Exception as e:
+        logger.warning(f"profile: {e}")
+        return ""
+
+LEARNING = LearningStore((config.get("routing") or {}).get("learning"), logger) if config.get("routing") else None
+# Weekly Claude budget (routing.budget), e.g. to stay inside a Claude Pro weekly limit.
+BUDGET = ClaudeBudget(config["routing"]["budget"], logger) if (config.get("routing") or {}).get("budget") else None
+
+REVIEW_INSTRUCTION = (
+    "Another assistant answered the request above. Its answer is below, between the markers.\n"
+    "<answer>\n{answer}\n</answer>\n"
+    "Check it against the request and the required output format. If it is correct and complete, "
+    "reply with exactly APPROVED and nothing else. Otherwise reply with only the corrected answer, "
+    "in exactly the format the request asks for, with no explanation."
+)
+
+LEAD_NAME = "ChatGPT" if LEAD == "chatgpt" else "Claude"
+UNVERIFIED_NOTE = {
+    "cs": f"\n\n(Tuto odpověď zatím nezkontroloval {LEAD_NAME}.)",
+    "en": f"\n\n(This answer has not been checked by {LEAD_NAME} yet.)",
+}.get(LANGUAGE, f"\n\n(This answer has not been checked by {LEAD_NAME} yet.)")
+
+def unverified(stage, answer):
+    """Mark a final answer Claude could not check, if the config asks for it."""
+    if (config["routing"].get("learning") or {}).get("mark_unverified") and stage in ["response_results", "chitchat"]:
+        return answer + UNVERIFIED_NOTE
+    return answer
+
+def choose_reviewer(backend, skip=(), stage=None):
+    """The leading model reviews; in "both" ChatGPT reviews only when Claude cannot."""
+    # Claude reviews and edits everything; ChatGPT only when Claude is unavailable (outage fallback).
+    order = [LEAD, OTHER] if PRIMARY_PROVIDER == "both" else [LEAD]
+    for reviewer in order:
+        if reviewer == backend or reviewer in skip or not backend_enabled(reviewer) or not is_backend_available(reviewer):
+            continue
+        if reviewer == "claude" and BUDGET is not None and not BUDGET.allow("review"):
+            logger.info("Claude review budget for now is used up")
+            continue
+        return reviewer
+    return None
+
+def outage_mark(stage, reviewer, answer):
+    """In "both", a ChatGPT review is only the outage fallback: the answer still counts as unchecked by Claude."""
+    return unverified(stage, answer) if PRIMARY_PROVIDER == "both" and reviewer != LEAD else answer
+
+def review_local_answer(stage, data, answer, api_key, backend="local"):
+    """The leading model (Claude or ChatGPT) checks an answer of another model. Returns the answer to use."""
+    stats_key = stage if backend == "local" else f"{backend}:{stage}"
+    # Large requests are reviewed too: the budget decides whether Claude can afford it.
+    if PRIMARY_PROVIDER == "local" or not LEARNING.should_review(stats_key):
+        return answer
+    review = dict(data)
+    review["messages"] = list(data["messages"]) + [{"role": "user", "content": REVIEW_INSTRUCTION.format(answer=answer)}]
+    tried = []
+    while True:
+        reviewer = choose_reviewer(backend, skip=tried, stage=stage)
+        if reviewer is None:
+            return unverified(stage, answer)  # no review possible; keep the answer
+        tried.append(reviewer)
+        if reviewer == "claude":
+            verdict = send_anthropic_request(dict(review), api_key, pool="review")
+        else:
+            verdict = send_chatgpt_request(dict(review))
+        if not isinstance(verdict, dict):
+            break
+        retry_at = verdict.pop("retry_at", None)
+        if verdict.pop("unavailable", False):
+            mark_backend_down(reviewer, verdict["error"]["message"], retry_at)
+    if verdict.strip().strip(".").upper() == "APPROVED":
+        if reviewer == LEAD:  # the local model learns only from the leading model's checks
+            LEARNING.record_review(stats_key, approved=True)
+            LEARNING.save_example(stage, data["messages"], answer, f"{backend}_approved")
+        return outage_mark(stage, reviewer, answer)
+    logger.info(f"stage {stage}: {reviewer} corrected the {backend} answer")
+    if reviewer == LEAD:
+        LEARNING.record_review(stats_key, approved=False)
+        LEARNING.save_example(stage, data["messages"], verdict, f"{reviewer}_correction")
+    return outage_mark(stage, reviewer, verdict)
+
+# Local-first (routing.style: local_first): the local model does the main work on every stage.
+# Before a hard stage (routing.advise_stages) the leading model gives short guidance the local
+# model follows; afterwards it reviews and edits the local answer (review_local_answer).
+ADVICE_INSTRUCTION = (
+    "A smaller local model will do the request above, not you. Do not do it yourself. "
+    "Write it a briefing that hands over everything it needs to answer accurately and thoroughly: "
+    "the facts and knowledge it may lack, the relevant things you know about the user and from earlier "
+    "conversations, the approach and steps, the exact output format required, and the likely mistakes "
+    "to avoid. Make it as long as the task needs to transfer that information completely, and no longer: "
+    "no filler and no repetition of the request."
+)
+
+def routing_style():
+    return (config.get("routing") or {}).get("style", "local_first")
+
+IDEAS_INSTRUCTION = (
+    "Do not answer the request above. Suggest ideas for it instead: possible approaches, facts and "
+    "knowledge that matter, things worth checking or including, and alternatives. As much as is useful, "
+    "without filler."
+)
+IDEAS_NOTE = ("\n\nIdeas from another assistant (often useful but may contain mistakes). Check each one, "
+              "and build what is correct and helpful into your briefing; drop the rest:\n{ideas}")
+UNVETTED_NOTE = "Unchecked suggestions (the main assistant is unavailable; they may contain mistakes, use your own judgement):\n"
+
+def ask_advice(adviser, request, api_key):
+    """One call to Claude or ChatGPT; returns text or None (and marks an unavailable backend down)."""
+    if not backend_enabled(adviser) or not is_backend_available(adviser):
+        return None
+    if adviser == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
+        return None
+    reply = send_anthropic_request(dict(request), api_key) if adviser == "claude" else send_chatgpt_request(dict(request))
+    if isinstance(reply, str) and reply.strip():
+        return reply.strip()
+    if isinstance(reply, dict) and not reply.pop("refused", False):
+        retry_at = reply.pop("retry_at", None)
+        if reply.pop("unavailable", False):
+            mark_backend_down(adviser, reply["error"]["message"], retry_at)
+    return None
+
+def get_advice(stage, data, api_key):
+    """Guidance for the local model before a hard stage. In "both", ChatGPT first suggests ideas,
+    and Claude turns them into checked guidance; ChatGPT's ideas reach the local model directly
+    only when Claude is unavailable, and then marked as unchecked."""
+    advise_stages = (config.get("routing") or {}).get("advise_stages", ["parse_task", "response_results"])
+    if routing_style() != "local_first" or stage not in advise_stages or PRIMARY_PROVIDER == "local":
+        return None
+    ideas = None
+    if PRIMARY_PROVIDER == "both":
+        ideas = ask_advice(OTHER, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": IDEAS_INSTRUCTION}]), api_key)
+    instruction = ADVICE_INSTRUCTION + (IDEAS_NOTE.format(ideas=ideas) if ideas else "")
+    advice = ask_advice(LEAD, dict(data, messages=list(data["messages"]) + [{"role": "user", "content": instruction}]), api_key)
+    if advice:
+        logger.info(f"stage {stage}: {LEAD} gave the local model guidance" + (f" (with {OTHER}'s ideas)" if ideas else ""))
+        return advice
+    if ideas:
+        logger.info(f"stage {stage}: {LEAD} unavailable, passing {OTHER}'s ideas on as unchecked suggestions")
+        return UNVETTED_NOTE + ideas
+    return None
+
+def with_examples(stage, data):
+    """Worked examples from earlier answers and corrections of the leading model, shown to the
+    local model before the request (learning from examples, no training needed)."""
+    examples = LEARNING.similar_examples(stage, data["messages"]) if LEARNING is not None else []
+    if not examples:
+        return data
+    shots = []
+    for question, answer in examples:
+        shots += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+    logger.info(f"stage {stage}: showing the local model {len(examples)} earlier corrected example(s)")
+    return dict(data, messages=list(data["messages"][:-1]) + shots + [data["messages"][-1]])
+
+def with_advice(data, advice):
+    if not advice:
+        return dict(data)
+    # keep the briefing within the local model's context (about a quarter of it, ~3 characters a token)
+    limit = int(((config.get("local") or {}).get("context_length", 8192)) * 3 / 4)
+    if len(advice) > limit:
+        advice = advice[:limit] + " ..."
+    guided = dict(data)
+    note = {"role": "system", "content": "Guidance from a senior assistant for this request (follow it; do not mention it):\n" + advice}
+    guided["messages"] = list(data["messages"][:-1]) + [note, data["messages"][-1]]
+    return guided
+
+def route_request(data, api_key):
+    stage = data.pop("stage", "chitchat")
+    result = None
+    for backend in choose_backends(stage, data):
+        if not backend_enabled(backend):
+            continue
+        if backend == "claude" and BUDGET is not None and not BUDGET.allow("primary"):
+            logger.info(f"stage {stage}: Claude budget for now is used up, using the local model")
+            continue
+        if backend == "claude":
+            result = send_anthropic_request(dict(data), api_key)
+        elif backend == "chatgpt":
+            result = send_chatgpt_request(dict(data))
+        else:
+            result = send_local_request(with_advice(with_examples(stage, data), get_advice(stage, data, api_key)))
+        if not isinstance(result, dict):
+            logger.info(f"stage {stage} answered by {backend}")
+            if backend == LEAD:
+                LEARNING.save_example(stage, data["messages"], result, backend)
+            else:
+                if backend == "local":
+                    result = local_self_check(stage, data, result)
+                result = review_local_answer(stage, data, result, api_key, backend)
+            return result
+        if result.pop("refused", False):
+            return result
+        reason = result["error"]["message"] if isinstance(result.get("error"), dict) else str(result)
+        retry_at = result.pop("retry_at", None)
+        if result.pop("unavailable", False):
+            mark_backend_down(backend, reason, retry_at)
+        else:
+            logger.warning(f"stage {stage}: {backend} failed ({reason}), trying the other backend")
+    return result or {"error": {"message": "No backend could answer: the local model failed and the Claude budget for now is used up."}}
+
 def send_request(data):
     api_key = data.pop("api_key")
     api_type = data.pop("api_type")
     api_endpoint = data.pop("api_endpoint")
+    if api_type == "auto":
+        return route_request(data, api_key)
+    data.pop("stage", None)
+    if api_type == "local" and (config.get("local") or {}).get("model"):
+        data["model"] = config["local"]["model"]
+    if api_type == "anthropic":
+        return send_anthropic_request(data, api_key)
     if use_completion:
         data = convert_chat_to_completion(data)
     if api_type == "openai":
@@ -201,8 +709,14 @@ def send_request(data):
             "api-key": api_key,
             "Content-Type": "application/json"
         }
+    elif api_type == "local" and api_key:
+        HEADER = {
+            "Authorization": f"Bearer {api_key}"
+        }
     else:
         HEADER = None
+    if not USE_LOGIT_BIAS:
+        data.pop("logit_bias", None)
     response = requests.post(api_endpoint, json=data, headers=HEADER, proxies=PROXY)
     if "error" in response.json():
         return response.json()
@@ -242,7 +756,13 @@ def get_id_reason(choose_str):
     choose = {"id": id, "reason": reason}
     return id.strip(), reason.strip(), choose
 
+REQUEST_PROBLEMS = {}  # user input -> what went wrong while answering it (for learning from mistakes)
+
 def record_case(success, **args):
+    if not success and isinstance(args.get("input"), str):
+        problems = REQUEST_PROBLEMS.setdefault(args["input"], [])
+        if len(problems) < 5:
+            problems.append(str(args.get("reason", ""))[:300])
     if success:
         f = open("logs/log_success.jsonl", "a")
     else:
@@ -307,17 +827,20 @@ def unfold(tasks):
 def chitchat(messages, api_key, api_type, api_endpoint):
     data = {
         "model": LLM,
-        "messages": messages,
+        "messages": [{"role": "system", "content": LANGUAGE_INSTRUCTION + profile_prompt(last_user_text(messages))}] + [m for m in messages if m["role"] != "system"],
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "chitchat"
     }
     return send_request(data)
 
 def parse_task(context, input, api_key, api_type, api_endpoint):
     demos_or_presteps = parse_task_demos_or_presteps
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": parse_task_tprompt})
+    preferences = profile_prompt(input)
+    messages.insert(0, {"role": "system", "content": parse_task_tprompt + (
+        "\nUse the following only to fill in task arguments the user leaves open:" + preferences if preferences else "")})
 
     # cut chat logs
     start = 0
@@ -343,7 +866,8 @@ def parse_task(context, input, api_key, api_type, api_endpoint):
         "logit_bias": {item: config["logit_bias"]["parse_task"] for item in task_parsing_highlight_ids},
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "parse_task"
     }
     return send_request(data)
 
@@ -369,7 +893,8 @@ def choose_model(input, task, metas, api_key, api_type, api_endpoint):
         "logit_bias": {item: config["logit_bias"]["choose_model"] for item in choose_model_highlight_ids}, # 5
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "choose_model"
     }
     return send_request(data)
 
@@ -384,7 +909,7 @@ def response_results(input, results, api_key, api_type, api_endpoint):
         "processes": results
     })
     messages = json.loads(demos_or_presteps)
-    messages.insert(0, {"role": "system", "content": response_results_tprompt})
+    messages.insert(0, {"role": "system", "content": response_results_tprompt + profile_prompt(input)})
     messages.append({"role": "user", "content": prompt})
     logger.debug(messages)
     data = {
@@ -393,7 +918,8 @@ def response_results(input, results, api_key, api_type, api_endpoint):
         "temperature": 0,
         "api_key": api_key,
         "api_type": api_type,
-        "api_endpoint": api_endpoint
+        "api_endpoint": api_endpoint,
+        "stage": "response_results"
     }
     return send_request(data)
 
@@ -529,8 +1055,148 @@ def huggingface_model_inference(model_id, data, task):
             result = {"generated audio": f"/audios/{name}.{type}"}
     return result
 
+ONLINE_SETTINGS = config.get("online") or {}
+
+def image_block(path_or_url):
+    """A Claude image content block from a URL or a file under public/."""
+    if path_or_url.startswith("http"):
+        return {"type": "image", "source": {"type": "url", "url": path_or_url}}
+    with open(path_or_url, "rb") as f:
+        img_data = f.read()
+    media_types = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
+    image = Image.open(BytesIO(img_data))
+    if image.format not in media_types:
+        buffer = BytesIO()
+        image.convert("RGB").save(buffer, format="PNG")
+        img_data, media_type = buffer.getvalue(), "image/png"
+    else:
+        media_type = media_types[image.format]
+    return {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64.b64encode(img_data).decode("utf-8")}}
+
+CLAUDE_TASK_PROMPTS = {
+    "image-to-text": "Describe this image in one or two sentences. If it contains any text, also transcribe that text exactly.",
+    "visual-question-answering": "Answer this question about the image briefly: {text}",
+    "document-question-answering": "Answer this question about the document in the image briefly: {text}",
+    "image-classification": "Classify the main subject of this image. Reply with up to three labels, most likely first, one per line as `label: confidence` with confidence between 0 and 1.",
+    "question-answering": "Answer the question using only the context.\nContext: {context}\nQuestion: {text}",
+    "text-classification": "Classify this text (for example its sentiment or topic). Reply with the label and a confidence between 0 and 1.\nText: {text}",
+    "token-classification": "List the named entities in this text, one per line as `entity: type`.\nText: {text}",
+    "sentence-similarity": "Rate how similar these two sentences are in meaning, from 0 to 1. Reply with the number only.\n1: {text1}\n2: {text2}",
+}
+
+def claude_task_inference(task, data):
+    """Run an expert-model task on the leading model, Claude or ChatGPT (vision and text tasks)."""
+    use_claude = claude_enabled() and is_backend_available("claude") and (BUDGET is None or BUDGET.allow("primary"))
+    if not use_claude and not chatgpt_enabled():
+        raise RuntimeError("Claude budget for now is used up" if claude_enabled() else "no online model is enabled (primary_provider)")
+    fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
+    content = []
+    if task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]:
+        content.append(image_block(data["image"]))
+    content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields) + " " + LANGUAGE_INSTRUCTION.replace("the user ", "")})
+    request = {"messages": [{"role": "user", "content": content}]}
+    answer = send_anthropic_request(request, API_KEY) if use_claude else send_chatgpt_request(request)
+    if isinstance(answer, dict):
+        raise RuntimeError(answer["error"]["message"])
+    if task == "image-classification":
+        return {"predicted": answer}
+    return {"generated text": answer}
+
+def local_task_inference(task, data):
+    """Run an expert-model task on the local LLM (text tasks) or local vision model (image tasks), no subscription needed."""
+    local_config = config.get("local") or {}
+    vision = task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]
+    model = local_config.get("vision_model") if vision else local_config.get("model")
+    if not model:
+        raise RuntimeError("no local vision model is set (local.vision_model)" if vision else "no local model is set")
+    fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
+    content = []
+    if vision:
+        block = image_block(data["image"])
+        if block["source"]["type"] == "url":  # the local server may not fetch URLs: send the bytes
+            fetched = requests.get(block["source"]["url"], timeout=30)
+            media_type = fetched.headers.get("content-type", "image/jpeg").split(";")[0]
+            url = f"data:{media_type};base64,{base64.b64encode(fetched.content).decode('utf-8')}"
+        else:
+            url = f"data:{block['source']['media_type']};base64,{block['source']['data']}"
+        content.append({"type": "image_url", "image_url": {"url": url}})
+    content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields) + " " + LANGUAGE_INSTRUCTION.replace("the user ", "")})
+    request = {"messages": [{"role": "user", "content": content}]}
+    if vision:
+        request["model"] = model
+    answer = send_local_request(request) if not vision else send_local_vision_request(request)
+    if isinstance(answer, dict):
+        raise RuntimeError(answer["error"]["message"])
+    if task == "image-classification":
+        return {"predicted": answer}
+    return {"generated text": answer}
+
+def send_local_vision_request(request):
+    local_config = config["local"]
+    endpoint = f"{local_config['endpoint'].rstrip('/')}/v1/chat/completions"
+    try:
+        body = requests.post(endpoint, json=request, proxies=PROXY, timeout=local_config.get("timeout", 300)).json()
+    except (requests.RequestException, ValueError) as e:
+        return {"error": {"message": f"Cannot reach the local vision model: {e}"}}
+    if "error" in body:
+        return {"error": {"message": str(body["error"])}}
+    return re.sub(r"<think>.*?</think>", "", body["choices"][0]["message"]["content"], flags=re.DOTALL).strip()
+
+def online_model_inference(task, data):
+    """Run a task online when no local model can. See online_inference.py."""
+    if not ONLINE_SETTINGS.get("enabled"):
+        return None
+    errors = []
+    for service in online_inference.task_services(task, ONLINE_SETTINGS):
+        try:
+            if service == "claude" and task in CLAUDE_TASK_PROMPTS and PRIMARY_PROVIDER != "local":
+                result = claude_task_inference(task, data)
+            elif service == "local" and task in CLAUDE_TASK_PROMPTS:
+                result = local_task_inference(task, data)
+            elif service == "edge_tts" and task == "text-to-speech":
+                result = online_inference.edge_tts_speech(data["text"], ONLINE_SETTINGS.get("edge_tts") or {}, LANGUAGE)
+            elif service == "huggingface" and ONLINE_SETTINGS.get("allow_paid"):
+                token = config["huggingface"].get("token") or os.getenv("HUGGINGFACE_ACCESS_TOKEN")
+                result = online_inference.huggingface_inference(task, data, ONLINE_SETTINGS, token, logger)
+            else:
+                continue
+            logger.info(f"task {task} ran online on {service}")
+            return {"service": service, "result": result}
+        except Exception as e:
+            logger.warning(f"online {service} failed for {task}: {e}")
+            errors.append(f"{service}: {e}")
+    if errors:
+        return {"service": None, "result": {"error": "online services failed: " + "; ".join(errors)}}
+    return None
+
+def run_online(input, command, results, id, reason):
+    """Try the task online; record and return True/False, or None if no online service fits."""
+    online = online_model_inference(command["task"], command["args"])
+    if online is None:
+        return None
+    choose = {"id": f"online:{online['service']}", "reason": reason}
+    results[id] = collect_result(command, choose, online["result"])
+    if "error" in online["result"]:
+        record_case(success=False, **{"input": input, "task": command, "reason": online["result"]["error"], "op": "message"})
+        return False
+    return True
+
+def free_vram_for_expert_models():
+    """On a GPU with little VRAM (e.g. 8 GB), the local LLM and an expert model such as
+    Stable Diffusion do not fit at the same time. Ask Ollama to unload the LLM before an
+    expert model runs; Ollama loads it again on the next LLM request."""
+    local_config = config.get("local") or {}
+    if not local_config.get("free_vram_for_experts") or API_TYPE not in ["auto", "local"]:
+        return
+    try:
+        requests.post(f"{local_config['endpoint'].rstrip('/')}/api/generate",
+                      json={"model": local_config.get("model") or LLM, "keep_alive": 0}, timeout=10)
+    except requests.RequestException as e:
+        logger.debug(f"could not unload the local LLM: {e}")
+
 def local_model_inference(model_id, data, task):
     task_url = f"{Model_Server}/models/{model_id}"
+    free_vram_for_expert_models()
     
     # contronlet
     if model_id.startswith("lllyasviel/sd-controlnet-"):
@@ -642,7 +1308,7 @@ def model_inference(model_id, data, hosted_on, task):
         logger.debug("Local Server Status: " + str(r.json()))
         if r.status_code == 200 and "loaded" in r.json() and r.json()["loaded"]:
             hosted_on = "local"
-        else:
+        elif inference_mode != "local":
             huggingfaceStatusUrl = f"https://api-inference.huggingface.co/status/{model_id}"
             r = requests.get(huggingfaceStatusUrl, headers=HUGGINGFACE_HEADERS, proxies=PROXY)
             logger.debug("Huggingface Status: " + str(r.json()))
@@ -662,11 +1328,15 @@ def model_inference(model_id, data, hosted_on, task):
 
 def get_model_status(model_id, url, headers, queue = None):
     endpoint_type = "huggingface" if "huggingface" in url else "local"
-    if "huggingface" in url:
-        r = requests.get(url, headers=headers, proxies=PROXY)
-    else:
-        r = requests.get(url)
-    if r.status_code == 200 and "loaded" in r.json() and r.json()["loaded"]:
+    try:
+        if "huggingface" in url:
+            r = requests.get(url, headers=headers, proxies=PROXY, timeout=10)
+        else:
+            r = requests.get(url, timeout=10)
+        loaded = r.status_code == 200 and "loaded" in r.json() and r.json()["loaded"]
+    except (requests.RequestException, ValueError):
+        loaded = False  # unreachable endpoint; without this the caller waits forever
+    if loaded:
         if queue:
             queue.put((model_id, True, endpoint_type))
         return True
@@ -825,6 +1495,9 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
         return True
     else:
         if task not in MODELS_MAP:
+            online_done = run_online(input, command, results, id, "No local model for this task, so it ran online.")
+            if online_done is not None:
+                return online_done
             logger.warning(f"no available models on {task} task.")
             record_case(success=False, **{"input": input, "task": command, "reason": f"task not support: {command['task']}", "op":"message"})
             inference_result = {"error": f"{command['task']} not found in available tasks."}
@@ -837,6 +1510,9 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
         logger.debug(f"avaliable models on {command['task']}: {all_avaliable_models}")
 
         if len(all_avaliable_model_ids) == 0:
+            online_done = run_online(input, command, results, id, "No local model is loaded for this task, so it ran online.")
+            if online_done is not None:
+                return online_done
             logger.warning(f"no available models on {command['task']}")
             record_case(success=False, **{"input": input, "task": command, "reason": f"no available models: {command['task']}", "op":"message"})
             inference_result = {"error": f"no available models on {command['task']} task."}
@@ -880,6 +1556,9 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
     inference_result = model_inference(best_model_id, args, hosted_on, command['task'])
 
     if "error" in inference_result:
+        online_done = run_online(input, command, results, id, f"The local model {best_model_id} failed, so the task ran online.")
+        if online_done is not None:
+            return online_done
         logger.warning(f"Inference error: {inference_result['error']}")
         record_case(success=False, **{"input": input, "task": command, "reason": f"inference error: {inference_result['error']}", "op":"message"})
         results[id] = collect_result(command, choose, inference_result)
@@ -888,7 +1567,43 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
     results[id] = collect_result(command, choose, inference_result)
     return True
 
+# The owner can send one request to the local model only by starting it with "lokálně:"
+# (or "lokalne:", "local:"), e.g. "lokálně: shrň tenhle soubor".
+LOCAL_PREFIX = re.compile(r"^\s*(lokálně|lokalne|local)\s*:\s*", re.IGNORECASE)
+
+def force_local(messages, api_type, api_endpoint):
+    content = messages[-1].get("content")
+    if not isinstance(content, str) or not LOCAL_PREFIX.match(content) or not (config.get("local") or {}).get("endpoint"):
+        return messages, api_type, api_endpoint
+    messages = messages[:-1] + [dict(messages[-1], content=LOCAL_PREFIX.sub("", content, count=1))]
+    logger.info("the owner asked for the local model for this request")
+    return messages, "local", f"{config['local']['endpoint'].rstrip('/')}/v1/chat/completions"
+
+def learn_from_conversation(question, answer, previous="", problems=()):
+    """The local model picks out preferences and habits in the background (no subscription usage)."""
+    def ask_local(prompt):
+        if not config.get("local") or not is_backend_available("local"):
+            return None  # the conversation is still remembered; only the extraction is skipped
+        reply = send_local_request({"messages": [{"role": "user", "content": prompt}], "temperature": 0})
+        return reply if isinstance(reply, str) else None
+    PROFILE.learn(question, answer, ask_local, previous=previous, problems=problems)
+
 def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
+    try:
+        result = _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning, return_results)
+    except Exception as e:  # a crash is a mistake to learn from too
+        REQUEST_PROBLEMS.setdefault(messages[-1].get("content"), []).append(f"crash: {e}")
+        result = {"message": f"Error: {e}"}
+        logger.exception("chat failed")
+    content = messages[-1].get("content")
+    problems = REQUEST_PROBLEMS.pop(content, []) if isinstance(content, str) else []
+    if not return_planning and not return_results and isinstance(result, dict) and isinstance(content, str):
+        previous = next((m.get("content") for m in reversed(messages[:-1]) if m.get("role") == "assistant"), "")
+        learn_from_conversation(LOCAL_PREFIX.sub("", content, count=1), result.get("message", ""), previous, problems)
+    return result
+
+def _chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning = False, return_results = False):
+    messages, api_type, api_endpoint = force_local(messages, api_type, api_endpoint)
     start = time.time()
     context = messages[:-1]
     input = messages[-1]["content"]
@@ -902,6 +1617,10 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
         return {"message": task_str["error"]["message"]}
 
     task_str = task_str.strip()
+    # Chat models such as Claude may wrap the JSON in a ```json code fence.
+    fence = re.match(r"^```[a-zA-Z]*\s*(.*?)\s*```$", task_str, re.DOTALL)
+    if fence:
+        task_str = fence.group(1).strip()
     logger.info(task_str)
 
     try:
@@ -1000,14 +1719,14 @@ def test():
 
 def cli():
     messages = []
-    print("Welcome to Jarvis! A collaborative system that consists of an LLM as the controller and numerous expert models as collaborative executors. Jarvis can plan tasks, schedule Hugging Face models, generate friendly responses based on your requests, and help you with many things. Please enter your request (`exit` to exit).")
+    print(f"Welcome to {ASSISTANT_NAME}! A collaborative system that consists of an LLM as the controller and numerous expert models as collaborative executors. {ASSISTANT_NAME} can plan tasks, schedule Hugging Face models, generate friendly responses based on your requests, and help you with many things. Please enter your request (`exit` to exit).")
     while True:
         message = input("[ User ]: ")
         if message == "exit":
             break
         messages.append({"role": "user", "content": message})
         answer = chat_huggingface(messages, API_KEY, API_TYPE, API_ENDPOINT, return_planning=False, return_results=False)
-        print("[ Jarvis ]: ", answer["message"])
+        print(f"[ {ASSISTANT_NAME} ]: ", answer["message"])
         messages.append({"role": "assistant", "content": answer["message"]})
 
 

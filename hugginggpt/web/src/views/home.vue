@@ -6,7 +6,7 @@ import { hugginggpt } from "@/api/hugginggpt";
 import { chatgpt } from "@/api/chatgpt";
 import Loading from "@/components/Loading.vue";
 import promptCollection from "@/prompt";
-import { HUGGINGGPT_BASE_URL } from "@/config";
+import { HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY, TEXTS, ASSISTANT_NAME } from "@/config";
 
 let isChatgpt = ref(false);
 let isTalking = ref(false);
@@ -14,7 +14,7 @@ let isConfig = ref<boolean>(true);
 let title = ref<string>();
 let mode = ref<string>("default");
 
-title.value = isChatgpt.value? "ChatGPT": "HuggingGPT";
+title.value = isChatgpt.value? "ChatGPT": ASSISTANT_NAME;
 
 isConfig.value = (isChatgpt.value)? true : false
 
@@ -22,12 +22,13 @@ const chatListDom = ref<HTMLDivElement>();
 // const pdf = ref<HTMLDivElement>();
 let messageContent = ref("");
 
-const roleAliasChatHuggingGPT = { user: "Human", assistant: "HuggingGPT", system: "System" };
+const roleAliasChatHuggingGPT = { user: "Human", assistant: ASSISTANT_NAME, system: "System" };
 const roleAliasChatGPT = { user: "Human", assistant: "ChatGPT", system: "System" };
 const roleAlias = ref(isChatgpt.value? roleAliasChatGPT: roleAliasChatHuggingGPT);
 const messageList = ref<ChatMessage[]>(isChatgpt.value? promptCollection["chatgpt"][mode.value]: promptCollection["hugginggpt"][mode.value]);
 
 onMounted(() => {
+  document.title = ASSISTANT_NAME;
   const apiKey = loadConfig();
   if (apiKey) {
     // switchConfigStatus(); //close
@@ -236,19 +237,19 @@ const switchChatGPT = () => {
     title.value = "ChatGPT"
     roleAlias.value = roleAliasChatGPT
     const apiKey = loadConfig();
-    if (!apiKey) {
+    if (!apiKey && CHAT_GPT_NEEDS_KEY) {
       isConfig.value = true;
     }
   } else {
     isConfig.value = false;
-    title.value = "HuggingGPT"
+    title.value = ASSISTANT_NAME
     roleAlias.value = roleAliasChatHuggingGPT
   }
 };
 
 function saveConfig(apiKey: string) {
-  if (apiKey.slice(0, 3) !== "sk-" || apiKey.length !== 51) {
-    alert("Illegal API Key");
+  if (CHAT_GPT_NEEDS_KEY && (apiKey.slice(0, 3) !== "sk-" || apiKey.length !== 51)) {
+    alert(TEXTS.illegalKey);
     return false;
   }
   localStorage.setItem("apiKey", apiKey);
@@ -375,7 +376,7 @@ watch(messageListMM, () => nextTick(() => {
           style="resize:none"
           class="input"
           type="text"
-          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : 'Input your message'"
+          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : TEXTS.inputPlaceholder"
           v-model="messageContent"
           @keydown.enter.prevent="isTalking || sendOrSave()"
         >
@@ -383,7 +384,7 @@ watch(messageListMM, () => nextTick(() => {
         <!-- <input
           class="input"
           type="text"
-          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : 'Input your message'"
+          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : TEXTS.inputPlaceholder"
           v-model="messageContent"
           @keydown.enter="isTalking || sendOrSave()"
         /> -->

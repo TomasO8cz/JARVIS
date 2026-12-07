@@ -336,7 +336,7 @@ class MailTests(unittest.TestCase):
 
 class MusicTests(unittest.TestCase):
     def test_quick(self):
-        for text, action in {"další": "next", "Jarvisi, další písnička!": "next", "pauza": "pause", "pokračuj": "play",
+        for text, action in {"další": "next", "ORIONe, další písnička!": "next", "pauza": "pause", "pokračuj": "play",
                              "hlasitěji prosím": "volume_up", "ztlum": "volume_down", "předchozí skladba": "previous"}.items():
             self.assertEqual(music.quick_action(text), action, text)
         for text in ["pusť Queen", "další schůzka v kalendáři", "co hraje"]:
@@ -616,7 +616,7 @@ class OfficeTests(unittest.TestCase):
         files = office_docs.OfficeFiles({"microsoft": {"client_id": "x"}})
         with mock.patch("apps.ms_auth.graph", return_value={"name": "A.docx", "webUrl": "https://x/A"}) as graph:
             where, link = files.save_new(files.where(None), "A.docx", b"data")
-        self.assertEqual(graph.call_args.args[2], "/me/drive/root:/Jarvis/A.docx:/content")
+        self.assertEqual(graph.call_args.args[2], "/me/drive/root:/ORION/A.docx:/content")
         self.assertEqual(graph.call_args.kwargs["params"], {"@microsoft.graph.conflictBehavior": "rename"})
         self.assertEqual(link, "https://x/A")
         conflict = mock.Mock(status_code=412)
@@ -663,7 +663,7 @@ class EnglishTests(unittest.TestCase):
 
     def test_music_in_english(self):
         for text, action in {"next song": "next", "skip this song": "next", "pause it": "pause", "turn it up": "volume_up",
-                             "Jarvis, play please": "play", "go back": "previous"}.items():
+                             "ORION, play please": "play", "go back": "previous"}.items():
             self.assertEqual(music.quick_action(text), action, text)
         m = music.Music({}, LOG)
         with mock.patch("apps.music.media_session", return_value=None), mock.patch("apps.music.press_media_key"):
@@ -713,7 +713,7 @@ class HubTests(unittest.TestCase):
             self.assertEqual(music.quick_action("Friday, další"), "next")
             self.assertIsNone(music.quick_action("Jarvisi, další"))
         finally:
-            apps.common.set_assistant_name("Jarvis")
+            apps.common.set_assistant_name("ORION")
 
     def test_quick_music(self):
         hub = apps.AppHub({"data_dir": tempfile.mkdtemp()}, LOG)

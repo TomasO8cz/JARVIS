@@ -22,7 +22,7 @@ from apps.common import AppError, now, set_language, tr
 def load(path):
     with open(path, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    settings = {"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "Jarvis",
+    settings = {"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "ORION",
                 **(config.get("apps") or {})}
     settings.setdefault("data_dir", "data/apps")
     set_language(settings["language"])

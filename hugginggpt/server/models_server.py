@@ -4,7 +4,7 @@ import random
 import uuid
 import numpy as np
 from transformers import pipeline
-from diffusers import DiffusionPipeline, StableDiffusionControlNetPipeline, ControlNetModel, UniPCMultistepScheduler
+from diffusers import DiffusionPipeline, StableDiffusionPipeline, StableDiffusionControlNetPipeline, ControlNetModel, UniPCMultistepScheduler
 from diffusers.utils import load_image
 from diffusers import DiffusionPipeline, DPMSolverMultistepScheduler
 from diffusers.utils import export_to_video
@@ -336,6 +336,13 @@ def load_pipes(local_deployment):
                 "model": controlnetpipe,
                 "device": device
             }    
+        }
+    if local_deployment in ["standard", "minimal"] and "runwayml/stable-diffusion-v1-5" not in other_pipes:
+        # Text-to-image without loading Stable Diffusion a second time: reuse the fp16
+        # weights the ControlNet pipeline has already loaded.
+        other_pipes["runwayml/stable-diffusion-v1-5"] = {
+            "model": StableDiffusionPipeline(**{k: v for k, v in controlnetpipe.components.items() if k != "controlnet"}),
+            "device": device
         }
     pipes = {**standard_pipes, **other_pipes, **controlnet_sd_pipes}
     return pipes

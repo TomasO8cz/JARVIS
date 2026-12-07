@@ -123,6 +123,8 @@ Tune it in the `anthropic`, `local` and `routing` sections of `configs/config.de
 
 For a PC with 16 GB RAM and an 8 GB GPU (e.g. RTX 4060), use `configs/config.pc.yaml`: `local_deployment: standard`, fewer candidate models, and the local LLM is unloaded from the GPU before an expert model runs. The comments at its top list the Ollama settings to use.
 
+**Online fallbacks** (`online` in `configs/config.pc.yaml`): a task with no local model, or whose local model fails, runs online. Claude handles images, OCR, documents and text tasks; Edge TTS (free, no key) handles speech; Hugging Face Inference Providers handle the rest (text-to-image, ASR, segmentation, ...) with the HuggingFace token, which needs Inference Providers credit on the account. Text-to-video is paid per video and off until enabled in `online.tasks`. On `local_deployment: standard`, text-to-image also runs locally by reusing the Stable Diffusion weights the ControlNet pipeline already loads.
+
 For a fully offline setup with no cloud calls at all, use `configs/config.local.yaml` (local model only, `inference_mode: local`, no HuggingFace token needed).
 
 The web client reads `VITE_HUGGINGGPT_BASE_URL`, `VITE_CHAT_GPT_URL` and `VITE_CHAT_GPT_LLM` from `web/.env.local`; its direct chat mode defaults to the local Ollama server.

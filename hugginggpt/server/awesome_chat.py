@@ -24,8 +24,11 @@ import waitress
 from flask_cors import CORS, cross_origin
 from local_learning import LearningStore
 from get_token_ids import get_token_ids_for_task_parsing, get_token_ids_for_choose_model, count_tokens, get_max_context_length, is_openai_model, set_default_max_context_length
-from huggingface_hub.inference_api import InferenceApi
-from huggingface_hub.inference_api import ALL_TASKS
+try:  # removed in huggingface_hub 1.0; only the old serverless API path uses it
+    from huggingface_hub.inference_api import InferenceApi
+except ImportError:
+    InferenceApi = None
+import online_inference
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", type=str, default="configs/config.default.yaml")
@@ -741,6 +744,86 @@ def huggingface_model_inference(model_id, data, task):
             result = {"generated audio": f"/audios/{name}.{type}"}
     return result
 
+ONLINE_SETTINGS = config.get("online") or {}
+
+def image_block(path_or_url):
+    """A Claude image content block from a URL or a file under public/."""
+    if path_or_url.startswith("http"):
+        return {"type": "image", "source": {"type": "url", "url": path_or_url}}
+    with open(path_or_url, "rb") as f:
+        img_data = f.read()
+    media_types = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
+    image = Image.open(BytesIO(img_data))
+    if image.format not in media_types:
+        buffer = BytesIO()
+        image.convert("RGB").save(buffer, format="PNG")
+        img_data, media_type = buffer.getvalue(), "image/png"
+    else:
+        media_type = media_types[image.format]
+    return {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64.b64encode(img_data).decode("utf-8")}}
+
+CLAUDE_TASK_PROMPTS = {
+    "image-to-text": "Describe this image in one or two sentences. If it contains any text, also transcribe that text exactly.",
+    "visual-question-answering": "Answer this question about the image briefly: {text}",
+    "document-question-answering": "Answer this question about the document in the image briefly: {text}",
+    "image-classification": "Classify the main subject of this image. Reply with up to three labels, most likely first, one per line as `label: confidence` with confidence between 0 and 1.",
+    "question-answering": "Answer the question using only the context.\nContext: {context}\nQuestion: {text}",
+    "text-classification": "Classify this text (for example its sentiment or topic). Reply with the label and a confidence between 0 and 1.\nText: {text}",
+    "token-classification": "List the named entities in this text, one per line as `entity: type`.\nText: {text}",
+    "sentence-similarity": "Rate how similar these two sentences are in meaning, from 0 to 1. Reply with the number only.\n1: {text1}\n2: {text2}",
+}
+
+def claude_task_inference(task, data):
+    """Run an expert-model task on Claude (vision and text tasks)."""
+    fields = {"text": data.get("text", ""), "context": data.get("context", ""), "text1": data.get("text1", data.get("text", "")), "text2": data.get("text2", "")}
+    content = []
+    if task in ["image-to-text", "visual-question-answering", "document-question-answering", "image-classification"]:
+        content.append(image_block(data["image"]))
+    content.append({"type": "text", "text": CLAUDE_TASK_PROMPTS[task].format(**fields)})
+    answer = send_anthropic_request({"messages": [{"role": "user", "content": content}]}, API_KEY)
+    if isinstance(answer, dict):
+        raise RuntimeError(answer["error"]["message"])
+    if task == "image-classification":
+        return {"predicted": answer}
+    return {"generated text": answer}
+
+def online_model_inference(task, data):
+    """Run a task online when no local model can. See online_inference.py."""
+    if not ONLINE_SETTINGS.get("enabled"):
+        return None
+    errors = []
+    for service in online_inference.task_services(task, ONLINE_SETTINGS):
+        try:
+            if service == "claude" and task in CLAUDE_TASK_PROMPTS and "anthropic" in config:
+                result = claude_task_inference(task, data)
+            elif service == "edge_tts" and task == "text-to-speech":
+                result = online_inference.edge_tts_speech(data["text"], ONLINE_SETTINGS.get("edge_tts") or {})
+            elif service == "huggingface":
+                token = config["huggingface"].get("token") or os.getenv("HUGGINGFACE_ACCESS_TOKEN")
+                result = online_inference.huggingface_inference(task, data, ONLINE_SETTINGS, token, logger)
+            else:
+                continue
+            logger.info(f"task {task} ran online on {service}")
+            return {"service": service, "result": result}
+        except Exception as e:
+            logger.warning(f"online {service} failed for {task}: {e}")
+            errors.append(f"{service}: {e}")
+    if errors:
+        return {"service": None, "result": {"error": "online services failed: " + "; ".join(errors)}}
+    return None
+
+def run_online(input, command, results, id, reason):
+    """Try the task online; record and return True/False, or None if no online service fits."""
+    online = online_model_inference(command["task"], command["args"])
+    if online is None:
+        return None
+    choose = {"id": f"online:{online['service']}", "reason": reason}
+    results[id] = collect_result(command, choose, online["result"])
+    if "error" in online["result"]:
+        record_case(success=False, **{"input": input, "task": command, "reason": online["result"]["error"], "op": "message"})
+        return False
+    return True
+
 def free_vram_for_expert_models():
     """On a GPU with little VRAM (e.g. 8 GB), the local LLM and an expert model such as
     Stable Diffusion do not fit at the same time. Ask Ollama to unload the LLM before an
@@ -888,11 +971,15 @@ def model_inference(model_id, data, hosted_on, task):
 
 def get_model_status(model_id, url, headers, queue = None):
     endpoint_type = "huggingface" if "huggingface" in url else "local"
-    if "huggingface" in url:
-        r = requests.get(url, headers=headers, proxies=PROXY)
-    else:
-        r = requests.get(url)
-    if r.status_code == 200 and "loaded" in r.json() and r.json()["loaded"]:
+    try:
+        if "huggingface" in url:
+            r = requests.get(url, headers=headers, proxies=PROXY, timeout=10)
+        else:
+            r = requests.get(url, timeout=10)
+        loaded = r.status_code == 200 and "loaded" in r.json() and r.json()["loaded"]
+    except (requests.RequestException, ValueError):
+        loaded = False  # unreachable endpoint; without this the caller waits forever
+    if loaded:
         if queue:
             queue.put((model_id, True, endpoint_type))
         return True
@@ -1051,6 +1138,9 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
         return True
     else:
         if task not in MODELS_MAP:
+            online_done = run_online(input, command, results, id, "No local model for this task, so it ran online.")
+            if online_done is not None:
+                return online_done
             logger.warning(f"no available models on {task} task.")
             record_case(success=False, **{"input": input, "task": command, "reason": f"task not support: {command['task']}", "op":"message"})
             inference_result = {"error": f"{command['task']} not found in available tasks."}
@@ -1063,6 +1153,9 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
         logger.debug(f"avaliable models on {command['task']}: {all_avaliable_models}")
 
         if len(all_avaliable_model_ids) == 0:
+            online_done = run_online(input, command, results, id, "No local model is loaded for this task, so it ran online.")
+            if online_done is not None:
+                return online_done
             logger.warning(f"no available models on {command['task']}")
             record_case(success=False, **{"input": input, "task": command, "reason": f"no available models: {command['task']}", "op":"message"})
             inference_result = {"error": f"no available models on {command['task']} task."}
@@ -1106,6 +1199,9 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
     inference_result = model_inference(best_model_id, args, hosted_on, command['task'])
 
     if "error" in inference_result:
+        online_done = run_online(input, command, results, id, f"The local model {best_model_id} failed, so the task ran online.")
+        if online_done is not None:
+            return online_done
         logger.warning(f"Inference error: {inference_result['error']}")
         record_case(success=False, **{"input": input, "task": command, "reason": f"inference error: {inference_result['error']}", "op":"message"})
         results[id] = collect_result(command, choose, inference_result)

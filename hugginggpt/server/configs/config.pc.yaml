@@ -11,6 +11,8 @@
 #     OLLAMA_FLASH_ATTENTION=1     less VRAM for the context
 #     OLLAMA_KV_CACHE_TYPE=q8_0    halves the VRAM of the context cache
 #     OLLAMA_MAX_LOADED_MODELS=1   never keep two LLMs on the GPU
+# - Online fallbacks (`online`): every task without a local model here (the big models
+#   of `local_deployment: full`) runs online instead, as long as the PC is connected.
 # - The fewer candidate models (`num_candidate_models: 3`) keep the model selection
 #   prompt short enough for the local model's 8k context.
 anthropic:
@@ -46,13 +48,28 @@ routing: # Claude plans and answers, the local model does the repetitive and tok
 #   deployment_name: REPLACE_WITH_YOUR_DEPLOYMENT_NAME_HERE
 #   api_version: "2022-12-01"
 huggingface:
-  token: REPLACE_WITH_YOUR_HUGGINGFACE_TOKEN_HERE # required: huggingface token @ https://huggingface.co/settings/tokens
+  token: REPLACE_WITH_YOUR_HUGGINGFACE_TOKEN_HERE # for online Hugging Face models; needs Inference Providers credit @ https://huggingface.co/settings/billing
+online: # run tasks without a local model online
+  enabled: true
+  # Services per task, tried in order: claude (images, OCR, documents, text tasks; uses the
+  # Claude credentials above), edge_tts (free speech), huggingface (needs HF credit).
+  # Defaults are in online_inference.py; entries here replace them.
+  tasks:
+    text-to-speech: [edge_tts, huggingface]
+    # text-to-video: [huggingface] # paid per video; uncomment to enable
+  huggingface_provider: auto # order of providers: https://hf.co/settings/inference-providers
+  huggingface_models: # empty = Hugging Face's recommended model for the task
+    text-to-image: black-forest-labs/FLUX.1-schnell
+    text-to-video: Wan-AI/Wan2.2-TI2V-5B
+  edge_tts:
+    voice_cs: cs-CZ-VlastaNeural # used when the text has Czech letters
+    voice_default: en-US-EmmaMultilingualNeural
 dev: false
 debug: false
 log_file: logs/debug.log
 model: claude-opus-5-5 # used for token counting; the backends are set in `anthropic`, `local` and `routing`
 use_completion: false # Claude only supports chat
-inference_mode: hybrid # local, huggingface or hybrid, prefer hybrid
+inference_mode: local # expert models run locally; what is missing runs online (see `online`)
 local_deployment: standard # 16 GB RAM; full needs about 80 GB
 device: cuda:0 # RTX 4060
 num_candidate_models: 3 # shorter prompts for the 8k local context

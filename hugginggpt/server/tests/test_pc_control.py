@@ -32,7 +32,7 @@ class FakeSystem:
     def __getattr__(self, name):  # any other call is just recorded
         def record(*a, **k):
             self.calls.append((name, a, k))
-            return (0, "ok") if name in ("run_command", "winget") else None
+            return (0, "ok") if name in ("run_command", "winget", "search_packages", "install_package", "uninstall_package") else None
         return record
 
     def get_volume(self): return self.volume, self.muted
@@ -376,7 +376,7 @@ class SystemTests(Base):
         text = self.run_plan(steps(("install_app", {"name": "VideoLAN.VLC"})))
         self.assertIn("nainstalovat VideoLAN.VLC", text)
         self.pc.quick(f"ano {code_of(text)}")
-        self.assertEqual(self.system.calls[-1][0], "winget")
+        self.assertEqual(self.system.calls[-1][0], "install_package")
 
     def test_read_only_level(self):
         pc = self.make(permission_level="read_only")

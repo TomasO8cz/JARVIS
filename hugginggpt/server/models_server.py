@@ -54,13 +54,18 @@ formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(messag
 handler.setFormatter(formatter)
 logger.addHandler(handler)
 
-config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
+from jarvis_platform.config import load_config
+from jarvis_platform.hardware import empty_cache, torch_device
+
+config = load_config(args.config)  # `base:` lets config.mac.yaml reuse config.pc.yaml
 
 # host = config["local_inference_endpoint"]["host"]
 port = config["local_inference_endpoint"]["port"]
 
 local_deployment = config["local_deployment"]
-device = config.get("device", "cuda:0") 
+# cuda:0 on NVIDIA, mps (Metal) on Apple Silicon, else cpu; "auto" picks, a missing CUDA falls back.
+device = torch_device(config.get("device", "auto"))
+logger.info(f"expert models run on {device}")
 
 PROXY = None
 if config["proxy"]:
@@ -611,11 +616,11 @@ def models(model_id):
     if "device" in pipes[model_id]:
         try:
             pipe.to("cpu")
-            torch.cuda.empty_cache()
+            empty_cache()
         except:
             pipe.device = torch.device("cpu")
             pipe.model.to("cpu")
-            torch.cuda.empty_cache()
+            empty_cache()
 
     pipes[model_id]["using"] = False
 

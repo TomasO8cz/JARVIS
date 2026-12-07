@@ -16,13 +16,14 @@ try:
 except ImportError:  # Python < 3.9
     from backports.zoneinfo import ZoneInfo  # type: ignore
 
+import jarvis_platform
 from apps.common import AppError, StateStore, ask_json, set_language, tr
 
 from . import commands
 from .game import GameList, GameWatcher, Optimizer, exe_key
 from .notify import CATEGORIES, DESTINATIONS, Ntfy
 from .schedule import CalendarTrigger, Schedule, fold
-from .system import WindowsSystem
+from .system import MacSystem, WindowsSystem
 
 DEFAULT_MODES = {
     "normal": {"notifications": {"default": "pc"}},
@@ -92,7 +93,7 @@ class ModeManager:
         self.logger = logger
         self.tz = ZoneInfo(self.s.get("timezone") or "Europe/Prague")
         self.now = now or (lambda: dt.datetime.now(self.tz))
-        self.system = system or WindowsSystem()
+        self.system = system or (MacSystem() if jarvis_platform.is_mac() else WindowsSystem())
         data_dir = self.s.get("data_dir") or "data/modes"
         self.state = StateStore(f"{data_dir}/state.json")
         self.modes = merged_modes(self.s.get("modes"))
@@ -196,6 +197,9 @@ class ModeManager:
                 self.logger.warning(f"game mode: could not undo: {problems}")
         self.current = new
         self.state.put("modes", "current", {"mode": new, "reason": reason, "at": self.now().isoformat()})
+        note = self._set_focus(new)
+        if note:
+            notes.append(note)
         if old:
             self._flush_held(old)
         if new == "game" and self.game_cfg.get("announce", True) and self.phone.configured:
@@ -204,6 +208,20 @@ class ModeManager:
                              tr(f"{what}. Oznámení teď chodí sem.", f"{what}. Notifications now come here.")
                              + self._notes_text(notes), "low")
         return notes
+
+    def _set_focus(self, mode):
+        """macOS: each mode can switch a Focus (Soustředění) through an Apple Shortcut named in
+        `modes.<mode>.focus_shortcut`, e.g. "Jarvis Focus Hraní" with the action Set Focus.
+        Normal mode's shortcut usually turns Focus off. Windows has no such hook, so it is skipped."""
+        shortcut = (self.modes.get(mode) or {}).get("focus_shortcut")
+        if not shortcut or not hasattr(self.system, "set_focus"):
+            return None
+        try:
+            self.system.set_focus(shortcut)
+            return f"focus:{shortcut}"
+        except Exception as e:
+            self.logger.warning(f"modes: Focus shortcut {shortcut!r} failed: {e}")
+            return f"focus:{shortcut}: {e}"
 
     # --- notifications ---
     def route(self, category, mode=None):

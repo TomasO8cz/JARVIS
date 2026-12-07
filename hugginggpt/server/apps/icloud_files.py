@@ -1,4 +1,6 @@
-"""iCloud Photos and iCloud Drive through the folders of the official "iCloud for Windows" app.
+"""iCloud Photos and iCloud Drive through the folders of the official "iCloud for Windows" app,
+or on a Mac natively: the Photos library (~/Pictures/Photos Library.photoslibrary, read through a
+copy of its database) and iCloud Drive (~/Library/Mobile Documents/com~apple~CloudDocs).
 
 iCloud for Windows (Microsoft Store) syncs the iPhone's photos to
 %USERPROFILE%\\Pictures\\iCloud Photos and iCloud Drive to %USERPROFILE%\\iCloudDrive.
@@ -12,7 +14,10 @@ import datetime as dt
 import hashlib
 import os
 import shutil
+import sqlite3
 import sys
+
+import jarvis_platform as plat
 
 from .calendars import _fold
 from .common import AppError, ask_json, assistant_name, describe_when, now, parse_datetime, tr
@@ -33,6 +38,14 @@ def photos_folder(settings):
             return path
         raise AppError(tr(f"Složka iCloud Fotek {path} neexistuje (apps.icloud.photos_folder).",
                           f"The iCloud Photos folder {path} does not exist (apps.icloud.photos_folder)."))
+    if plat.is_mac():
+        library = mac_photos_library(settings)
+        if library and os.path.isdir(os.path.join(library, "originals")):
+            return os.path.join(library, "originals")
+        raise AppError(tr("Nenašel jsem knihovnu Fotek. Otevři na Macu Fotky, zapni Nastavení → iCloud → Fotky na iCloudu "
+                          "a povol Terminálu Plný přístup k disku; nebo nastav apps.icloud.photos_folder.",
+                          "I couldn't find the Photos library. Open Photos on the Mac, turn on Settings → iCloud → iCloud Photos "
+                          "and give Terminal Full Disk Access; or set apps.icloud.photos_folder."))
     for candidate in (os.path.join(_home(), "Pictures", "iCloud Photos", "Photos"),
                       os.path.join(_home(), "Pictures", "iCloud Photos"),
                       os.path.join(_home(), "Obrázky", "iCloud Photos")):
@@ -44,9 +57,43 @@ def photos_folder(settings):
                       "or set apps.icloud.photos_folder."))
 
 
+MAC_ICLOUD_DRIVE = os.path.join("~", "Library", "Mobile Documents", "com~apple~CloudDocs")
+
+
+def mac_photos_library(settings):
+    icloud = settings.get("icloud") or {}
+    path = os.path.expanduser(icloud.get("photos_library") or os.path.join("~", "Pictures", "Photos Library.photoslibrary"))
+    return path if os.path.isdir(path) else None
+
+
+def mac_photo_assets(library, tz, kind="any", start=None, end=None):
+    """(taken, path) from the Photos database (a copy): real capture dates, no trashed items.
+    Only files stored on this Mac are returned (with "Optimize Mac Storage" the rest stay in iCloud)."""
+    from .mac_messages import _copy_and_query, apple_time
+    sql = ("SELECT ZDATECREATED, ZDIRECTORY, ZFILENAME, ZKIND FROM ZASSET "
+           "WHERE ZTRASHEDSTATE = 0 AND ZFILENAME IS NOT NULL")
+    try:
+        rows = _copy_and_query(os.path.join(library, "database", "Photos.sqlite"), sql)
+    except (sqlite3.Error, OSError):
+        return None
+    found = []
+    for created, directory, filename, asset_kind in rows:
+        if kind == "photo" and asset_kind != 0 or kind == "video" and asset_kind != 1:
+            continue
+        taken = apple_time(created, tz)
+        if taken is None or (start and taken < start) or (end and taken > end):
+            continue
+        path = os.path.join(library, "originals", directory or "", filename)
+        if os.path.exists(path):
+            found.append((taken, path))
+    found.sort(reverse=True)
+    return found
+
+
 def drive_folder(settings):
     icloud = settings.get("icloud") or {}
-    path = os.path.expandvars(os.path.expanduser(icloud.get("drive_folder") or os.path.join(_home(), "iCloudDrive")))
+    default = MAC_ICLOUD_DRIVE if plat.is_mac() else os.path.join(_home(), "iCloudDrive")
+    path = os.path.expandvars(os.path.expanduser(icloud.get("drive_folder") or default))
     if not os.path.isdir(path):
         raise AppError(tr("Nenašel jsem složku iCloud Drive. V iCloudu pro Windows zapni iCloud Drive, nebo nastav apps.icloud.drive_folder.",
                           "I couldn't find the iCloud Drive folder. Turn on iCloud Drive in iCloud for Windows, or set apps.icloud.drive_folder."))
@@ -65,6 +112,11 @@ def _walk(root, limit=200000):
 
 
 def _open(path):
+    if plat.is_mac():
+        try:
+            return plat.open_target(path)  # Preview, Photos, Finder...
+        except plat.CommandError as e:
+            raise AppError(str(e))
     if sys.platform != "win32":
         raise AppError(tr("Otevírání funguje jen ve Windows.", "Opening works on Windows only."))
     os.startfile(path)  # noqa: the default app (Photos, Word, Explorer, ...)
@@ -89,6 +141,10 @@ class Photos:
 
     def items(self, kind="any", start=None, end=None):
         root = photos_folder(self.settings)
+        if plat.is_mac() and not (self.settings.get("icloud") or {}).get("photos_folder"):
+            assets = mac_photo_assets(os.path.dirname(root), self.tz, kind, start, end)
+            if assets is not None:
+                return assets
         wanted = PHOTO_EXT if kind == "photo" else VIDEO_EXT if kind == "video" else PHOTO_EXT | VIDEO_EXT
         found = []
         for path in _walk(root):

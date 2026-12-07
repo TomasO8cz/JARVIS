@@ -14,6 +14,8 @@ import os
 import threading
 import traceback
 
+import jarvis_platform as plat
+
 from apps.common import AppError, ask_json, set_language, tr
 
 from . import policy as P
@@ -52,7 +54,14 @@ def known_folders():
     home = os.path.expanduser("~")
     names = {"desktop": "Desktop", "documents": "Documents", "downloads": "Downloads", "pictures": "Pictures",
              "music": "Music", "videos": "Videos"}
+    if plat.is_mac():
+        names["videos"] = "Movies"
     out = {k: os.path.join(home, v) for k, v in names.items()}
+    if plat.is_mac():
+        icloud = os.path.join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
+        if os.path.isdir(icloud):
+            out["icloud_drive"] = icloud
+        return out
     try:  # real locations (OneDrive can move Desktop and Documents, e.g. to OneDrive\Plocha)
         import ctypes
         import uuid
@@ -102,15 +111,19 @@ class PCControl:
     def get_system(self):
         with self._system_lock:
             if self._system is None:
-                from .system_windows import WindowsSystem
-                self._system = WindowsSystem()
+                if plat.is_mac():
+                    from .system_macos import MacSystem
+                    self._system = MacSystem()
+                else:
+                    from .system_windows import WindowsSystem
+                    self._system = WindowsSystem()
                 if self._system.is_admin():
-                    self.logger.warning("JARVIS runs as administrator. Run it as a normal user so a mistake cannot change Windows itself.")
+                    self.logger.warning("JARVIS runs as administrator/root. Run it as a normal user so a mistake cannot change the system itself.")
             return self._system
 
     # --- planner --------------------------------------------------------------------------------
     def planner_note(self):
-        return (f' Task "{TASK}" controls this Windows PC: find, read, create, copy, move, rename, sort or delete files and folders; '
+        return plat.adapt_prompt(f' Task "{TASK}" controls this Windows PC: find, read, create, copy, move, rename, sort or delete files and folders; '
                 "list or close running programs; volume, brightness, Wi-Fi, lock/sleep/shutdown, display, dark mode and "
                 "Windows settings; clipboard; screenshots and reading the screen; typing and key presses; running a command; "
                 "installing apps; and operating any app through its screen (clicking, filling in, writing in it). "
@@ -163,7 +176,7 @@ class PCControl:
             return {"error": tr(f"Ovládání PC selhalo: {e}", f"PC control failed: {e}")}
 
     def plan(self, text, llm):
-        system = (PLAN_SYSTEM.replace("CATALOG", "\n".join(f"- {k}: {v}" for k, v in CATALOG.items()))
+        system = (plat.adapt_prompt(PLAN_SYSTEM).replace("CATALOG", plat.adapt_prompt("\n".join(f"- {k}: {v}" for k, v in CATALOG.items())))
                   .replace("FOLDERS", ", ".join(f"{k}={v}" for k, v in self.folders.items()))
                   .replace("LANGUAGE", tr("Czech", "English")))
         plan = ask_json(llm, system, text)

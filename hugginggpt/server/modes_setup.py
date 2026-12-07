@@ -16,13 +16,14 @@ import sys
 
 import yaml
 
+from jarvis_platform.config import default_config_path, load_config
+
 import modes
 from modes.notify import new_topic
 
 
 def load(config_path):
-    with open(config_path, encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+    config = load_config(config_path)  # `base:` (config.mac.yaml) is followed
     settings = dict(config.get("modes") or {})
     settings.setdefault("language", config.get("language", "cs"))
     settings.setdefault("assistant_name", config.get("assistant_name") or "Jarvis")
@@ -37,7 +38,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="JARVIS modes")
     parser.add_argument("command", choices=["phone", "games", "add", "remove", "status", "restore"])
     parser.add_argument("value", nargs="?")
-    parser.add_argument("--config", default="configs/config.pc.yaml")
+    parser.add_argument("--config", default=default_config_path())  # config.mac.yaml on a Mac
     parser.add_argument("--new-topic", action="store_true", help="phone: replace the topic (e.g. if it leaked)")
     a = parser.parse_args(argv)
     m = load(a.config)

@@ -52,6 +52,12 @@ def _need(package, feature):
 
 
 class WindowsSystem:
+    settings_pages = SETTINGS_PAGES
+    display_modes = DISPLAY_MODES
+    shells = ("powershell", "cmd")
+    default_shell = "powershell"
+    package_manager = "winget"
+
     def __init__(self):
         if sys.platform != "win32":
             raise AppError(tr("Ovládání systému funguje jen ve Windows.", "System control works on Windows only."))
@@ -344,6 +350,16 @@ class WindowsSystem:
 
     def winget(self, args, timeout=900):
         return _run(["winget"] + list(args) + ["--disable-interactivity"], timeout=timeout, encoding="utf-8")
+
+    # The same three on macOS go through Homebrew (system_macos.py).
+    def search_packages(self, query):
+        return self.winget(["search", str(query), "--accept-source-agreements"], timeout=120)
+
+    def install_package(self, name):
+        return self.winget(["install", str(name), "--accept-package-agreements", "--accept-source-agreements", "--silent"])
+
+    def uninstall_package(self, name):
+        return self.winget(["uninstall", str(name), "--silent"])
 
     def gpu_info(self):
         try:

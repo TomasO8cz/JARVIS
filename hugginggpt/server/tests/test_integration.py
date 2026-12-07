@@ -15,10 +15,11 @@ import yaml
 SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def load_jarvis():
+def load_jarvis(config_name="config.pc.yaml"):
     tmp = tempfile.mkdtemp()
-    with open(os.path.join(SERVER, "configs", "config.pc.yaml"), encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+    sys.path.insert(0, SERVER)
+    from jarvis_platform.config import load_config
+    config = load_config(os.path.join(SERVER, "configs", config_name))  # follows `base:` (config.mac.yaml)
     config.update(inference_mode="huggingface", log_file=os.path.join(tmp, "debug.log"))
     config["huggingface"]["token"] = "hf_test"
     config["apps"]["data_dir"] = os.path.join(tmp, "apps")

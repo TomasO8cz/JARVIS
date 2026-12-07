@@ -164,3 +164,96 @@ class WindowsSystem:
                 return bool(winreg.QueryValueEx(key, "AutoGameModeEnabled")[0])
         except OSError:
             return True  # missing value = the Windows default, which is on
+
+
+# --- macOS --------------------------------------------------------------------------------------
+MAC_PROTECTED = {
+    "kernel_task", "launchd", "windowserver", "loginwindow", "finder", "dock", "systemuiserver", "controlcenter",
+    "notificationcenter", "coreaudiod", "mds", "mds_stores", "securityd", "trustd", "tccd", "spotlight",
+    "python", "python3", "python3.11", "python3.12", "python3.13", "ollama", "tailscale", "tailscaled",
+    "io.tailscale.ipn.macsys.network-extension", "terminal", "iterm2", "claude",
+}
+
+FRONT_PROCESS = ('tell application "System Events" to set p to first process whose frontmost is true\n'
+                 'return (unix id of p as text) & "\\n" & (name of p)')
+QUIT_APP = 'on run argv\ntell application (item 1 of argv) to quit\nend run'
+
+
+class MacSystem(WindowsSystem):
+    """The same interface on macOS. Differences, all reversible:
+    * no power plans (macOS has none to switch; `power_plan` is skipped), but `caffeinate` keeps
+      the Mac awake while the game runs and ends with it;
+    * priorities are nice values; raising a game above normal needs root, so macOS refuses and
+      game mode just notes it, while lowering Ollama/JARVIS works;
+    * closing an app asks it to quit (like Cmd+Q), so it can ask to save;
+    * notifications go to Notification Center, and Focus modes are switched by Apple Shortcuts
+      (macOS has no other way for apps to change Focus)."""
+
+    is_windows = False
+    is_mac = True
+
+    def __init__(self):
+        self._caffeinate = None
+
+    def get_priority(self, pid):
+        value = _psutil().Process(pid).nice()
+        return min(_priority_constants().items(), key=lambda item: abs(item[1] - value))[0]
+
+    def close_app(self, name):
+        app = name[:-4] if name.lower().endswith(".app") else name
+        try:
+            from jarvis_platform import osascript
+            osascript(QUIT_APP, app, timeout=20)
+            return True
+        except Exception:
+            return False
+
+    def start(self, path):
+        from jarvis_platform import open_target
+        open_target(path)
+
+    def foreground_process(self):
+        from jarvis_platform import osascript
+        try:
+            pid, name = osascript(FRONT_PROCESS, timeout=10).split("\n", 1)
+            proc = _psutil().Process(int(pid))
+            return {"pid": int(pid), "name": proc.name() or name, "exe": proc.exe()}
+        except Exception:
+            return None
+
+    def active_power_plan(self):
+        return None
+
+    def power_plans(self):
+        return []
+
+    def keep_awake(self, pid):
+        """caffeinate -w <game pid>: no sleep or display sleep until the game ends."""
+        if self._caffeinate is not None and self._caffeinate.poll() is None:
+            return False
+        self._caffeinate = subprocess.Popen(["caffeinate", "-dims", "-w", str(int(pid))],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+
+    def allow_sleep(self):
+        if self._caffeinate is not None and self._caffeinate.poll() is None:
+            self._caffeinate.terminate()
+        self._caffeinate = None
+
+    def toast(self, title, text):
+        from jarvis_platform import mac_notification
+        mac_notification(title, text)
+
+    def windows_game_mode(self):
+        return None  # macOS Game Mode turns on by itself for full-screen games (Sonoma and later)
+
+    def set_focus(self, shortcut):
+        """Run the Apple Shortcut that sets a Focus (e.g. "Jarvis Focus Hraní")."""
+        from jarvis_platform import run_shortcut
+        run_shortcut(shortcut, timeout=30)
+
+
+def default_system():
+    from jarvis_platform import is_mac
+    return MacSystem() if is_mac() else WindowsSystem()
+PROTECTED.update(MAC_PROTECTED)

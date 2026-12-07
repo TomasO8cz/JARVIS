@@ -1,0 +1,57 @@
+# JARVIS on a Mac (macOS 13 Ventura or newer; Apple Silicon M1-M5 first, Intel Macs work too).
+#
+# This file holds only what differs from the PC: everything else (Claude, ChatGPT, routing,
+# apps, PC control rules, modes) comes from config.pc.yaml through `base`. To change a setting
+# for the Mac only, copy its key here; a key here replaces the one in config.pc.yaml.
+#
+# Unified memory: on Apple Silicon the GPU uses the same RAM as macOS and your apps, and Metal
+# gives it about two thirds of it (three quarters from 64 GB). So `auto` below picks the local
+# model by the Mac's memory (see jarvis_platform/hardware.py, or run
+# `python -m jarvis_platform.hardware`):
+#   8 GB -> qwen3:4b · 16 GB -> llama3.1:8b · 24-36 GB -> qwen3:14b · 48-64 GB -> qwen3:32b · 96 GB+ -> llama3.3:70b
+# Ollama runs on Metal (MLX) by itself; install_mac.sh sets OLLAMA_CONTEXT_LENGTH etc. for it.
+base: config.pc.yaml
+local:
+  model: auto # or a name from `ollama list`, e.g. llama3.1:8b
+  context_length: auto # the tier's context (keep equal to OLLAMA_CONTEXT_LENGTH, install_mac.sh sets both)
+  free_vram_for_experts: true # unified memory: never keep the LLM and an expert model loaded together
+local_deployment: auto # expert models: minimal on 8-16 GB Macs, standard from 24 GB, full from 96 GB
+device: auto # mps (Metal) on Apple Silicon, cpu on Intel Macs
+apps:
+  icloud: # on a Mac natively: Calendar/Contacts over CalDAV/CardDAV as on the PC (python apps_setup.py login icloud),
+          # Photos from the Photos library, iCloud Drive from ~/Library/Mobile Documents/com~apple~CloudDocs
+    photos_folder: # empty = the Photos library (with its real capture dates); needs Full Disk Access
+    photos_library: # empty = ~/Pictures/Photos Library.photoslibrary
+    drive_folder: # empty = ~/Library/Mobile Documents/com~apple~CloudDocs
+  iphone: # real iMessage/SMS and calls through Messages and FaceTime on this Mac (same Apple ID as the iPhone)
+    watch: true # new messages and calls from ~/Library/Messages/chat.db and the call history (needs Full Disk Access)
+    poll_seconds: 15
+    send_via: messages # messages = the Mac's Messages app sends it (after you confirm); shortcut = through the iPhone as on the PC
+    mac_service: auto # auto = iMessage, SMS if iMessage fails (needs "Text Message Forwarding" on the iPhone); sms = SMS only
+    mac_calls: true # also incoming and missed calls from FaceTime's call history
+    call_via: phone # phone = normal call through the iPhone ("Calls from iPhone"), facetime_audio, facetime (video)
+  launcher:
+    aliases: {} # your own names, e.g. {"hra": "/Applications/Hra.app", "banka": "https://..."}
+modes:
+  # Focus (Soustředění): macOS lets other apps change Focus only through Shortcuts. Make one shortcut per mode
+  # in the Shortcuts app with the action "Set Focus" (e.g. "Jarvis Focus Hraní" -> Do Not Disturb on, and
+  # "Jarvis Focus Vypnout" -> Focus off) and put its name here; JARVIS runs it when the mode changes.
+  # See MACOS_NAVOD.md.
+  modes:
+    normal:
+      focus_shortcut: # e.g. "Jarvis Focus Vypnout"
+    game:
+      focus_shortcut: # e.g. "Jarvis Focus Hraní"
+    school:
+      focus_shortcut: # e.g. "Jarvis Focus Škola"
+    work:
+      focus_shortcut: # e.g. "Jarvis Focus Práce"
+    night:
+      focus_shortcut: # e.g. "Jarvis Focus Spánek"
+  game:
+    games: [] # process names as in Activity Monitor, e.g. ["Minecraft", "CivilizationVI", "World of Warcraft"]; or "tohle je hra"
+    unload_local_llm: true # frees unified memory for the game
+    power_plan: high # macOS has no power plans: anything but keep = the Mac stays awake while the game runs (caffeinate)
+    game_priority: normal # raising a priority needs root on macOS, so only Ollama and JARVIS are lowered
+    lower_priority: [ollama, Ollama, "ollama runner"]
+    close_apps: [] # asked to quit like Cmd+Q, e.g. [Dropbox]; system apps are never closed

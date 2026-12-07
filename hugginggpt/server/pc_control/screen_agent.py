@@ -15,6 +15,7 @@ import os
 import threading
 import time
 
+import jarvis_platform as plat
 from apps.common import AppError, extract_json, tr
 
 from .policy import fold, sensitive_words
@@ -218,7 +219,7 @@ class ScreenAgent:
             if self.stop_event.is_set():
                 return {"text": tr("Zastaveno.", "Stopped."), "history": history}
             path, scale, elements, title, size = self.look(step_no)
-            answer = extract_json(vision(SYSTEM.replace("LANGUAGE", language), self.prompt(goal, history, elements, title, scale, size, approved), path))
+            answer = extract_json(vision(plat.adapt_prompt(SYSTEM).replace("LANGUAGE", language), self.prompt(goal, history, elements, title, scale, size, approved), path))
             step = self.resolve(answer, elements, scale, title)
             if step["action"] == "done":
                 return {"text": str(answer.get("summary") or tr("Hotovo.", "Done.")), "history": history}

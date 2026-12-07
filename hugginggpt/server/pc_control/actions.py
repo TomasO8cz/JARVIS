@@ -7,6 +7,7 @@ import os
 import shutil
 import time
 
+import jarvis_platform as plat
 from apps.common import AppError, tr
 
 from .policy import FORBIDDEN, HIGH, LOW, PROTECTED_PROCESSES, READ, MESSAGING_APPS, classify_command, fold, norm, sensitive_words
@@ -59,7 +60,8 @@ CATALOG = {
 TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".ts", ".html", ".css", ".xml", ".yaml", ".yml",
             ".ini", ".cfg", ".bat", ".ps1", ".sh", ".tex", ".srt", ".toml", ".sql", ".java", ".c", ".cpp", ".h", ".cs"}
 RUNNABLE_EXT = {".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf", ".scr", ".com", ".lnk", ".reg",
-                ".msix", ".appx", ".appinstaller", ".jar", ".py", ".hta", ".cpl"}
+                ".msix", ".appx", ".appinstaller", ".jar", ".py", ".hta", ".cpl",
+                ".app", ".pkg", ".mpkg", ".dmg", ".command", ".tool", ".sh", ".zsh", ".scpt", ".applescript", ".workflow"}
 TYPE_FOLDERS = [  # organize_folder by="type"
     (("Obrázky", "Pictures"), {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".svg", ".tif", ".tiff", ".raw"}),
     (("Videa", "Videos"), {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".m4v"}),
@@ -67,10 +69,11 @@ TYPE_FOLDERS = [  # organize_folder by="type"
     (("Dokumenty", "Documents"), {".pdf", ".doc", ".docx", ".odt", ".rtf", ".txt", ".md", ".xls", ".xlsx", ".csv", ".ods",
                                   ".ppt", ".pptx", ".odp", ".epub"}),
     (("Archivy", "Archives"), {".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso"}),
-    (("Instalace", "Installers"), {".exe", ".msi", ".msix", ".appx"}),
+    (("Instalace", "Installers"), {".exe", ".msi", ".msix", ".appx", ".dmg", ".pkg"}),
 ]
 SKIP_DIRS = {"appdata", "node_modules", ".git", "$recycle.bin", "__pycache__", ".cache", "venv", ".venv", "windows",
-             "program files", "program files (x86)", "programdata"}
+             "program files", "program files (x86)", "programdata",
+             "library", ".trash"}  # macOS: ~/Library (app data, caches) and the Trash
 RISKY_KEYS = {"alt+f4": "zavře okno", "shift+delete": "trvale smaže", "delete": "maže", "ctrl+shift+delete": "maže data prohlížeče",
               "ctrl+alt+delete": "", "win+l": ""}
 
@@ -320,7 +323,7 @@ class Actions:
             "stop_process": lambda: f"zavřít program {args.get('name') or args.get('pid')}" + (" (násilně)" if args.get("force") else ""),
             "power": lambda: {"sleep": "uspat PC", "hibernate": "hibernovat PC", "shutdown": "vypnout PC (za 60 s, jde zrušit)",
                               "restart": "restartovat PC (za 60 s, jde zrušit)", "sign_out": "odhlásit tě z Windows", "lock": "zamknout PC"}.get(args.get("action"), "napájení"),
-            "run_command": lambda: f"spustit příkaz ({args.get('shell') or 'powershell'}): {args.get('command')}",
+            "run_command": lambda: f"spustit příkaz ({args.get('shell') or ('zsh' if plat.is_mac() else 'powershell')}): {args.get('command')}",
             "install_app": lambda: f"nainstalovat {args.get('name')} (winget)",
             "uninstall_app": lambda: f"odinstalovat {args.get('name')} (winget)",
             "move": lambda: f"přesunout {args.get('source')} → {args.get('destination')}",
@@ -624,19 +627,19 @@ class Actions:
         return {"text": tr(f"Okno „{title}“: hotovo ({args['action']}).", f"Window \"{title}\": done ({args['action']}).")}
 
     def do_search_apps(self, args, batch, ctx):
-        code, out = self.system.winget(["search", str(args["query"]), "--accept-source-agreements"], timeout=120)
+        code, out = self.system.search_packages(str(args["query"]))
         return {"text": out.strip()[:3000]}
 
     def do_install_app(self, args, batch, ctx):
         name = str(args["name"])
-        code, out = self.system.winget(["install", name, "--accept-package-agreements", "--accept-source-agreements", "--silent"])
+        code, out = self.system.install_package(name)
         if code != 0:
             raise AppError(tr(f"Instalace {name} se nepovedla: ", f"Installing {name} failed: ") + out.strip()[-800:])
         return {"text": tr(f"Nainstalováno: {name}.", f"Installed: {name}."), "undo": [{"type": "uninstall", "name": name}]}
 
     def do_uninstall_app(self, args, batch, ctx):
         name = str(args["name"])
-        code, out = self.system.winget(["uninstall", name, "--silent"])
+        code, out = self.system.uninstall_package(name)
         if code != 0:
             raise AppError(tr(f"Odinstalace {name} se nepovedla: ", f"Uninstalling {name} failed: ") + out.strip()[-800:])
         return {"text": tr(f"Odinstalováno: {name}.", f"Uninstalled: {name}.")}
@@ -723,9 +726,11 @@ class Actions:
         return {"text": texts[action], "undo": undo}
 
     def do_open_settings(self, args, batch, ctx):
-        from .system_windows import SETTINGS_PAGES
+        pages = getattr(self.system, "settings_pages", None)
+        if not isinstance(pages, dict):
+            from .system_windows import SETTINGS_PAGES as pages
         page = fold(args["page"])
-        uri = SETTINGS_PAGES.get(page, page.replace(" ", ""))
+        uri = pages.get(page, page.replace(" ", ""))
         self.system.open_settings(uri)
         return {"text": tr(f"Otevírám nastavení: {args['page']}.", f"Opening settings: {args['page']}.")}
 
@@ -737,9 +742,13 @@ class Actions:
                 "undo": [{"type": "dark_mode", "on": old}]}
 
     def do_display_mode(self, args, batch, ctx):
-        from .system_windows import DISPLAY_MODES
+        modes = getattr(self.system, "display_modes", None)
+        if not isinstance(modes, dict):
+            from .system_windows import DISPLAY_MODES as modes
         mode = args.get("mode")
-        if mode not in DISPLAY_MODES:
+        if modes == {}:  # macOS: no command for it, the system opens the Displays settings and says so
+            self.system.display_mode(mode)
+        if mode not in modes:
             raise AppError("mode: extend | duplicate | pc_only | second_only")
         self.system.display_mode(mode)
         return {"text": tr(f"Režim obrazovek: {mode}.", f"Display mode: {mode}.")}
@@ -771,7 +780,7 @@ class Actions:
             raise AppError(tr("Čtení obrazovky potřebuje Clauda (s obrázky).", "Reading the screen needs Claude (with images)."))
         path, url = self.screenshot_file("read")
         self.system.screenshot(path)
-        answer = vision("You see a screenshot of the user's Windows PC. Answer the question about it briefly, in "
+        answer = vision(f"You see a screenshot of the user's {plat.os_name()} computer. Answer the question about it briefly, in "
                         + tr("Czech", "English") + ". Never repeat passwords or payment card numbers.", str(args["question"]), path)
         return {"text": str(answer).strip()}
 
@@ -790,7 +799,7 @@ class Actions:
 
     # commands and history ---------------------------------------------------------------------------
     def do_run_command(self, args, batch, ctx):
-        shell = args.get("shell") or "powershell"
+        shell = args.get("shell") or ("zsh" if plat.is_mac() else "powershell")
         code, out = self.system.run_command(str(args["command"]), shell=shell, timeout=self.command_timeout)
         out = out.strip()
         if len(out) > 4000:

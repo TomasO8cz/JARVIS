@@ -112,8 +112,13 @@ class AppHub:
                 from .phone import Inbox
                 self._parts[name] = Inbox(self.settings, self.tz)
             elif name == "iphone-reader":
-                from .phone import NotificationReader
-                self._parts[name] = NotificationReader(self.settings, self.tz)
+                import jarvis_platform
+                if jarvis_platform.is_mac():  # the Mac's own Messages and call history
+                    from .mac_messages import MacMessagesReader
+                    self._parts[name] = MacMessagesReader(self.settings, self.tz)
+                else:  # Windows: Phone Link notifications
+                    from .phone import NotificationReader
+                    self._parts[name] = NotificationReader(self.settings, self.tz)
             elif name == "iphone-outbox":
                 from .phone import Outbox
                 self._parts[name] = Outbox(self.settings)
@@ -247,7 +252,8 @@ class AppHub:
         phone = self.settings.get("iphone") or {}
         if "iphone-notifications" in self.tasks and phone.get("watch", True):
             import sys
-            if sys.platform == "win32":
+            import jarvis_platform
+            if sys.platform == "win32" or jarvis_platform.is_mac():
                 try:
                     from .phone import PhoneWatcher
                     watcher = PhoneWatcher(self.part("iphone-reader"), self.part("iphone-inbox"),

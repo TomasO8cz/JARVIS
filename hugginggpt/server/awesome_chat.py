@@ -43,7 +43,10 @@ if __name__ != "__main__":
     args.config = "configs/config.gradio.yaml"
     args.mode = "gradio"
 
-config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
+from jarvis_platform.config import load_config
+
+# `base:` lets config.mac.yaml reuse config.pc.yaml; "auto" values become the hardware tier's.
+config = load_config(args.config)
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -1680,6 +1683,17 @@ def server():
         if MODES.current is None:
             MODES.tick()
         return jsonify({"mode": MODES.current, "reason": MODES.reason, "status": MODES.status_text()})
+
+    @app.route('/platform', methods=['GET'])
+    def platform_info():
+        """For the Hub app: which OS, hardware tier, local model and (on a Mac) which permissions are missing."""
+        import jarvis_platform
+        from jarvis_platform import hardware, permissions
+        found = hardware.detect()
+        return jsonify({"platform": jarvis_platform.current(), "os": jarvis_platform.os_name(),
+                        "hardware": found, "recommended": hardware.recommend(found),
+                        "local_model": (config.get("local") or {}).get("model"), "config": os.path.basename(args.config),
+                        "permissions": permissions.check() if jarvis_platform.is_mac() else {}})
     print("server running...")
     waitress.serve(app, host=host, port=port)
 

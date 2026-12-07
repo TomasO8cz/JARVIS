@@ -15,6 +15,7 @@ import re
 import sys
 import unicodedata
 
+import jarvis_platform as plat
 from apps.common import tr
 
 READ, LOW, HIGH, FORBIDDEN = 0, 1, 2, 3
@@ -45,6 +46,9 @@ def is_within(path, root):
 
 def default_protected():
     """Folders JARVIS must never change: Windows itself, installed programs."""
+    if plat.is_mac():  # macOS itself, installed apps (they change only through Homebrew), Homebrew's own files
+        return ["/System", "/Library", "/Applications", "/bin", "/sbin", "/usr", "/etc", "/var", "/private/etc",
+                "/private/var", "/cores", "/opt/homebrew", "/Volumes/Macintosh HD", "/Volumes/Recovery"]
     if sys.platform != "win32":
         return ["/bin", "/boot", "/etc", "/lib", "/sbin", "/usr", "/var/lib", "/proc", "/sys"]
     windir = os.environ.get("SystemRoot", r"C:\Windows")
@@ -59,6 +63,10 @@ DEFAULT_PRIVATE = [  # reading needs a confirmation (passwords, keys, sign-in to
     "~/.ssh", "~/.gnupg", "~/AppData/Local/Google/Chrome/User Data", "~/AppData/Local/Microsoft/Edge/User Data",
     "~/AppData/Roaming/Mozilla/Firefox/Profiles", "~/AppData/Roaming/Microsoft/Credentials",
     "~/AppData/Local/Microsoft/Credentials", "~/AppData/Roaming/Microsoft/Protect",
+    # macOS: keychains, browser profiles, Messages and Mail databases, Apple account data
+    "~/Library/Keychains", "~/Library/Application Support/Google/Chrome", "~/Library/Application Support/Firefox/Profiles",
+    "~/Library/Safari", "~/Library/Cookies", "~/Library/Messages", "~/Library/Mail", "~/Library/Accounts",
+    "~/Library/Application Support/com.apple.TCC",
 ]
 PRIVATE_NAMES = ["*.kdbx", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "id_ed25519*", ".env", "*credentials*",
                  "*password*", "*hesl*", "token*.json", "*secret*"]
@@ -80,6 +88,14 @@ FORBIDDEN_COMMANDS = [
     r"\bremove-item\b[^|;]*\s['\"]?[a-z]:\\?\*?['\"]?\s*(-|$)", r"\bstop-computer\b|\brestart-computer\b",
     r"\bsetx?\b\s+path\b", r"\bschtasks\b.*\s/create\b.*\s/ru\s+system", r"\bsc(\.exe)?\s+(delete|config)\b",
     r"\bwevtutil\b\s+cl\b", r"\bclear-eventlog\b",
+    # macOS: disks, boot security, system protection, users, firmware
+    r"\bdiskutil\b\s+(erase\w*|zerodisk|secureerase|partitiondisk|apfs\s+(delete\w*|erase\w*)|reformat)", r"\bcsrutil\b",
+    r"\bspctl\b.*--(master-disable|global-disable|disable)", r"\bnvram\b", r"\bbless\b", r"\bfdesetup\b",
+    r"\bdscl\b.*\s-(create|delete|append|passwd)\b", r"\bsysadminctl\b", r"\btmutil\b\s+(delete|disable)",
+    r"\bsudo\b", r"\brm\s+-[a-z]*r[a-z]*f?\s+(~|/Users|/System|/Library|/Applications)/?(\s|$)",
+    r"\bsecurity\b\s+(delete|dump|find-generic-password\b.*\s-w|find-internet-password\b.*\s-w)",
+    r"\blaunchctl\b\s+(bootout|disable)\s+system", r"\bdd\b\s+.*of=/dev/",
+    r"(curl|wget)\b.*\|\s*(sh|bash|zsh|python3?)\b", r"\bxattr\b.*-[a-z]*d[a-z]*\s+com\.apple\.quarantine",
 ]
 _FORBIDDEN_RE = [re.compile(p, re.IGNORECASE) for p in FORBIDDEN_COMMANDS]
 
@@ -91,6 +107,11 @@ READ_COMMANDS = {
     "format-table", "ft", "format-list", "fl", "measure-object", "measure", "out-string", "test-path",
     "test-connection", "test-netconnection", "resolve-dnsname", "findstr", "find", "select-string", "sls", "wmic",
     "group-object", "convertto-json", "winget list", "winget search", "winget show", "pwd", "date", "time /t",
+    # macOS
+    "sw_vers", "uname", "system_profiler", "pmset -g", "df", "du", "top -l", "ps", "head", "tail", "wc", "grep",
+    "mdfind", "mdls", "networksetup -getairportnetwork", "networksetup -listallhardwareports", "ifconfig",
+    "scutil --get", "sysctl", "vm_stat", "uptime", "diskutil list", "diskutil info", "brew list", "brew search",
+    "brew info", "brew outdated", "defaults read", "file", "stat", "which", "id", "last", "shortcuts list",
 }
 READ_PREFIXES = ("get-",)
 SEPARATORS = re.compile(r"\|\||&&|[|;&\n]")
@@ -158,6 +179,10 @@ PROTECTED_PROCESSES = {
     "lsass.exe", "lsaiso.exe", "svchost.exe", "fontdrvhost.exe", "dwm.exe", "msmpeng.exe", "securityhealthservice.exe",
     "memory compression", "secure system", "spoolsv.exe", "audiodg.exe", "conhost.exe", "sihost.exe", "ctfmon.exe",
     "nvcontainer.exe", "nvdisplay.container.exe", "systemd", "init", "launchd", "kernel_task",
+    # macOS
+    "windowserver", "loginwindow", "finder", "dock", "systemuiserver", "controlcenter", "notificationcenter",
+    "coreaudiod", "mds", "mds_stores", "securityd", "trustd", "opendirectoryd", "cfprefsd", "logd", "configd",
+    "bluetoothd", "airportd", "powerd", "tccd", "syspolicyd", "endpointsecurityd", "spotlight",
 }
 
 

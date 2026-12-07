@@ -1,4 +1,4 @@
-"""Open apps, folders and web pages on Windows.
+"""Open apps, folders and web pages on Windows and macOS.
 
 Names are looked up in `apps.launcher.aliases` (config) first, then in a built-in list of
 common apps, then among the Start menu shortcuts. JARVIS only opens things; it never closes
@@ -10,6 +10,8 @@ import os
 import subprocess
 import sys
 import webbrowser
+
+import jarvis_platform as plat
 
 from .calendars import _fold
 from .common import AppError, ask_json, tr
@@ -26,6 +28,27 @@ BUILT_IN = {
     "dokumenty": "%USERPROFILE%\\Documents", "stazene soubory": "%USERPROFILE%\\Downloads", "downloads": "%USERPROFILE%\\Downloads",
     "plocha": "%USERPROFILE%\\Desktop", "desktop": "%USERPROFILE%\\Desktop",
 }
+
+BUILT_IN_MAC = {  # macOS: app names for `open -a`, URLs and folders
+    "spotify": "spotify:", "kalkulacka": "Calculator", "calculator": "Calculator", "poznamkovy blok": "TextEdit",
+    "notepad": "TextEdit", "textedit": "TextEdit", "poznamky": "Notes", "notes": "Notes", "pruzkumnik": "Finder",
+    "explorer": "Finder", "finder": "Finder", "nastaveni": "System Settings", "settings": "System Settings",
+    "outlook": "Microsoft Outlook", "kalendar": "Calendar", "calendar": "Calendar", "posta": "Mail", "mail": "Mail",
+    "excel": "Microsoft Excel", "word": "Microsoft Word", "powerpoint": "Microsoft PowerPoint", "onenote": "Microsoft OneNote",
+    "teams": "Microsoft Teams", "onedrive": "OneDrive", "edge": "Microsoft Edge", "chrome": "Google Chrome",
+    "firefox": "Firefox", "safari": "Safari", "spravce uloh": "Activity Monitor", "task manager": "Activity Monitor",
+    "monitor aktivity": "Activity Monitor", "terminal": "Terminal", "prikazovy radek": "Terminal",
+    "malovani": "Preview", "paint": "Preview", "nahled": "Preview", "fotky": "Photos", "photos": "Photos",
+    "obchod": "App Store", "app store": "App Store", "steam": "steam:", "discord": "discord:", "vs code": "Visual Studio Code",
+    "visual studio code": "Visual Studio Code", "zpravy": "Messages", "messages": "Messages", "imessage": "Messages",
+    "facetime": "FaceTime", "hudba": "Music", "music": "Music", "apple music": "Music", "zkratky": "Shortcuts",
+    "shortcuts": "Shortcuts", "pripominky": "Reminders", "reminders": "Reminders", "kontakty": "Contacts",
+    "contacts": "Contacts", "mapy": "Maps", "maps": "Maps", "icloud drive": "~/Library/Mobile Documents/com~apple~CloudDocs",
+    "dokumenty": "~/Documents", "stazene soubory": "~/Downloads", "downloads": "~/Downloads",
+    "plocha": "~/Desktop", "desktop": "~/Desktop", "aplikace": "/Applications", "applications": "/Applications",
+}
+MAC_APP_FOLDERS = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                   "~/Applications"]
 
 SYSTEM = """The user wants to open something on their Windows PC. Reply with ONLY a JSON object:
 {"targets": [{"kind": "app" | "web" | "folder", "name": app name as the user said it (e.g. "Spotify", "Word"), or a full https URL for web, or a folder path}]}
@@ -44,6 +67,21 @@ def start_menu_shortcuts():
     return found
 
 
+def mac_applications():
+    """{folded app name: path of the .app} from the Applications folders."""
+    found = {}
+    for root in MAC_APP_FOLDERS:
+        for path in glob.glob(os.path.join(os.path.expanduser(root), "*.app")):
+            found.setdefault(_fold(os.path.splitext(os.path.basename(path))[0]), path)
+    return found
+
+
+def installed_apps():
+    if plat.is_mac():
+        return mac_applications()
+    return start_menu_shortcuts() if sys.platform == "win32" else {}
+
+
 class Launcher:
     def __init__(self, settings):
         launcher = settings.get("launcher") or {}
@@ -51,21 +89,24 @@ class Launcher:
 
     def resolve(self, name):
         key = _fold(name)
-        for table in (self.aliases, BUILT_IN):
+        built_in = BUILT_IN_MAC if plat.is_mac() else BUILT_IN
+        for table in (self.aliases, built_in):
             if key in table:
                 return table[key]
-        shortcuts = start_menu_shortcuts() if sys.platform == "win32" else {}
+        shortcuts = installed_apps()
         if key in shortcuts:
             return shortcuts[key]
         starts = [v for k, v in shortcuts.items() if k.startswith(key)]
         if starts:
             return starts[0]
-        close = difflib.get_close_matches(key, list(shortcuts) + list(self.aliases) + list(BUILT_IN), n=1, cutoff=0.75)
+        close = difflib.get_close_matches(key, list(shortcuts) + list(self.aliases) + list(built_in), n=1, cutoff=0.75)
         if close:
-            return self.aliases.get(close[0]) or BUILT_IN.get(close[0]) or shortcuts[close[0]]
+            return self.aliases.get(close[0]) or built_in.get(close[0]) or shortcuts[close[0]]
         raise AppError(tr(f"Aplikaci „{name}“ jsem nenašel. Přidej ji do apps.launcher.aliases v configu.", f"I couldn't find the app \"{name}\". Add it to apps.launcher.aliases in the config."))
 
     def open(self, target):
+        if plat.is_mac():
+            return self._open_mac(target)
         if sys.platform != "win32":
             raise AppError(tr("Spouštění aplikací funguje jen ve Windows.", "Opening apps works on Windows only."))
         target = os.path.expandvars(target)
@@ -74,8 +115,21 @@ class Launcher:
         except OSError:
             subprocess.Popen(target, shell=False)  # programs on PATH, e.g. "calc", "code"
 
+    @staticmethod
+    def _open_mac(target):
+        """An app name ("Calculator") opens with `open -a`; paths, .app bundles and URLs with `open`."""
+        target = os.path.expanduser(str(target))
+        looks_like_app = not (os.sep in target or ":" in target or target.endswith(".app"))
+        try:
+            if looks_like_app:
+                plat.open_target("", app=target)
+            else:
+                plat.open_target(target)
+        except plat.CommandError as e:
+            raise AppError(tr(f"Nepodařilo se otevřít {target}: {e}", f"Could not open {target}: {e}"))
+
     def run(self, text, llm):
-        command = ask_json(llm, SYSTEM, text)
+        command = ask_json(llm, plat.adapt_prompt(SYSTEM), text)
         done = []
         for target in command.get("targets") or []:
             kind, name = target.get("kind"), str(target.get("name") or "").strip()

@@ -233,7 +233,7 @@ class PhoneWatcher:
         self._stop = threading.Event()
 
     def poll(self):
-        since = self.inbox.last_time("phone-link")
+        since = self.inbox.last_time(getattr(self.reader, "source", "phone-link"))
         new = self.inbox.add(self.reader.read(since=since - dt.timedelta(minutes=5) if since else None))
         for item in new:
             for callback in self.on_new:
@@ -281,8 +281,8 @@ class Notifications:
         self.tz, self.reader, self.inbox = tz, reader, inbox
 
     def refresh(self):
-        if sys.platform == "win32" and self.reader.available():
-            since = self.inbox.last_time("phone-link")
+        if (sys.platform == "win32" or _mac()) and self.reader.available():
+            since = self.inbox.last_time(getattr(self.reader, "source", "phone-link"))
             self.inbox.add(self.reader.read(since=since - dt.timedelta(minutes=5) if since else None))
 
     def query(self, kind="any", who=None, hours=24, limit=15):
@@ -306,6 +306,8 @@ class Notifications:
         label = {"message": tr("zprávy", "messages"), "call": tr("hovory", "calls"), "notification": tr("oznámení", "notifications")}.get(kind, tr("vše z iPhonu", "everything from the iPhone"))
         if not items:
             hint = "" if sys.platform != "win32" or self.reader.available() else tr(" (Phone Link zatím nic nepředal.)", " (Phone Link hasn't passed anything yet.)")
+            if _mac() and not self.reader.available():
+                hint = tr(" (Zprávy na Macu nejsou přihlášené k Apple ID.)", " (Messages on the Mac are not signed in.)")
             return {"generated text": tr(f"Nic nového ({label}).", f"Nothing new ({label}).") + hint}
         lines = [_format(i, self.tz) for i in reversed(items)]
         return {"generated text": tr(f"Z iPhonu – {label} ({len(items)}):\n", f"From the iPhone – {label} ({len(items)}):\n") + "\n".join(lines),
@@ -329,7 +331,10 @@ class Messages:
         self.settings = settings.get("iphone") or {}
         self.tz, self.state, self.contacts = tz, state, contacts
         self.outbox = outbox
-        self.send_via = self.settings.get("send_via") or "shortcut"  # shortcut | phone-link
+        # shortcut | phone-link (Windows) | messages (macOS: the Mac's Messages app sends it itself)
+        self.send_via = self.settings.get("send_via") or ("messages" if _mac() else "shortcut")
+        if self.send_via == "phone-link" and _mac():
+            self.send_via = "messages"
 
     def resolve(self, to):
         """(display name, phone number) or a list of candidates."""
@@ -382,6 +387,13 @@ class Messages:
             return {"generated text": tr("Nemám žádnou zprávu k odeslání (nebo už vypršela). Řekni mi ji znovu.",
                                          "I have no message to send (or it expired). Please tell me again.")}
         self.state.put("iphone", "pending", None)
+        if self.send_via == "messages":
+            if not _mac():
+                raise AppError(tr("Posílání přes Zprávy funguje jen na Macu.", "Sending through Messages works on a Mac only."))
+            from .mac_messages import send_message
+            service = send_message(pending["number"], pending["text"], self.settings.get("mac_service") or "auto")
+            return {"generated text": tr(f"Odesláno pro {pending['name']} ({service}).", f"Sent to {pending['name']} ({service})."),
+                    "sent": True}
         if self.send_via == "phone-link":
             from urllib.parse import quote
             if sys.platform != "win32":
@@ -414,10 +426,22 @@ class Calls:
                                          f"There are several people in the contacts: {', '.join(resolved)}. Whom should I call?"),
                     "needs clarification": True}
         name, number = resolved
+        if _mac():
+            from .mac_messages import call
+            how = (self.messages.settings.get("call_via") or "phone")
+            call(number, how)
+            label = {"facetime": "FaceTime video", "facetime_audio": "FaceTime audio"}.get(how, tr("iPhone (přes FaceTime na Macu)", "iPhone (through FaceTime on the Mac)"))
+            return {"generated text": tr(f"Volám {name} ({number}) – {label}. Potvrď hovor v okně FaceTime.",
+                                         f"Calling {name} ({number}) – {label}. Confirm the call in the FaceTime window.")}
         if sys.platform != "win32":
             raise AppError(tr("Volání přes Phone Link funguje jen ve Windows.", "Calling through Phone Link works on Windows only."))
         os.startfile(f"tel:{number}")
         return {"generated text": tr(f"Volám {name} ({number}) přes Propojení s telefonem.", f"Calling {name} ({number}) through Phone Link.")}
+
+
+def _mac():
+    import jarvis_platform
+    return jarvis_platform.is_mac()
 
 
 def phone_link_installed():

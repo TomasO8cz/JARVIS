@@ -17,13 +17,14 @@ import sys
 
 import yaml
 
+from jarvis_platform.config import default_config_path, load_config
+
 import apps
 from apps.common import AppError, now, set_language, tr
 
 
 def load(path):
-    with open(path, "r", encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+    config = load_config(path)  # `base:` (config.mac.yaml) is followed
     settings = {"language": config.get("language", "cs"), "assistant_name": config.get("assistant_name") or "Jarvis",
                 **(config.get("apps") or {})}
     settings.setdefault("data_dir", "data/apps")
@@ -127,6 +128,10 @@ def check(settings):
     if "iphone-notifications" in hub.tasks:
         from apps import phone
         def phone_link():
+            import jarvis_platform
+            if jarvis_platform.is_mac():
+                items = hub.part("iphone-reader").read()
+                return tr(f"Zprávy a hovory na Macu: {len(items)} za poslední 2 dny", f"Messages and calls on the Mac: {len(items)} in the last 2 days")
             if sys.platform != "win32":
                 return tr("mimo Windows", "not on Windows")
             if not phone.phone_link_installed():
@@ -138,7 +143,9 @@ def check(settings):
     if music.spotify_enabled():
         step("Spotify", lambda: tr("zařízení: ", "devices: ") + (", ".join(d["name"] for d in music.spotify().devices().get("devices", [])) or tr("žádné (otevři Spotify)", "none (open Spotify)")))
     else:
-        step(tr("Hudba", "Music"), lambda: tr("Spotify není nastavené, použijí se mediální klávesy Windows", "Spotify is not set up, the Windows media keys are used") if sys.platform == "win32" else tr("mimo Windows", "not on Windows"))
+        step(tr("Hudba", "Music"), lambda: tr("Spotify není nastavené, použijí se mediální klávesy Windows", "Spotify is not set up, the Windows media keys are used") if sys.platform == "win32" else
+             tr("Spotify není nastavené, ovládá se aplikace Spotify nebo Hudba (AppleScript)", "Spotify is not set up, the Spotify or Music app is controlled (AppleScript)")
+             if sys.platform == "darwin" else tr("mimo Windows", "not on Windows"))
     for name, ok, detail in results:
         print(f"[{'OK' if ok else tr('CHYBA', 'ERROR')}] {name}: {detail}")
     return all(ok for _, ok, _ in results)
@@ -162,7 +169,7 @@ def try_request(config, settings, text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default="configs/config.pc.yaml")
+    parser.add_argument("--config", default=default_config_path())  # config.mac.yaml on a Mac
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("login").add_argument("service", choices=["google", "microsoft", "spotify", "icloud"])
     sub.add_parser("logout").add_argument("service", choices=["icloud"])

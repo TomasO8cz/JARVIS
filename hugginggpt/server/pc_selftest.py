@@ -1,4 +1,4 @@
-"""Self-test of PC control on your Windows PC. It only reads things or changes them and puts them
+"""Self-test of PC control on your Windows PC or Mac. It only reads things or changes them and puts them
 straight back (volume, clipboard); it never deletes, closes, sends or installs anything.
 
     python pc_selftest.py
@@ -29,9 +29,78 @@ def check(name, fn):
             traceback.print_exc()
 
 
+def main_mac():
+    """The same checks on macOS; also the permissions (Accessibility, Screen Recording, Full Disk Access)."""
+    from pc_control.system_macos import MacSystem
+    from pc_control import known_folders
+    from pc_control.policy import Policy, READ, FORBIDDEN, classify_command
+    from jarvis_platform.hardware import detect, recommend
+    s = MacSystem()
+    print(f"Spuštěno jako root: {'ANO – spouštěj Jarvise jako běžný uživatel' if s.is_admin() else 'ne (správně)'}")
+    check("Hardware a úroveň modelu", lambda: f"{detect()} -> {recommend()['model']}")
+    check("Známé složky", lambda: ", ".join(f"{k}={v}" for k, v in known_folders().items()))
+
+    def volume():
+        level, muted = s.get_volume()
+        s.set_volume(level)
+        return f"{level} %{' (ztlumeno)' if muted else ''}"
+    check("Hlasitost (AppleScript)", volume)
+    check("Jas (brew install brightness)", lambda: f"{s.get_brightness()} %")
+    check("Wi-Fi (networksetup)", lambda: s.wifi_status())
+
+    def clipboard():
+        old = s.get_clipboard()
+        s.set_clipboard("JARVIS selftest ěščřžýáíé")
+        ok = s.get_clipboard() == "JARVIS selftest ěščřžýáíé"
+        s.set_clipboard(old or "")
+        if not ok:
+            raise RuntimeError("schránka nevrátila zapsaný text")
+        return "zápis a čtení i s diakritikou, původní obsah vrácen"
+    check("Schránka (pbcopy/pbpaste)", clipboard)
+
+    def screenshot():
+        path = os.path.join(tempfile.gettempdir(), "jarvis-selftest.png")
+        w, h = s.screenshot(path)
+        os.remove(path)
+        return f"{w}x{h} bodů"
+    check("Snímek obrazovky (Nahrávání obrazovky)", screenshot)
+    check("Okna (Zpřístupnění)", lambda: f"{len(s.list_windows())} oken, aktivní: {s.foreground_title()}")
+    check("Tmavý režim", lambda: "zapnutý" if s.get_dark_mode() else "vypnutý")
+    check("zsh", lambda: s.run_command("date '+%d.%m.%Y %H:%M'", timeout=30)[1].strip())
+    check("Homebrew", lambda: s._brew(["--version"], timeout=30)[1].strip().splitlines()[0])
+
+    def messages():
+        from apps.mac_messages import MacMessagesReader
+        import datetime as dt
+        reader = MacMessagesReader({}, dt.timezone.utc)
+        return f"{len(reader.read())} zpráv a hovorů za 2 dny"
+    check("Zprávy a hovory (Plný přístup k disku)", messages)
+
+    def shortcuts():
+        import jarvis_platform
+        names = jarvis_platform.list_shortcuts()
+        focus = [n for n in names if "focus" in n.lower() or "soustred" in n.lower()]
+        return f"{len(names)} zkratek" + (f", pro režimy: {', '.join(focus)}" if focus else "")
+    check("Zkratky (shortcuts)", shortcuts)
+
+    def safety():
+        p = Policy({}, os.path.dirname(os.path.abspath(__file__)))
+        assert p.change_risk("/System/Library/x.plist")[0] == FORBIDDEN
+        assert p.change_risk(os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "x.yaml"))[0] == FORBIDDEN
+        assert classify_command("diskutil eraseDisk APFS X disk2")[0] == FORBIDDEN
+        assert classify_command("sw_vers")[0] == READ
+        return "macOS, aplikace i Jarvis jsou chráněné"
+    check("Bezpečnostní pravidla", safety)
+
+    print(f"\n{sum(RESULTS)} z {len(RESULTS)} v pořádku.")
+    print("Chybí-li oprávnění: Nastavení → Soukromí a zabezpečení (viz MACOS_NAVOD.md).")
+
+
 def main():
+    if sys.platform == "darwin":
+        return main_mac()
     if sys.platform != "win32":
-        sys.exit("Tento samotest je pro Windows.")
+        sys.exit("Tento samotest je pro Windows nebo macOS.")
     from pc_control.system_windows import WindowsSystem
     from pc_control import known_folders
     from pc_control.policy import Policy, READ, FORBIDDEN, classify_command

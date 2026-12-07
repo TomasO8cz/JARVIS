@@ -31,6 +31,8 @@ import time
 
 import requests
 import yaml
+
+from jarvis_platform.config import default_config_path, load_config
 from flask import Flask, Response, jsonify, request
 
 from apps.common import assistant_name, set_assistant_name, set_language, timezone, tr
@@ -191,11 +193,10 @@ def create_app(settings, jarvis_url="http://127.0.0.1:8004", ask=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default="configs/config.pc.yaml")
+    parser.add_argument("--config", default=default_config_path())  # config.mac.yaml on a Mac
     parser.add_argument("--new-token", action="store_true", help="make a new token (the old one stops working)")
     options = parser.parse_args()
-    with open(options.config, "r", encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+    config = load_config(options.config)  # `base:` (config.mac.yaml) is followed
     settings = {"language": config.get("language", "cs"), **(config.get("apps") or {})}
     settings.setdefault("data_dir", "data/apps")
     set_language(settings.get("language"))

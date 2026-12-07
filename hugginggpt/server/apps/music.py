@@ -58,7 +58,54 @@ def quick_action(text):
     return None
 
 
+MAC_PLAYERS = ("Spotify", "Music")  # the Spotify app and Apple Music, controlled through AppleScript
+MAC_PLAYER_COMMANDS = {"play": "play", "pause": "pause", "toggle": "playpause", "next": "next track",
+                       "previous": "previous track"}
+MAC_RUNNING = 'on run argv\nreturn application (item 1 of argv) is running\nend run'
+MAC_NOW_PLAYING = {
+    "Spotify": 'tell application "Spotify" to if player state is not stopped then return (name of current track) & " – " & (artist of current track)',
+    "Music": 'tell application "Music" to if player state is not stopped then return (name of current track) & " – " & (artist of current track)',
+}
+MAC_VOLUME_STEP = ('on run argv\nset v to (output volume of (get volume settings)) + ((item 1 of argv) as integer)\n'
+                   'if v < 0 then set v to 0\nif v > 100 then set v to 100\nset volume output volume v\nend run')
+MAC_MUTE_TOGGLE = 'set volume output muted (not (output muted of (get volume settings)))'
+
+
+def mac_player(action):
+    """macOS: control the running player (Spotify app first, then Apple Music). None when none runs."""
+    import jarvis_platform as plat
+    for player in MAC_PLAYERS:
+        try:
+            if plat.osascript(MAC_RUNNING, player, timeout=10) != "true":
+                continue
+            if action == "now_playing":
+                title = plat.osascript(MAC_NOW_PLAYING[player], timeout=10)
+                return (tr(f"Hraje ({player}): ", f"Playing ({player}): ") + title + ".") if title else None
+            plat.osascript(f'tell application "{player}" to {MAC_PLAYER_COMMANDS[action]}', timeout=10)
+        except plat.CommandError:
+            continue
+        return {"play": tr("Přehrávám", "Playing"), "pause": tr("Pozastaveno", "Paused"), "toggle": "Play/Pause",
+                "next": tr("Další skladba", "Next track"), "previous": tr("Předchozí skladba", "Previous track")}[action] + f" ({player})."
+    return None
+
+
+def mac_media_key(action, times=1):
+    import jarvis_platform as plat
+    try:
+        if action in ("volume_up", "volume_down"):
+            plat.osascript(MAC_VOLUME_STEP, (3 if action == "volume_up" else -3) * max(1, times), timeout=10)
+        elif action == "mute":
+            plat.osascript(MAC_MUTE_TOGGLE, timeout=10)
+        elif mac_player(action) is None:
+            raise AppError(tr("Nehraje žádný přehrávač (Spotify ani Hudba).", "No player is running (Spotify or Music)."))
+    except plat.CommandError as e:
+        raise AppError(str(e))
+
+
 def press_media_key(action, times=1):
+    import jarvis_platform as plat
+    if plat.is_mac():
+        return mac_media_key(action, times)
     if sys.platform != "win32":
         raise AppError(tr("Mediální klávesy fungují jen ve Windows.", "Media keys work on Windows only."))
     import ctypes
@@ -70,7 +117,10 @@ def press_media_key(action, times=1):
 
 
 def open_uri(uri):
-    if sys.platform == "win32":
+    import jarvis_platform as plat
+    if plat.is_mac():
+        plat.open_target(uri)  # the Spotify app registers spotify: on macOS too
+    elif sys.platform == "win32":
         os.startfile(uri)  # opens the Spotify app at this URI
     else:
         raise AppError(tr("Otevření Spotify funguje jen ve Windows.", "Opening Spotify works on Windows only."))
@@ -80,7 +130,11 @@ def media_session(action):
     """Control the player Windows shows in its media overlay (Spotify app, browser, VLC...)
     through the System Media Transport Controls. Needs the optional packages
     winrt-Windows.Media.Control and winrt-Windows.Foundation; returns None when they are
-    missing or no player is open, and the media keys are used instead."""
+    missing or no player is open, and the media keys are used instead.
+    On macOS the running Spotify app or Apple Music is asked directly through AppleScript."""
+    import jarvis_platform as plat
+    if plat.is_mac():
+        return mac_player(action)
     if sys.platform != "win32":
         return None
     try:
@@ -144,7 +198,7 @@ class Music:
     def _device(self, sp):
         """The device to play on: the active one, the configured one, or this PC."""
         devices = sp.devices().get("devices", [])
-        if not devices and sys.platform == "win32":
+        if not devices and (sys.platform == "win32" or sys.platform == "darwin"):
             open_uri("spotify:")  # start the Spotify app, then wait for it to show up
             for _ in range(10):
                 time.sleep(1.5)

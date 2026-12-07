@@ -86,6 +86,10 @@ class GameList:
             if "\\" in g or "/" in g:
                 if exe and os.path.normcase(exe) == os.path.normcase(g):
                     return True
+                if g.rstrip("/").endswith(".app") and exe.startswith(g.rstrip("/") + "/"):  # macOS bundle
+                    return True
+            elif g.endswith(".app") and g[:-4] == name:  # "Minecraft.app" -> process "Minecraft"
+                return True
             elif g and (g == name or (not g.endswith(".exe") and g + ".exe" == name)):
                 return True
         return False
@@ -215,6 +219,12 @@ class Optimizer:
 
     def _power_plan(self, game):
         wanted = str(self.s.get("power_plan", "high") or "keep").lower()
+        if wanted != "keep" and getattr(self.system, "is_mac", False) is True:
+            # macOS has no power plans; keeping the Mac awake while the game runs is the equivalent.
+            if game and self.system.keep_awake(game["pid"]):
+                self._step("keep_awake", pid=game["pid"])
+                return "power:caffeinate"
+            return None
         if wanted == "keep" or not self.system.is_windows:
             return None
         guid = POWER_PLANS.get(wanted, wanted).lower()
@@ -293,6 +303,8 @@ class Optimizer:
                     # Only if nobody changed the plan meanwhile.
                     if self.system.active_power_plan() == step["set"]:
                         self.system.set_power_plan(step["previous"])
+                elif step["kind"] == "keep_awake":
+                    self.system.allow_sleep()
                 elif step["kind"] == "priority":
                     if self.system.is_running(step["pid"], step["name"]):
                         self.system.set_priority(step["pid"], step["previous"])

@@ -31,6 +31,8 @@ profile: # Jarvis learns your preferences and habits from conversations (the loc
   file: data/profile.json # everything it learned; you can read, edit or delete it. Say "zapomeň, že ..." to remove a fact
   max_facts: 60
   min_habit_count: 3 # a topic counts as a habit after this many requests at that time of day
+  memory: true # keep every conversation (data/memory.jsonl) and recall related ones
+  lessons: true # learn lessons from mistakes and follow them
 primary_provider: auto # who leads: auto (from subscriptions), claude, chatgpt, both (Claude first, ChatGPT when Claude is out) or local (offline)
 anthropic:
   # claude_code = your Claude Pro/Max subscription through Claude Code (`claude -p`); install

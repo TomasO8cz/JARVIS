@@ -63,6 +63,8 @@ class ProfileStore:
         self.memory = []  # (words, time, question, answer)
         self._load_memory()
         self.max_lessons = settings.get("max_lessons", 40)
+        self.use_memory = settings.get("memory", True)    # store and recall conversations (memory.jsonl)
+        self.use_lessons = settings.get("lessons", True)  # record and use lessons from mistakes
         self.min_habit_count = settings.get("min_habit_count", 3)
         self.logger = logger
         self.lock = threading.Lock()
@@ -152,6 +154,8 @@ class ProfileStore:
             pass
 
     def remember_conversation(self, question, answer):
+        if not self.use_memory:
+            return
         entry = {"time": time.strftime("%Y-%m-%d %H:%M"), "question": question[:2000], "answer": str(answer)[:2000]}
         with self.lock:
             self._refresh()
@@ -164,7 +168,7 @@ class ProfileStore:
     def recall_conversations(self, query, exclude=""):
         """Earlier conversations most related to the query, oldest first."""
         q = words(query)
-        if not q or not self.recall:
+        if not q or not self.recall or not self.use_memory:
             return []
         scored = []
         with self.lock:
@@ -180,6 +184,8 @@ class ProfileStore:
 
     # --- lessons from mistakes -----------------------------------------------------------
     def add_lesson(self, lesson):
+        if not self.use_lessons:
+            return False
         lesson = (lesson or "").strip()
         if not lesson or len(lesson) > 300:
             return False
@@ -229,7 +235,7 @@ class ProfileStore:
             ranked = sorted(range(len(facts)), key=lambda i: (len(q & words(facts[i])), i), reverse=True)
             facts = [facts[i] for i in sorted(ranked[:self.facts_in_prompt])]
         recalled = self.recall_conversations(query, exclude=query) if query else []
-        lessons = [l["text"] for l in self.data.get("lessons", [])]
+        lessons = [l["text"] for l in self.data.get("lessons", [])] if self.use_lessons else []
         habits = self.habits()
         if not facts and not habits and not lessons and not recalled:
             return ""

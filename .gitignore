@@ -167,3 +167,5 @@ dmypy.json
 
 # Claude answers and corrections collected to train the local model
 hugginggpt/server/data/distill/
+hugginggpt/server/data/apps/
+hugginggpt/server/logs/

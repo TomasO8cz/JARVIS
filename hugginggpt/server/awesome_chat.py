@@ -30,6 +30,7 @@ try:  # removed in huggingface_hub 1.0; only the old serverless API path uses it
 except ImportError:
     InferenceApi = None
 import online_inference
+import apps as app_connectors
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--config", type=str, default="configs/config.default.yaml")
@@ -171,6 +172,12 @@ choose_model_prompt = config["prompt"]["choose_model"]
 response_results_prompt = config["prompt"]["response_results"]
 
 parse_task_tprompt = config["tprompt"]["parse_task"]
+# App connectors (music, calendar, e-mail, Microsoft 365, Google Workspace, opening apps): see apps/.
+APPS = app_connectors.AppHub(config["apps"], logger) if (config.get("apps") or {}).get("enabled") else None
+if APPS is not None:
+    parse_task_tprompt += APPS.planner_note()
+    _demos = json.loads(parse_task_demos_or_presteps)
+    parse_task_demos_or_presteps = json.dumps(_demos + APPS.planner_demos(), ensure_ascii=False)
 choose_model_tprompt = config["tprompt"]["choose_model"]
 response_results_tprompt = config["tprompt"]["response_results"]
 
@@ -304,6 +311,7 @@ DEFAULT_STAGE_BACKENDS = {
     "choose_model": "local",       # runs once per task and is an easy pick from a short list
     "response_results": "claude",  # the final answer the user reads
     "chitchat": "local",           # plain conversation stays on the PC
+    "app_command": "claude",       # turning a request for an app into a command that changes things
 }
 BACKEND_COOLDOWN_SECONDS = 300
 _backend_down_until = {"claude": 0.0, "chatgpt": 0.0, "local": 0.0}
@@ -1095,6 +1103,41 @@ def collect_result(command, choose, inference_result):
     return result
 
 
+def app_llm(api_key, api_type, api_endpoint):
+    """The LLM function the app connectors use: (system, user) -> text. Routed like every
+    other stage (`app_command`), so a local answer is checked by Claude."""
+    def ask(system, user):
+        data = {
+            "model": LLM,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": 0,
+            "api_key": api_key,
+            "api_type": api_type,
+            "api_endpoint": api_endpoint,
+            "stage": "app_command",
+        }
+        answer = send_request(data)
+        if isinstance(answer, dict):
+            message = answer["error"]["message"] if isinstance(answer.get("error"), dict) else str(answer)
+            raise app_connectors.AppError(f"Jazykový model neodpověděl: {message}")
+        return answer
+    return ask
+
+def run_app_task(command, results, api_key, api_type, api_endpoint):
+    task = command["task"]
+    text = command["args"].get("text", "")
+    result = APPS.run(task, text, app_llm(api_key, api_type, api_endpoint))
+    results[command["id"]] = collect_result(command, {"id": f"app:{task}", "reason": "Connected app on this PC."}, result)
+    return "error" not in result
+
+def app_answer(results):
+    """The answer when every task was an app task: what the apps said, without another LLM call."""
+    lines = []
+    for _, r in sorted(results.items()):
+        out = r["inference result"]
+        lines.append(out.get("generated text") or (f"Nepodařilo se: {out['error']}" if "error" in out else json.dumps(out, ensure_ascii=False)))
+    return "\n\n".join(lines)
+
 def run_task(input, command, results, api_key, api_type, api_endpoint):
     id = command["id"]
     args = command["args"]
@@ -1172,6 +1215,9 @@ def run_task(input, command, results, api_key, api_type, api_endpoint):
 
     command["args"] = args
     logger.debug(f"parsed task: {command}")
+
+    if APPS is not None and task in APPS.tasks:
+        return run_app_task(command, results, api_key, api_type, api_endpoint)
 
     if task.endswith("-text-to-image") or task.endswith("-control"):
         if inference_mode != "huggingface":
@@ -1282,6 +1328,13 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     logger.info("*"*80)
     logger.info(f"input: {input}")
 
+    if APPS is not None and isinstance(input, str):
+        quick = APPS.quick(input)  # "další", "pauza", ... without any LLM call
+        if quick is not None:
+            message = quick.get("generated text") or f"Nepodařilo se: {quick.get('error')}"
+            record_case(success="error" not in quick, **{"input": input, "task": "music-control (quick)", "response": message, "op": "app"})
+            return {"message": message}
+
     task_str = parse_task(context, input, api_key, api_type, api_endpoint)
 
     if "error" in task_str:
@@ -1355,7 +1408,13 @@ def chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning 
     logger.debug(results)
     if return_results:
         return results
-    
+
+    if APPS is not None and results and (config["apps"].get("direct_answers", True)) and all(
+            r["task"]["task"] in APPS.tasks for r in results.values()):
+        response = app_answer(results)
+        record_case(success=True, **{"input": input, "task": task_str, "results": results, "response": response, "during": time.time() - start, "op": "app"})
+        return {"message": response}
+
     response = response_results(input, results, api_key, api_type, api_endpoint).strip()
 
     end = time.time()
@@ -1453,6 +1512,9 @@ def server():
     waitress.serve(app, host=host, port=port)
 
 if __name__ == "__main__":
+    if APPS is not None and args.mode in ["server", "cli"]:
+        # e.g. the e-mail watcher that makes calendar events from new spreadsheets (if enabled)
+        APPS.start_background(lambda: app_llm(API_KEY, API_TYPE, API_ENDPOINT))
     if args.mode == "test":
         test()
     elif args.mode == "server":

@@ -24,11 +24,11 @@
 .loading {
   display: block;
   font-size: 0;
-  color: #000;
+  color: #45e3ff;
 }
 
 .loading.la-dark {
-  color: #333;
+  color: #45e3ff;
 }
 
 .loading > div {

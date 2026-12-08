@@ -29,7 +29,7 @@ Co v Hubu najdeš:
 
 Bezpečnost nastavení: každá hodnota se před uložením zkontroluje (rozsahy, formáty, rozvrh bez překryvů…), stará verze se uloží do `server/configs/backups/` (posledních 30), zápis je atomický a komentáře v YAML zůstanou. Hub běží jen na `127.0.0.1` s náhodným tokenem, takže ho jiné weby v prohlížeči neovládnou. Hesla se neukládají (jen hash, stejně jako v `remote/`), nový klíč pro PocketPal se ukáže jen jednou.
 
-Vzhled: tmavé „vesmírné“ téma, živá hvězdná obloha se souhvězdím Orionu a padajícími hvězdami, úvodní animace s logem, plynulé přechody stránek, záře a animace tlačítek, přepínačů a ukazatelů. Když je ve Windows vypnuté „Zobrazovat animace“ (omezení pohybu), všechny animace se zastaví. Obloha se nekreslí, když je okno skryté, takže při hraní nebere výkon.
+Vzhled: holografický HUD (vlastní design): tmavé pozadí s mřížkou a jemnými řádky, azurové světelné linky, rohové závorky panelů, znak ORION (otáčející se prstence kolem souhvězdí Orionu), kruhové ukazatele procesoru, RAM, VRAM a limitu Clauda, zaměřovač se souhvězdím a radarovým paprskem v pozadí, úvodní spouštěcí sekvence, hodiny a stav v horní liště. Stejný vzhled má i webový chat ORIONa (`hugginggpt/web`, port 9999). Když je ve Windows vypnuté „Zobrazovat animace“, všechny animace se zastaví. Pozadí se nekreslí, když je okno skryté, takže při hraní nebere výkon.
 
 Ruční spuštění (ve složce instalace):
 
@@ -46,7 +46,7 @@ Testy: `python -m pytest hugginggpt/hub/tests`.
 The installer sets the Hub up, adds **“ORION Hub”** shortcuts and opens it with `--first-run` at the end. Everything is configured automatically; the Hub changes any of it.
 
 - The assistant is now called **ORION** (Operational Reasoning and Intelligent Orchestration Network), formerly Jarvis. The name is the `assistant_name` setting (default `ORION`); UI texts say "Jarvis" internally and are shown with the chosen name. Code and folders keep the `jarvis` names for compatibility.
-- Look: dark space theme, a live star sky with the Orion constellation (`web/fx.js`, canvas, ~30 fps, paused when hidden), an opening animation, page transitions and glow. Everything stops with `prefers-reduced-motion`.
+- Look: an original holographic HUD: grid and scan lines, azure light lines, bracketed panels, the ORION emblem (rings turning around the Orion constellation), ring gauges for CPU, RAM, VRAM and the Claude budget, a reticle with the constellation and a radar sweep (`web/fx.js`, canvas, ~30 fps, paused when hidden), a start-up sequence, a clock and status bar. The web chat (`hugginggpt/web`, port 9999) shares the look (`src/assets/hud.css`, `HudEmblem.vue`). Everything stops with `prefers-reduced-motion`.
 
 - Reads and writes `hugginggpt/server/configs/config.user.yaml` (created from `config.pc.yaml` if missing) and `hugginggpt/remote/config.yaml`. `--config PATH` picks another file.
 - Every value is validated against `schema.py`; the old file is backed up to `configs/backups/`, written atomically, and YAML comments stay. Strings PyYAML would misread (`14:30`, `yes`) are quoted.

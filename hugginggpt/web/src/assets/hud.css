@@ -1,0 +1,124 @@
+/* ORION web chat: holographic HUD look (same family as ORION Hub). Azure light lines on near-black,
+   corner brackets, calm motion; all motion stops with "reduce motion". */
+:root {
+  --bg: #02060d; --bg2: #061224;
+  --cy: #45e3ff; --cy2: #12a8ff; --cy-glow: rgba(69, 227, 255, .45);
+  --amber: #ffb547; --ok: #3dffb5; --bad: #ff4f6d;
+  --text: #dff6ff; --muted: #7fa3b8;
+  --hud: "Bahnschrift", "DIN Alternate", "Segoe UI Semibold", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: dark;
+}
+html, body { background-color: var(--bg); color: var(--text); }
+body {
+  background:
+    radial-gradient(900px 600px at 80% 90%, rgba(18, 168, 255, .12), transparent 60%),
+    radial-gradient(700px 500px at 10% 0%, rgba(69, 227, 255, .08), transparent 60%),
+    linear-gradient(rgba(69, 227, 255, .035) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgba(69, 227, 255, .035) 1px, transparent 1px) 0 0 / 32px 32px,
+    radial-gradient(ellipse at center, var(--bg2) 0%, var(--bg) 75%);
+  background-attachment: fixed;
+}
+/* scan lines and a slow light band, like a projected hologram */
+body::after { content: ""; position: fixed; inset: 0; z-index: 60; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .02) 0 1px, transparent 1px 3px); }
+::selection { background: rgba(69, 227, 255, .35); color: #fff; }
+
+/* --- emblem ------------------------------------------------------------------------------------- */
+.hud-emblem { overflow: visible; filter: drop-shadow(0 0 6px var(--cy-glow)); }
+.hud-emblem .e-ring, .hud-emblem .e-core { fill: none; stroke: var(--cy); transform-box: view-box; transform-origin: 50px 50px; }
+.hud-emblem .e-ticks { stroke-width: 2.2; stroke-dasharray: .7 4.2; opacity: .55; animation: hud-spin 40s linear infinite; }
+.hud-emblem .e-outer { stroke-width: .6; opacity: .5; }
+.hud-emblem .e-seg { stroke-width: 2.6; stroke-dasharray: 14 5 3 5; opacity: .75; animation: hud-spin 16s linear infinite reverse; }
+.hud-emblem .e-arc { stroke-width: 1.4; stroke-dasharray: 46 164; opacity: .95; animation: hud-spin 5s linear infinite; }
+.hud-emblem .e-dots { stroke-width: 1.2; stroke-dasharray: .5 2.6; opacity: .5; animation: hud-spin 24s linear infinite; }
+.hud-emblem .e-core { fill: rgba(69, 227, 255, .07); stroke-width: .5; }
+.hud-emblem .e-lines line { stroke: rgba(140, 235, 255, .7); stroke-width: .6; }
+.hud-emblem .e-star { fill: #e8fbff; }
+.hud-emblem .e-star.warm { fill: var(--amber); }
+.hud-emblem.busy .e-arc { animation-duration: 1.2s; }
+.hud-emblem.busy .e-seg { animation-duration: 4s; }
+
+/* the big reticle behind the chat */
+.hud-backdrop { position: fixed; z-index: 0; pointer-events: none; right: -12vmin; bottom: -12vmin; width: 70vmin; height: 70vmin; opacity: .18; }
+.hud-backdrop .hud-emblem { width: 100%; height: 100%; }
+.hud-sweep { position: fixed; z-index: 0; pointer-events: none; right: -12vmin; bottom: -12vmin; width: 70vmin; height: 70vmin; border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(69, 227, 255, .14), transparent 12%, transparent); opacity: .5;
+  -webkit-mask: radial-gradient(circle, #000 60%, transparent 61%); mask: radial-gradient(circle, #000 60%, transparent 61%);
+  animation: hud-spin 9s linear infinite; }
+
+/* --- frame -------------------------------------------------------------------------------------- */
+.hud-shell { position: relative; z-index: 1; }
+.hud-column { background: linear-gradient(180deg, rgba(4, 18, 34, .55), rgba(2, 10, 20, .55));
+  border-left: 1px solid rgba(69, 227, 255, .16); border-right: 1px solid rgba(69, 227, 255, .16);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.hud-header { background: linear-gradient(180deg, rgba(2, 8, 16, .95), rgba(2, 8, 16, .8)); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.hud-header::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+  background: linear-gradient(90deg, var(--cy), rgba(69, 227, 255, .15) 35%, rgba(69, 227, 255, .15) 65%, var(--cy)); box-shadow: 0 0 10px var(--cy-glow); }
+.hud-title { font: 600 22px/1 var(--hud); letter-spacing: .3em; color: #effdff; text-shadow: 0 0 14px var(--cy-glow); }
+.hud-sub { font: 9.5px/1.3 var(--hud); letter-spacing: .2em; text-transform: uppercase; color: var(--cy); opacity: .8; }
+.hud-status { font: 10.5px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--cy); }
+.hud-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: hud-blink 2s ease-in-out infinite; }
+.hud-dot.busy { background: var(--cy); box-shadow: 0 0 10px var(--cy); animation-duration: .6s; }
+.hud-icon { width: 34px; height: 34px; display: grid; place-items: center; cursor: pointer; border: 1px solid rgba(69, 227, 255, .35); border-radius: 2px;
+  background: rgba(69, 227, 255, .06); transition: background .25s, box-shadow .25s, border-color .25s; }
+.hud-icon:hover { background: rgba(69, 227, 255, .16); border-color: var(--cy); box-shadow: 0 0 14px rgba(69, 227, 255, .35); }
+.hud-icon img { width: 18px; filter: invert(84%) sepia(40%) saturate(900%) hue-rotate(160deg) brightness(105%); }
+
+/* --- messages ----------------------------------------------------------------------------------- */
+.msg { position: relative; padding: 12px 16px; border: 1px solid rgba(69, 227, 255, .18); border-radius: 3px; color: var(--text);
+  background: linear-gradient(160deg, rgba(10, 34, 58, .72), rgba(4, 14, 28, .7));
+  box-shadow: inset 0 0 24px rgba(69, 227, 255, .04), 0 8px 24px rgba(0, 0, 0, .35);
+  animation: hud-rise .45s var(--ease) both; }
+.msg::before { content: ""; position: absolute; inset: -1px; pointer-events: none;
+  background:
+    linear-gradient(var(--c, var(--cy)), var(--c, var(--cy))) top left / 14px 2px no-repeat,
+    linear-gradient(var(--c, var(--cy)), var(--c, var(--cy))) top left / 2px 14px no-repeat,
+    linear-gradient(var(--c, var(--cy)), var(--c, var(--cy))) bottom right / 14px 2px no-repeat,
+    linear-gradient(var(--c, var(--cy)), var(--c, var(--cy))) bottom right / 2px 14px no-repeat;
+  filter: drop-shadow(0 0 3px var(--c, var(--cy))); opacity: .85; }
+.msg.user { --c: #9ff3ff; margin-left: 12%; background: linear-gradient(160deg, rgba(18, 168, 255, .16), rgba(6, 30, 52, .7)); border-color: rgba(69, 227, 255, .3); }
+.msg.assistant { margin-right: 8%; }
+.msg.system { --c: var(--amber); border-color: rgba(255, 181, 71, .35); background: linear-gradient(160deg, rgba(255, 181, 71, .1), rgba(20, 14, 4, .7)); }
+.msg-who { font: 600 10.5px/1 var(--hud); letter-spacing: .18em; text-transform: uppercase; color: var(--cy); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.msg-who::before { content: ""; width: 6px; height: 6px; background: currentColor; box-shadow: 0 0 6px currentColor; transform: rotate(45deg); }
+.msg.user .msg-who { color: #bff6ff; justify-content: flex-end; }
+.msg.system .msg-who { color: var(--amber); }
+.msg-text { font-size: 14.5px; line-height: 1.65; color: #d7eef8; }
+.msg a { color: var(--cy) !important; text-decoration: none; border-bottom: 1px dotted rgba(69, 227, 255, .5); }
+.msg a:hover { text-shadow: 0 0 8px var(--cy-glow); }
+.msg img:not(.inline-flex) { max-width: 100%; border: 1px solid rgba(69, 227, 255, .25); border-radius: 2px; }
+.msg audio, .msg video { width: 100%; border-radius: 2px; }
+.msg audio { background: transparent !important; border: 1px solid rgba(69, 227, 255, .25) !important; filter: invert(.88) hue-rotate(170deg); }
+.msg-clip { position: absolute; top: -12px; left: 18px; width: 22px; stroke: var(--cy); }
+
+/* --- input dock --------------------------------------------------------------------------------- */
+.hud-dock { background: linear-gradient(0deg, rgba(2, 8, 16, .97), rgba(2, 8, 16, .85)); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.hud-dock::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--cy), transparent); }
+.hud-hint { font: 11px var(--hud); letter-spacing: .12em; text-transform: uppercase; color: var(--amber); }
+
+/* tailwind's .input / .btn from tailwind.css, in HUD form */
+.input { color: var(--text) !important; background: rgba(2, 12, 24, .85) !important; border: 1px solid rgba(69, 227, 255, .28) !important;
+  border-radius: 2px !important; transition: border-color .25s, box-shadow .25s; }
+.input::placeholder { color: #5f8397; }
+.input:focus { border-color: var(--cy) !important; box-shadow: 0 0 0 1px var(--cy), 0 0 18px rgba(69, 227, 255, .25) !important; --tw-ring-shadow: 0 0 #0000; }
+select.input { font-family: var(--hud); letter-spacing: .06em; }
+select.input option { background: #071628; }
+.hud-send { position: relative; overflow: hidden; color: #01141f !important; font: 600 12px/1 var(--hud) !important; letter-spacing: .14em; text-transform: uppercase;
+  background: linear-gradient(90deg, var(--cy2), var(--cy)) !important; border-radius: 0 !important; box-shadow: 0 0 16px rgba(69, 227, 255, .35);
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px); transition: box-shadow .25s, filter .25s; }
+.hud-send:hover:not(:disabled) { box-shadow: 0 0 26px rgba(69, 227, 255, .6); filter: brightness(1.12); }
+.hud-send:disabled { filter: grayscale(.7) brightness(.6); box-shadow: none; cursor: default; }
+
+/* loading dots in cyan */
+.msg .loading { color: var(--cy) !important; }
+
+@keyframes hud-spin { to { transform: rotate(360deg); } }
+@keyframes hud-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes hud-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  .hud-sweep { display: none; }
+}

@@ -5,8 +5,14 @@ import { RouterLink } from "vue-router";
 import { hugginggpt } from "@/api/hugginggpt";
 import { chatgpt } from "@/api/chatgpt";
 import Loading from "@/components/Loading.vue";
+import HudEmblem from "@/components/HudEmblem.vue";
 import promptCollection from "@/prompt";
-import { HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY, TEXTS, ASSISTANT_NAME } from "@/config";
+import { ASSISTANT_NAME, HUGGINGGPT_BASE_URL, CHAT_GPT_NEEDS_KEY, TEXTS, LANGUAGE } from "@/config";
+
+// HUD header texts (status line under the name)
+const HUD = LANGUAGE === "en"
+  ? { tagline: "the intelligence behind everything", online: "online", busy: "processing", direct: "direct chat", key: "Enter the OpenAI key:" }
+  : { tagline: "the intelligence behind everything", online: "online", busy: "zpracovávám", direct: "přímý chat", key: "Zadej klíč OpenAI:" };
 
 let isChatgpt = ref(false);
 let isTalking = ref(false);
@@ -18,6 +24,12 @@ title.value = isChatgpt.value? "ChatGPT": ASSISTANT_NAME;
 
 isConfig.value = (isChatgpt.value)? true : false
 
+// Answers are shown with v-html (to embed images and audio), so their text is escaped first:
+// nothing in an answer can run as code in the page.
+function escapeHtml(text: string) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 const chatListDom = ref<HTMLDivElement>();
 // const pdf = ref<HTMLDivElement>();
 let messageContent = ref("");
@@ -28,7 +40,6 @@ const roleAlias = ref(isChatgpt.value? roleAliasChatGPT: roleAliasChatHuggingGPT
 const messageList = ref<ChatMessage[]>(isChatgpt.value? promptCollection["chatgpt"][mode.value]: promptCollection["hugginggpt"][mode.value]);
 
 onMounted(() => {
-  document.title = ASSISTANT_NAME;
   const apiKey = loadConfig();
   if (apiKey) {
     // switchConfigStatus(); //close
@@ -87,7 +98,7 @@ const messageListMM = computed(() => {
       messageListMM.push(message)
       continue
     }
-    var content = message.content
+    var content = escapeHtml(message.content)
     var role = message.role
     
     var image_urls = content.match(/(http(s?):|\/)([/|.|\S||\w|:|-])*?\.(?:jpg|jpeg|tiff|gif|png)/g)
@@ -132,7 +143,7 @@ const messageListMM = computed(() => {
         end += seq_added_accum
         const replace_str = `<span class="inline-flex items-baseline">
             <a class="text-sky-800 inline-flex font-bold items-baseline" target="_blank" href="${audio_urls[j].startsWith("http")?audio_urls[j]:HUGGINGGPT_BASE_URL+audio_urls[j]}">
-              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="/audio.svg"/>
+              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="./audio.svg"/>
               <span class="mx-1">[Audio]</span>
             </a>
           </span>`
@@ -160,7 +171,7 @@ const messageListMM = computed(() => {
         end += seq_added_accum
         const replace_str = `<span class="inline-flex items-baseline">
             <a class="text-sky-800 inline-flex font-bold items-baseline" target="_blank" href="${video_urls[j].startsWith("http")?video_urls[j]:HUGGINGGPT_BASE_URL+video_urls[j]}">
-              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="/video.svg"/>
+              <img class="inline-flex self-center w-5 h-5 rounded-full mx-1" src="./video.svg"/>
               <span class="mx-1">[video]</span>
             </a>
           </span>`
@@ -307,101 +318,70 @@ watch(messageListMM, () => nextTick(() => {
 </script>
 
 <template>
-  <div class="flex flex-row justify-center verflow-auto">
-    <!-- <button @click="generateScreenshot">Generate Screenshot</button> -->
-  <div class="flex flex-col h-screen max-w-lg border-x-2 border-slate-200">
-    
-    
-    <div class="flex flex-col h-20">
-      <div class="flex flex-nowrap fixed max-w-lg w-full items-center justify-between top-0 px-6 py-6 bg-gray-100 z-50 h-20">
-        <div class="font-bold w-1/4">
-          <!-- <img src="@/assets/chatgpt.svg" class="w-7 mr-1 inline"/>
-          x
-          <img src="@/assets/huggingface.svg" class="w-8 ml-1  inline"/> -->
-          <img src="@/assets/logo.svg" class="w-24 ml-1  inline"/>
-        </div>
+  <div class="hud-shell flex flex-row justify-center">
+  <div class="hud-column flex flex-col h-screen w-full max-w-3xl" style="height: 100dvh">
 
-        <div class="text-2xl font-bold w-1/2 flex justify-center">
-          <RouterLink to="/">{{title}}</RouterLink>
-        </div>
-        
-        <div class="text-sm cursor-pointer w-1/4 flex flex-row justify-end" @click="!isChatgpt || clickConfig()" @dblclick="switchChatGPT()">
-            <img src="@/assets/setting.svg" class="w-7 block" title="click to switch to configuration OpenAI key or double click to switch HuggingGPT and ChatGPT"/>
-        </div>
+    <header class="hud-header relative flex items-center gap-4 px-5 py-3 z-50">
+      <HudEmblem :class="['w-12 h-12 shrink-0', { busy: isTalking }]" />
+      <div class="flex-1 min-w-0">
+        <RouterLink to="/" class="hud-title block">{{ title }}</RouterLink>
+        <div class="hud-sub mt-1 truncate">{{ isChatgpt ? HUD.direct : HUD.tagline }}</div>
       </div>
-    </div>
+      <div class="hud-status hidden sm:flex items-center gap-2">
+        <span :class="['hud-dot', { busy: isTalking }]"></span>{{ isTalking ? HUD.busy : HUD.online }}
+      </div>
+      <div class="hud-icon" @click="!isChatgpt || clickConfig()" @dblclick="switchChatGPT()"
+           title="click to switch to configuration OpenAI key or double click to switch HuggingGPT and ChatGPT">
+        <img src="@/assets/setting.svg" alt="" />
+      </div>
+    </header>
 
-    <div class="flex-1 overflow-auto"  ref="pdf">
-      <div class="m-5" ref="chatListDom">
-        <div class="relative border-2 rounded-xl p-3" :class="{'bg-violet-50':item.role=='user', 'bg-blue-50':item.role=='assistant', 'bg-yellow-50':item.role=='system', 'mt-4': item.first, 'mt-1': !item.first }" v-for="item of messageListMM" >
-          <svg xmlns="http://www.w3.org/2000/svg" v-if="!item.first"  fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-6 absolute -top-4 left-4 stroke-slate-400">
+    <div class="flex-1 overflow-auto" ref="pdf">
+      <div class="mx-4 my-5 sm:mx-6" ref="chatListDom">
+        <div class="msg" :class="[item.role, { 'mt-5': item.first, 'mt-2': !item.first }]" v-for="item of messageListMM">
+          <svg xmlns="http://www.w3.org/2000/svg" v-if="!item.first" fill="none" viewBox="0 0 24 24" stroke-width="1.5" class="msg-clip">
             <path stroke-linecap="round" stroke-linejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13" />
           </svg>
-          <div v-if="item.first" class="font-bold text-sm mb-3 inline">{{roleAlias[item.role]}} :</div>
-          <span
-            class="text-sm text-slate-600 whitespace-pre-wrap leading-relaxed"
-            v-if="item.content && item.type === 'text'"
-            ><div class="break-words" v-html="item.content" ></div>
-          </span>
-          <img
-            class="text-sm text-slate-600 whitespace-pre-wrap leading-relaxed"
-            v-else-if="item.content && item.type === 'image'" :src="item.content"
-          />
-          <audio controls class="w-full text-blue-100" v-else-if="item.content && item.type === 'audio'" :src="item.content">
-            </audio>
-
-          <video class="w-full" v-else-if="item.content && item.type === 'video'" controls>
-              <source :src="item.content" type="video/mp4">
+          <div v-if="item.first" class="msg-who">{{ roleAlias[item.role] }}</div>
+          <div class="msg-text whitespace-pre-wrap" v-if="item.content && item.type === 'text'">
+            <div class="break-words" v-html="item.content"></div>
+          </div>
+          <img v-else-if="item.content && item.type === 'image'" :src="item.content" />
+          <audio controls v-else-if="item.content && item.type === 'audio'" :src="item.content"></audio>
+          <video v-else-if="item.content && item.type === 'video'" controls>
+            <source :src="item.content" type="video/mp4">
           </video>
-
-          <pre class="" v-else-if="item.content && item.type === 'code'">
-            <code>
-              {{item.content}}
-            </code>
-          </pre>
-          
+          <pre v-else-if="item.content && item.type === 'code'"><code>{{ item.content }}</code></pre>
           <Loading class="mt-2" v-else />
         </div>
-
       </div>
     </div>
 
-    <div class="sticky bottom-0 w-full p-3 bg-gray-100">
-      <div class="-mt-2 m-1 text-sm text-gray-500" v-if="isConfig">
-        Please input OpenAI key:
-      </div>
-      <div class="flex">
+    <div class="hud-dock relative sticky bottom-0 w-full p-3 sm:px-5" style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom))">
+      <div class="hud-hint mb-2" v-if="isConfig">{{ HUD.key }}</div>
+      <div class="flex items-stretch gap-2">
         <textarea
           rows="2"
           style="resize:none"
-          class="input"
+          class="input text-base"
           type="text"
           :placeholder="isConfig ? 'sk-xxxxxxxxxx' : TEXTS.inputPlaceholder"
           v-model="messageContent"
           @keydown.enter.prevent="isTalking || sendOrSave()"
         >
         </textarea>
-        <!-- <input
-          class="input"
-          type="text"
-          :placeholder="isConfig ? 'sk-xxxxxxxxxx' : TEXTS.inputPlaceholder"
-          v-model="messageContent"
-          @keydown.enter="isTalking || sendOrSave()"
-        /> -->
-        <div class="flex flex-col justify-center">
-        <select v-model="mode"  class="text-sm input w-20 m-1 h-7 p-1">
-          <option :selected="m=='default'" v-for="m in Object.keys(promptCollection[isChatgpt?'chatgpt':'hugginggpt'])">{{m}}</option>
-        </select>
-
-        <button
-          class="btn bg-green-700 hover:bg-green-800 disabled:bg-green-400 focus:bg-green-800 text-sm w-20 m-1 h-7 p-1"
-          :disabled="!messageList[messageList.length - 1].content"
-          @click="sendOrSave()"
-        >
-          {{ isConfig ? "Save" : "Submit" }}
-        </button>
-      </div>
-
+        <div class="flex flex-col justify-between gap-2">
+          <select v-model="mode" class="input text-xs w-24 h-8 px-2 py-1 mr-0">
+            <option :selected="m=='default'" v-for="m in Object.keys(promptCollection[isChatgpt?'chatgpt':'hugginggpt'])">{{m}}</option>
+          </select>
+          <button
+            class="hud-send w-24 h-9 px-2"
+            :disabled="!messageList[messageList.length - 1].content"
+            @click="sendOrSave()"
+          >
+            {{ isConfig ? TEXTS.save : TEXTS.submit }}
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -418,8 +398,8 @@ pre {
 }
 audio {
   width: 100%;
-  background-color: #fff;
-  border: 1px solid #e2e8f0;
+  background-color: transparent;
+  border: 1px solid rgba(69, 227, 255, .25);
   border-radius: 0.25rem;
   padding: 0.25rem;
   margin: 0;

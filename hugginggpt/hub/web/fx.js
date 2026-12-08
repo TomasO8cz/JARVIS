@@ -1,132 +1,164 @@
-// ORION Hub visual effects: a living star sky with the Orion constellation, shooting stars and the
-// opening animation. Purely decorative: no data, no network. With "reduce motion" turned on in Windows
-// the sky is drawn once and nothing moves.
+// ORION Hub visual effects: a holographic HUD. Rotating rings around the Orion constellation, a slow
+// radar sweep, drifting particles, the ORION emblem and the start-up sequence. Purely decorative: no
+// data, no network. With "reduce motion" on in Windows everything is drawn once and nothing moves.
 (function () {
   "use strict";
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const still = () => reduce.matches;
 
-  // --- opening animation ----------------------------------------------------------------------
+  // --- the ORION emblem (sidebar and start-up): rings with ticks around the constellation ------------
+  const ORION = [
+    [0.47, 0.06, 1.3], [0.27, 0.20, 2.3], [0.63, 0.25, 1.8], [0.40, 0.53, 1.6], [0.47, 0.51, 1.7],
+    [0.54, 0.48, 1.6], [0.37, 0.84, 1.6], [0.70, 0.80, 2.4],
+  ];
+  const LINES = [[0, 1], [0, 2], [1, 3], [2, 5], [3, 4], [4, 5], [3, 6], [5, 7]];
+
+  function emblemSvg() {
+    const c = 50, s = 34, o = c - s / 2;  // constellation box inside the rings
+    const P = ORION.map(([x, y, r]) => [o + x * s, o + y * s, r * 0.55]);
+    const lines = LINES.map(([a, b]) => `<line x1="${P[a][0].toFixed(1)}" y1="${P[a][1].toFixed(1)}" x2="${P[b][0].toFixed(1)}" y2="${P[b][1].toFixed(1)}"/>`).join("");
+    const stars = P.map(([x, y, r], i) => `<circle class="e-star${i === 1 ? " warm" : ""}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}"/>`).join("");
+    return `<svg viewBox="0 0 100 100" aria-hidden="true">
+      <circle class="e-ring e-ticks" cx="50" cy="50" r="47"/>
+      <circle class="e-ring e-outer" cx="50" cy="50" r="43"/>
+      <circle class="e-ring e-seg" cx="50" cy="50" r="38.5"/>
+      <circle class="e-ring e-arc" cx="50" cy="50" r="33.5"/>
+      <circle class="e-ring e-dots" cx="50" cy="50" r="29"/>
+      <circle class="e-core" cx="50" cy="50" r="26"/>
+      <g class="e-lines">${lines}</g>${stars}
+    </svg>`;
+  }
+  document.querySelectorAll("[data-emblem]").forEach(el => { el.innerHTML = emblemSvg(); });
+
+  // --- start-up sequence ---------------------------------------------------------------------------
   const intro = document.getElementById("intro");
   if (intro) {
     const close = () => {
       if (intro.classList.contains("out")) return;
       intro.classList.add("out");
-      setTimeout(() => intro.remove(), 700);
+      setTimeout(() => intro.remove(), 800);
     };
-    if (reduce.matches) intro.remove();
+    if (still()) intro.remove();
     else {
       intro.addEventListener("click", close);
-      setTimeout(close, 2300);
+      setTimeout(close, 2900);
     }
   }
 
-  // --- star sky -------------------------------------------------------------------------------
+  // --- clock in the HUD header -----------------------------------------------------------------------
+  const clock = document.getElementById("hud-clock");
+  if (clock) {
+    const tick = () => {
+      const d = new Date(), lang = document.documentElement.lang || "cs";
+      clock.textContent = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        + "  ·  " + d.toLocaleDateString(lang, { weekday: "short", day: "numeric", month: "numeric" });
+    };
+    tick(); setInterval(tick, 1000);
+  }
+
+  // --- HUD sky ---------------------------------------------------------------------------------------
   const canvas = document.getElementById("sky");
   if (!canvas || !canvas.getContext) return;
   const ctx = canvas.getContext("2d");
-
-  // Orion: positions inside its box (0..1), brightness, colour (Betelgeuse is red, Rigel blue-white).
-  const ORION = [
-    { x: 0.47, y: 0.06, r: 1.3, c: "190,210,255" },  // Meissa
-    { x: 0.27, y: 0.20, r: 2.4, c: "255,170,120" },  // Betelgeuse
-    { x: 0.63, y: 0.25, r: 1.8, c: "190,215,255" },  // Bellatrix
-    { x: 0.40, y: 0.53, r: 1.7, c: "200,220,255" },  // Alnitak
-    { x: 0.47, y: 0.51, r: 1.8, c: "200,220,255" },  // Alnilam
-    { x: 0.54, y: 0.48, r: 1.6, c: "200,220,255" },  // Mintaka
-    { x: 0.37, y: 0.84, r: 1.6, c: "200,220,255" },  // Saiph
-    { x: 0.70, y: 0.80, r: 2.5, c: "170,200,255" },  // Rigel
-  ];
-  const LINES = [[0, 1], [0, 2], [1, 3], [2, 5], [3, 4], [4, 5], [3, 6], [5, 7]];
-
-  let W = 0, H = 0, dpr = 1, stars = [], shooting = null, nextShot = 0, start = 0, box = null, last = 0;
+  const CY = "90,220,255";
+  let W = 0, H = 0, dpr = 1, dust = [], box = null, start = 0, last = 0, running = false;
 
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth; H = window.innerHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round(Math.min(220, (W * H) / 9000));
-    stars = Array.from({ length: n }, () => ({
-      x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.1 + 0.2,
-      a: Math.random() * 0.5 + 0.15, tw: Math.random() * 2 + 0.6, ph: Math.random() * 6.3,
-      v: Math.random() * 0.012 + 0.003,
+    const n = Math.round(Math.min(140, (W * H) / 12000));
+    dust = Array.from({ length: n }, () => ({
+      x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.2 + 0.2,
+      a: Math.random() * 0.35 + 0.08, v: Math.random() * 0.12 + 0.03, ph: Math.random() * 6.3,
     }));
-    const s = Math.min(W * 0.34, H * 0.62, 420);
-    box = { x: W - s - Math.max(24, W * 0.04), y: H * 0.08, s };
-    if (reduce.matches) draw(performance.now());
+    const R = Math.min(W * 0.2, H * 0.36, 260);
+    box = { x: W - R - Math.max(40, W * 0.05), y: H - R - Math.max(40, H * 0.08), R };
+    if (still()) draw(performance.now());
+  }
+
+  function ring(x, y, r, a0, a1, width, alpha) {
+    ctx.lineWidth = width; ctx.strokeStyle = `rgba(${CY},${alpha})`;
+    ctx.beginPath(); ctx.arc(x, y, r, a0, a1); ctx.stroke();
   }
 
   function draw(now) {
-    const t = (now - start) / 1000;
-    const still = reduce.matches;
+    const t = still() ? 99 : (now - start) / 1000;
     ctx.clearRect(0, 0, W, H);
 
-    // nebula glow behind the constellation
-    const gx = box.x + box.s * 0.5, gy = box.y + box.s * 0.5;
-    const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, box.s * 0.9);
-    g.addColorStop(0, "rgba(90,70,200,0.10)"); g.addColorStop(0.5, "rgba(40,120,220,0.05)"); g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-
-    // background stars: slow drift and twinkling
-    for (const s of stars) {
-      if (!still) { s.x -= s.v; if (s.x < -2) s.x = W + 2; }
-      const a = still ? s.a : s.a * (0.65 + 0.35 * Math.sin(t * s.tw + s.ph));
-      ctx.fillStyle = `rgba(210,225,255,${a.toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill();
+    // drifting particles, rising slowly like dust in a projector beam
+    for (const p of dust) {
+      if (!still()) { p.y -= p.v; if (p.y < -2) { p.y = H + 2; p.x = Math.random() * W; } }
+      const a = p.a * (still() ? 1 : 0.6 + 0.4 * Math.sin(t * 1.4 + p.ph));
+      ctx.fillStyle = `rgba(${CY},${a.toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill();
     }
 
-    // constellation lines draw themselves in, then breathe
-    const P = ORION.map(o => ({ ...o, px: box.x + o.x * box.s, py: box.y + o.y * box.s }));
-    const grow = still ? 1 : Math.min(1, Math.max(0, (t - 0.8) / 2.2));
-    const breathe = still ? 0.22 : 0.16 + 0.07 * Math.sin(t * 0.8);
-    ctx.lineWidth = 1;
+    // the reticle: rings turning at different speeds, ticks, a radar sweep, the constellation inside
+    const { x, y, R } = box;
+    const boot = Math.min(1, t / 1.6);
+    const spin = still() ? 0 : t;
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, R * 1.3);
+    glow.addColorStop(0, `rgba(${CY},0.07)`); glow.addColorStop(1, `rgba(${CY},0)`);
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, R * 1.3, 0, 6.283); ctx.fill();
+
+    ring(x, y, R, 0, 6.283 * boot, 1, 0.22);
+    ring(x, y, R * 0.93, spin * 0.15, spin * 0.15 + 4.2 * boot, 2.5, 0.28);
+    ring(x, y, R * 0.93, spin * 0.15 + 4.6, spin * 0.15 + 4.6 + 1.2 * boot, 2.5, 0.14);
+    ring(x, y, R * 0.78, -spin * 0.25, -spin * 0.25 + 1.1 * boot, 1.5, 0.35);
+    ring(x, y, R * 0.78, -spin * 0.25 + 3.14, -spin * 0.25 + 3.14 + 1.1 * boot, 1.5, 0.35);
+    ring(x, y, R * 0.62, 0, 6.283 * boot, 0.8, 0.12);
+    // ticks around the outer ring, every 6°, longer every 30°
+    ctx.strokeStyle = `rgba(${CY},0.25)`; ctx.lineWidth = 1;
+    const rot = spin * 0.05;
+    for (let i = 0; i < 60 * boot; i++) {
+      const a = rot + i * 0.10472, l = i % 5 === 0 ? 10 : 4;
+      ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * (R + 4), y + Math.sin(a) * (R + 4));
+      ctx.lineTo(x + Math.cos(a) * (R + 4 + l), y + Math.sin(a) * (R + 4 + l)); ctx.stroke();
+    }
+    // radar sweep
+    if (!still() && ctx.createConicGradient) {
+      const grad = ctx.createConicGradient(t * 0.7, x, y);
+      grad.addColorStop(0, `rgba(${CY},0.13)`); grad.addColorStop(0.12, `rgba(${CY},0)`); grad.addColorStop(1, `rgba(${CY},0)`);
+      ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(x, y, R * 0.92, 0, 6.283); ctx.fill();
+    }
+    // constellation
+    const s = R * 1.0, ox = x - s / 2, oy = y - s / 2;
+    const P = ORION.map(([px, py, r]) => [ox + px * s, oy + py * s, r]);
+    ctx.lineWidth = 1; ctx.strokeStyle = `rgba(${CY},${(0.35 * boot).toFixed(3)})`;
     LINES.forEach(([a, b], i) => {
-      const k = Math.min(1, Math.max(0, grow * LINES.length - i));
+      const k = Math.min(1, Math.max(0, (t - 0.6) * 4 - i * 0.5));
       if (k <= 0) return;
-      const A = P[a], B = P[b];
-      ctx.strokeStyle = `rgba(120,190,255,${breathe.toFixed(3)})`;
-      ctx.beginPath(); ctx.moveTo(A.px, A.py); ctx.lineTo(A.px + (B.px - A.px) * k, A.py + (B.py - A.py) * k); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[a][0] + (P[b][0] - P[a][0]) * k, P[a][1] + (P[b][1] - P[a][1]) * k); ctx.stroke();
     });
-    P.forEach((p, i) => {
-      const a = still ? 0.9 : Math.min(1, Math.max(0, (t - 0.3 - i * 0.12) / 0.6)) * (0.8 + 0.2 * Math.sin(t * 1.3 + i));
+    P.forEach(([px, py, r], i) => {
+      const a = Math.min(1, Math.max(0, (t - 0.3 - i * 0.1) * 2)) * (still() ? 1 : 0.75 + 0.25 * Math.sin(t * 2 + i));
       if (a <= 0) return;
-      const halo = ctx.createRadialGradient(p.px, p.py, 0, p.px, p.py, p.r * 7);
-      halo.addColorStop(0, `rgba(${p.c},${(0.45 * a).toFixed(3)})`); halo.addColorStop(1, `rgba(${p.c},0)`);
-      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(p.px, p.py, p.r * 7, 0, 6.283); ctx.fill();
-      ctx.fillStyle = `rgba(${p.c},${a.toFixed(3)})`; ctx.beginPath(); ctx.arc(p.px, p.py, p.r, 0, 6.283); ctx.fill();
+      const c = i === 1 ? "255,180,120" : "200,245,255";
+      const halo = ctx.createRadialGradient(px, py, 0, px, py, r * 6);
+      halo.addColorStop(0, `rgba(${c},${(0.5 * a).toFixed(3)})`); halo.addColorStop(1, `rgba(${c},0)`);
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(px, py, r * 6, 0, 6.283); ctx.fill();
+      ctx.fillStyle = `rgba(${c},${a.toFixed(3)})`; ctx.beginPath(); ctx.arc(px, py, r, 0, 6.283); ctx.fill();
     });
-
-    // a shooting star now and then
-    if (!still) {
-      if (!shooting && now > nextShot) {
-        shooting = { x: Math.random() * W * 0.7 + W * 0.2, y: Math.random() * H * 0.35, vx: -(5 + Math.random() * 4), vy: 2 + Math.random() * 2, life: 1 };
-        nextShot = now + 7000 + Math.random() * 9000;
-      }
-      if (shooting) {
-        const s = shooting, tail = 14;
-        const grad = ctx.createLinearGradient(s.x, s.y, s.x - s.vx * tail, s.y - s.vy * tail);
-        grad.addColorStop(0, `rgba(220,235,255,${(0.85 * s.life).toFixed(3)})`); grad.addColorStop(1, "rgba(220,235,255,0)");
-        ctx.strokeStyle = grad; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * tail, s.y - s.vy * tail); ctx.stroke();
-        s.x += s.vx; s.y += s.vy; s.life -= 0.012;
-        if (s.life <= 0 || s.x < -50 || s.y > H + 50) shooting = null;
-      }
-    }
+    // small readouts next to the reticle
+    ctx.font = "10px 'Cascadia Mono', Consolas, monospace"; ctx.fillStyle = `rgba(${CY},${(0.45 * boot).toFixed(3)})`;
+    ctx.fillText("ORION // RA 05h35m  DEC −05°", x - R, y - R - 20);
+    ctx.fillText(`SCAN ${String(Math.floor((spin * 37) % 1000)).padStart(3, "0")}`, x + R - 50, y + R + 28);
   }
 
-  let running = false;
-  function kick() { if (!running && !reduce.matches && !document.hidden) { running = true; requestAnimationFrame(loop); } }
+  function kick() { if (!running && !still() && !document.hidden) { running = true; requestAnimationFrame(loop); } }
   function loop(now) {
     running = false;
-    // about 30 frames a second is plenty for a slow sky and keeps the GPU free for games
+    // about 30 frames a second is plenty and keeps the GPU free for games
     if (now - last > 33) { last = now; draw(now); }
     kick();
   }
 
-  start = performance.now(); nextShot = start + 4000;
+  start = performance.now();
   resize();
   window.addEventListener("resize", resize);
   document.addEventListener("visibilitychange", kick);
-  reduce.addEventListener?.("change", () => { if (reduce.matches) draw(performance.now()); else kick(); });
-  if (reduce.matches) draw(start); else kick();
+  reduce.addEventListener?.("change", () => { if (still()) draw(performance.now()); else kick(); });
+  if (still()) draw(start); else kick();
 })();

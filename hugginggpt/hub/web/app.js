@@ -534,6 +534,26 @@ const SLOT_CS = { weekday: "všední den", weekend: "víkend", morning: "ráno",
 const slotName = s => S.lang === "en" ? s : s.split(" ").map(w => SLOT_CS[w] || w).join(" ");
 function stageName(id) { const f = findField("routing.lead_stages") || {}; const all = [...(findField("routing.advise_stages")?.options || []), ...(f.options || [])];
   const o = all.find(x => x.value === id); return o ? optLabel(o) : id; }
+// Round HUD gauge (SVG ring). The same node is kept per id, so a new value glides to its place.
+const GAUGES = {};
+function gauge(id, pct, value, label) {
+  const NS = "http://www.w3.org/2000/svg", C = 2 * Math.PI * 42;
+  let g = GAUGES[id];
+  if (!g) {
+    const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 100 100");
+    const mk = (cls, r) => { const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", 50); c.setAttribute("cy", 50); c.setAttribute("r", r); c.setAttribute("class", cls); svg.append(c); return c; };
+    mk("g-ticks", 48); mk("g-track", 42); const bar = mk("g-bar", 42); mk("g-inner", 34);
+    bar.style.strokeDasharray = `${C} ${C}`; bar.style.strokeDashoffset = C;
+    const val = h("div", { class: "g-val" }), lab = h("div", { class: "g-lab" });
+    g = GAUGES[id] = { el: h("div", { class: "gauge" }, svg, h("div", { class: "g-txt" }, val, lab)), bar, val, lab };
+  }
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  requestAnimationFrame(() => { g.bar.style.strokeDashoffset = C * (1 - p / 100); });
+  g.el.classList.toggle("hot", p > 75 && p <= 90); g.el.classList.toggle("full", p > 90);
+  g.val.textContent = value; g.lab.textContent = label;
+  return g.el;
+}
+
 function every(ms, fn) { fn(); S.timers.push(setInterval(fn, ms)); }
 
 SPECIAL.dashboard = () => {
@@ -557,18 +577,24 @@ SPECIAL.dashboard = () => {
       s.running && s.id !== "ollama" ? h("button", { class: "small", onclick: () => service(s.id, "stop") }, t("stop"))
         : (!s.running && s.startable ? h("button", { class: "small", onclick: () => service(s.id, "start") }, t("start")) : null))));
     const y = st.system;
-    const kids = [h("h2", {}, t("system"))];
-    if (y.cpu !== undefined) kids.push(h("div", {}, `${t("cpu")}: ${y.cpu} %`), meter(y.cpu),
-      h("div", {}, `${t("ram")}: ${y.ram_used_gb} / ${y.ram_total_gb} GB`), meter(y.ram_percent));
-    for (const g of y.gpus || []) kids.push(h("div", {}, `${t("gpu")}: ${g.name} · ${g.util ?? "?"} % · ${g.vram_used_gb}/${g.vram_total_gb} GB${g.temp ? ` · ${g.temp} °C` : ""}`),
-      meter(g.vram_total_gb ? 100 * g.vram_used_gb / g.vram_total_gb : 0));
-    for (const d of y.drives || []) kids.push(h("div", { class: "muted" }, `${d.mount} ${d.free_gb} GB / ${d.total_gb} GB`));
+    const kids = [h("h2", {}, t("system"))], rings = [];
+    if (y.cpu !== undefined) rings.push(gauge("cpu", y.cpu, `${Math.round(y.cpu)}%`, t("cpu")),
+      gauge("ram", y.ram_percent, `${y.ram_used_gb}`, `${t("ram")} / ${y.ram_total_gb} GB`));
+    (y.gpus || []).forEach((g, i) => rings.push(gauge("gpu" + i, g.vram_total_gb ? 100 * g.vram_used_gb / g.vram_total_gb : 0,
+      `${g.vram_used_gb}`, `VRAM / ${g.vram_total_gb} GB`)));
+    if (rings.length) kids.push(h("div", { class: "gauges" }, ...rings));
+    for (const g of y.gpus || []) kids.push(h("div", { class: "readout" }, `${t("gpu")}: ${g.name} · ${g.util ?? "?"} %${g.temp ? ` · ${g.temp} °C` : ""}`));
+    for (const d of y.drives || []) kids.push(h("div", { class: "readout drive" }, h("span", {}, d.mount),
+      meter(d.total_gb ? 100 * (d.total_gb - d.free_gb) / d.total_gb : 0), h("span", { class: "muted" }, `${d.free_gb} / ${d.total_gb} GB`)));
     fill(sys, ...kids);
+    const core = st.services.find(s => s.id === "jarvis");
+    const hs = document.getElementById("hud-status");
+    if (hs && core) { hs.textContent = `${assistantName()} · ${core.running ? "ONLINE" : "OFFLINE"}`; hs.parentNode.classList.toggle("off", !core.running); }
     const b = st.budget || {};
     fill(bud, h("h2", {}, t("budget")),
       b.enabled === false ? h("span", { class: "badge off" }, t("disabled")) :
-        h("div", {}, h("div", { class: "big" }, `${b.percent ?? 0} %`),
-          b.weekly ? h("div", { class: "muted" }, `$${b.spent ?? 0} ${t("of")} $${b.weekly} · ${t("spent")}`) : h("div", { class: "muted" }, t("none")), meter(b.percent),
+        h("div", {}, h("div", { class: "gauges" }, gauge("budget", b.percent, `${b.percent ?? 0}%`, "Claude")),
+          b.weekly ? h("div", { class: "muted" }, `$${b.spent ?? 0} ${t("of")} $${b.weekly} · ${t("spent")}`) : h("div", { class: "muted" }, t("none")),
           b.week_reset ? h("div", { class: "muted" }, `${t("reset")}: ${new Date(b.week_reset).toLocaleString(S.lang)}`) : null),
       h("div", { style: "margin-top:12px" }, `${t("mode")}: `, h("b", {}, st.mode ? (t("modes")[st.mode.mode] || st.mode.mode) : t("modeNone"))));
   });

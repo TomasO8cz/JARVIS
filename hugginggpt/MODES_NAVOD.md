@@ -35,6 +35,8 @@ Libovolný program (.exe) může být hra. Možnosti:
 - v příkazové řádce: `python modes_setup.py add "C:\Games\Hra\hra.exe"`,
 - nebo do configu: `modes.game.games: [cs2.exe, "C:\\Games\\Hra\\hra.exe"]`.
 
+**Unreal Engine** zapne herní režim sám, i když není v seznamu her (`UnrealEditor.exe` pro UE5, `UE4Editor.exe` pro UE4). Editor je náročný, takže dostane stejně jako hra plán Vysoký výkon, vyšší prioritu a volnou grafiku. Protože v něm pracuješ, ostatní okna se neshazují na lištu a Word, Excel ani jiné aplikace se nezavírají. Seznam takových programů je v `modes.game.heavy_apps` (přidat jde třeba Blender: `heavy_apps: [UnrealEditor.exe, UE4Editor.exe, blender.exe]`, vypnout `heavy_apps: []`).
+
 Odebrání: „odeber hru cs2.exe“, seznam: „seznam her“ nebo `python modes_setup.py games`.
 
 ### Co herní režim udělá s PC

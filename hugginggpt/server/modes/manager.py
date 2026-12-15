@@ -109,10 +109,10 @@ class ModeManager:
                 self.triggers[name] = CalendarTrigger(cfg["calendar"], calendar_source, logger)
         self.game_cfg = dict(self.s.get("game") or {})
         self.game_cfg.setdefault("assistant_name", self.name)
-        self.games = GameList(self.game_cfg.get("games"), f"{data_dir}/games.json")
+        self.games = GameList(self.game_cfg.get("games"), f"{data_dir}/games.json", self.game_cfg.get("heavy_apps"))
         self.watcher = GameWatcher(self.games, self.system, int(self.game_cfg.get("exit_grace_seconds", 15)), clock=monotonic)
         self.optimizer = Optimizer(self.game_cfg, self.system, f"{data_dir}/restore.json", logger,
-                                   ollama_url=self.s.get("ollama_url"))
+                                   ollama_url=self.s.get("ollama_url"), is_heavy=self.games.is_heavy)
         phone = self.s.get("phone") or {}
         self.phone = Ntfy(phone.get("server"), phone.get("topic"), phone.get("token"), topic_file=f"{data_dir}/phone.json")
         self.lock = threading.RLock()

@@ -24,6 +24,8 @@ Keep the topic secret: anyone who knows it can read the notifications (`--new-to
 
 Any .exe can be a game: say **"this is a game"** while it runs in front, **"add game cs2.exe"**, run `python modes_setup.py add "C:\Games\X\x.exe"`, or list it in `modes.game.games`. Remove: "remove game cs2.exe"; list: "list games".
 
+**Unreal Engine** turns game mode on by itself (`UnrealEditor.exe` for UE5, `UE4Editor.exe` for UE4): High performance, higher priority and a free GPU, but other windows stay where they are and no app is closed, because you work in them. The list is `modes.game.heavy_apps` (`[]` turns it off).
+
 While a game runs (each step can be switched off in `modes.game`, and all of it is undone after the game, even after a crash: `data/modes/restore.json`, manual `python modes_setup.py restore`):
 
 - Ollama's model is unloaded from VRAM; ORION answers through Claude/ChatGPT and uses the local model only as a last resort (`local_llm_while_gaming`).

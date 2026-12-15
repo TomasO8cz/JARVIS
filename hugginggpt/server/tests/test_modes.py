@@ -321,6 +321,46 @@ class GameListTests(unittest.TestCase):
             self.assertEqual(games.remove("cs2.exe"), (False, True))
 
 
+class HeavyAppTests(unittest.TestCase):
+    """Unreal Engine turns game mode on like a game, but windows and apps stay open."""
+
+    def test_unreal_is_detected_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            games = GameList([], os.path.join(tmp, "g.json"))
+            for name in ("UnrealEditor.exe", "UE4Editor.exe"):
+                self.assertTrue(games.match({"name": name, "exe": rf"C:\Epic\UE\{name}"}), name)
+                self.assertTrue(games.is_heavy({"name": name, "exe": rf"C:\Epic\UE\{name}"}))
+            self.assertFalse(games.is_heavy({"name": "cs2.exe", "exe": r"D:\Steam\cs2.exe"}))
+            off = GameList([], os.path.join(tmp, "g2.json"), heavy=[])
+            self.assertFalse(off.match({"name": "UnrealEditor.exe", "exe": ""}))
+
+    def test_unreal_starts_game_mode_without_closing_or_minimizing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            system = FakeSystem()
+            system.add(70, "WINWORD.EXE", r"C:\Office\WINWORD.EXE")
+            clock = Clock(at(2026, 12, 15, 22))
+            m = ModeManager({"data_dir": tmp, "signal_file": os.path.join(tmp, "sig.json"),
+                             "game": {"apply_delay_seconds": 0, "unload_local_llm": False,
+                                      "close_apps": [{"name": "WINWORD.EXE"}]}},
+                            LOG, system=system, now=clock, monotonic=clock.monotonic)
+            m.tick()
+            self.assertEqual(m.current, "normal")
+            system.add(80, "UnrealEditor.exe", r"C:\Epic\UE_5.4\Engine\Binaries\Win64\UnrealEditor.exe")
+            m.tick()
+            self.assertEqual(m.current, "game")
+            self.assertEqual(system.plan, HIGH)
+            self.assertEqual(system.priorities[80], "high")
+            self.assertEqual(system.closed, [])  # Word stays open
+            self.assertIsNone(system.minimized_except)  # nothing minimized
+            system.kill("UnrealEditor.exe")
+            clock.advance(seconds=20)
+            m.tick()
+            clock.advance(seconds=20)
+            m.tick()
+            self.assertEqual(m.current, "normal")
+            self.assertEqual(system.plan, BALANCED)
+
+
 class WatcherTests(unittest.TestCase):
     def test_detect_grace_and_restart(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -19,11 +19,18 @@ def exe_key(value):
     return ntpath.basename(str(value or "").strip().strip('"')).lower()
 
 
-class GameList:
-    """Games from the config plus games added by command, kept in a JSON file."""
+# Heavy programs that are not games but need the PC just as much: game mode turns on for them too,
+# but other windows stay as they are and no app is closed (you work in them). `modes.game.heavy_apps`.
+HEAVY_APPS = ["UnrealEditor.exe", "UE4Editor.exe"]  # Unreal Engine 5 / 4 editor
 
-    def __init__(self, configured, path):
-        self.configured = [str(g) for g in configured or []]
+
+class GameList:
+    """Games from the config plus games added by command, kept in a JSON file.
+    `heavy` (Unreal Engine by default) also turn game mode on."""
+
+    def __init__(self, configured, path, heavy=None):
+        self.heavy = [str(g) for g in (HEAVY_APPS if heavy is None else heavy or [])]
+        self.configured = [str(g) for g in configured or []] + self.heavy
         self.path = path
         self._mtime = None
         self._added = []
@@ -78,6 +85,11 @@ class GameList:
         in_config = any(g.lower() == game.lower() or exe_key(g) == key for g in self.configured)
         return len(self._added) != before, in_config
 
+    def is_heavy(self, game):
+        """True for a heavy app (e.g. the Unreal editor): keep windows and apps open."""
+        key = exe_key((game or {}).get("exe") or (game or {}).get("name"))
+        return bool(key) and any(exe_key(h) == key or exe_key(h) + ".exe" == key for h in self.heavy)
+
     def match(self, proc):
         """True if the process {name, exe} is one of the games. A full path in the list
         must match the full path; a bare name matches that exe anywhere."""
@@ -131,8 +143,10 @@ class GameWatcher:
 class Optimizer:
     """The PC changes for a game, each one optional in `modes.game` of the config."""
 
-    def __init__(self, settings, system, journal_path, logger, ollama_url=None, models_server_name="models_server.py"):
+    def __init__(self, settings, system, journal_path, logger, ollama_url=None, models_server_name="models_server.py",
+                 is_heavy=None):
         self.s = settings or {}
+        self.is_heavy = is_heavy or (lambda game: False)
         self.system = system
         self.path = journal_path
         self.logger = logger
@@ -319,6 +333,8 @@ class Optimizer:
         return rules
 
     def _close_apps(self, game):
+        if game and self.is_heavy(game):
+            return None  # Unreal Engine and other work apps: Word & co. stay open
         rules = self._app_rules()
         if not rules:
             return None
@@ -348,7 +364,7 @@ class Optimizer:
 
     def _minimize(self, game):
         """Other windows go to the taskbar (browsers, chat, ...): a clear desktop, nothing closed."""
-        if not self.s.get("minimize_other_windows", True) or not game:
+        if not self.s.get("minimize_other_windows", True) or not game or self.is_heavy(game):
             return None
         count = self.system.minimize_windows({game["pid"]})
         return f"minimized:{count}" if count else None

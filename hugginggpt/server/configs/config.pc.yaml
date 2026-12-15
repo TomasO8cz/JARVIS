@@ -211,6 +211,9 @@ modes: # where notifications go (PC / iPhone / later as a summary) and game mode
         - {days: daily, from: "23:00", to: "07:00"}
   game:
     games: [] # exe names or full paths, e.g. ["cs2.exe", "C:\\Games\\Hra\\hra.exe"]; or say "tohle je hra" while it runs
+    # Heavy programs that also turn game mode on (power plan, priority, GPU free), but other windows and apps
+    # stay open because you work in them. Unreal Engine 5 and 4 editor by default; [] = off.
+    heavy_apps: [UnrealEditor.exe, UE4Editor.exe]
     detect: true
     check_seconds: 5
     exit_grace_seconds: 15 # a game that restarts itself does not end game mode

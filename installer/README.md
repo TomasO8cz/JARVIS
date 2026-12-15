@@ -74,6 +74,8 @@ C:\ORION\installer\scripts\stop-orion.ps1 -Ollama     # zastavit (i Ollamu, uvol
 C:\ORION\installer\scripts\update-orion.ps1 -Command uninstall   # odinstalovat (zástupci, autostart, úloha správce, úloha učení; modely volitelně)
 ```
 
+**Odinstalovat ORIONa a nechat jen herní režim s hlídáním výkonu PC** (i pro Unreal Engine): `installer/odinstalace/Odinstalovat ORION.bat`, návod v [installer/odinstalace/NAVOD.md](odinstalace/NAVOD.md).
+
 Aktualizace si nastavení nechá: nové klíče z `config.pc.yaml` doplní, tvoje hodnoty přepíše zpět a starou verzi uloží do `configs/backups/`.
 
 ## Na flashku pro kamarády

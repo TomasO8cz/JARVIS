@@ -78,6 +78,15 @@ async function sendChatMessage() {
 }
 
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+}
+
 const messageListMM = computed(() => {
   var messageListMM: ChatMessage[] = []
   for (var i = 0; i < messageList.value.length; i++) {
@@ -86,7 +95,7 @@ const messageListMM = computed(() => {
       messageListMM.push(message)
       continue
     }
-    var content = message.content
+    var content = escapeHtml(message.content)  // XSS: obsah (i od LLM) se escapuje dřív, než jde do v-html
     var role = message.role
     
     var image_urls = content.match(/(http(s?):|\/)([/|.|\S||\w|:|-])*?\.(?:jpg|jpeg|tiff|gif|png)/g)
@@ -251,12 +260,12 @@ function saveConfig(apiKey: string) {
     alert("Illegal API Key");
     return false;
   }
-  localStorage.setItem("apiKey", apiKey);
+  sessionStorage.setItem("apiKey", apiKey);
   return true;
 }
 
 function loadConfig() {
-  return localStorage.getItem("apiKey") ?? "";
+  return sessionStorage.getItem("apiKey") ?? "";
 }
 
 function scrollToBottom() {

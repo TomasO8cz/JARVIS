@@ -14,7 +14,7 @@ import logging
 import argparse
 import yaml
 from PIL import Image, ImageDraw
-from diffusers.utils import load_image
+from security_utils import safe_load_image as load_image, safe_download, validate_public_url, RateLimiter
 from pydub import AudioSegment
 import threading
 from queue import Queue
@@ -35,7 +35,7 @@ if __name__ != "__main__":
     args.config = "configs/config.gradio.yaml"
     args.mode = "gradio"
 
-config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
+config = yaml.safe_load(open(args.config, "r"))
 
 os.makedirs("logs", exist_ok=True)
 os.makedirs("public/images", exist_ok=True)
@@ -512,7 +512,7 @@ def huggingface_model_inference(model_id, data, task):
         result = {"generated audio": f"/audios/{name}.flac"}
     if task in ["automatic-speech-recognition", "audio-to-audio", "audio-classification"]:
         audio_url = data["audio"]
-        audio_data = requests.get(audio_url, timeout=10).content
+        audio_data = safe_download(audio_url)
         response = inference(data=audio_data, raw_response=True)
         result = response.json()
         if task == "audio-to-audio":
@@ -1018,46 +1018,71 @@ def server():
 
     app = flask.Flask(__name__, static_folder="public", static_url_path="/")
     app.config['DEBUG'] = False
-    CORS(app)
-    
-    @cross_origin()
+    app.config['MAX_CONTENT_LENGTH'] = 1 * 1024 * 1024  # max 1 MB na požadavek
+
+    # CORS jen pro povolené originy (config: cors_origins), nikdy "*"
+    allowed_origins = config.get("cors_origins") or ["http://localhost:9999", "http://127.0.0.1:9999"]
+    CORS(app, origins=allowed_origins)
+
+    # Povolené LLM endpointy: ten z configu + OpenAI (klient si nesmí zvolit libovolnou adresu = SSRF)
+    allowed_endpoints = {e for e in [API_ENDPOINT, f"https://api.openai.com/v1/{api_name}"] if e}
+    limiter = RateLimiter(limit=config.get("rate_limit_per_minute", 20), window=60)
+
+    @app.after_request
+    def security_headers(resp):
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'; media-src 'self'; frame-ancestors 'none'"
+        if request.is_secure or request.headers.get("X-Forwarded-Proto") == "https":
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return resp
+
+    def parse_request():
+        """Ověří vstup. Vrací (messages, api_key, api_type, api_endpoint) nebo (None, odpověď)."""
+        if not limiter.allow(request.remote_addr or "unknown"):
+            return None, (jsonify({"error": "Too many requests"}), 429)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return None, (jsonify({"error": "Invalid JSON body"}), 400)
+        messages = data.get("messages")
+        if (not isinstance(messages, list) or not 0 < len(messages) <= 50
+                or not all(isinstance(m, dict) and m.get("role") in ("user", "assistant", "system")
+                           and isinstance(m.get("content"), str) and len(m["content"]) <= 8000 for m in messages)):
+            return None, (jsonify({"error": "Invalid messages"}), 400)
+        api_key = data.get("api_key", API_KEY)
+        api_endpoint = data.get("api_endpoint", API_ENDPOINT)
+        api_type = data.get("api_type", API_TYPE)
+        if api_key is None or api_type is None or api_endpoint is None:
+            return None, (jsonify({"error": "Please provide api_key, api_type and api_endpoint"}), 400)
+        if api_type not in ("openai", "azure", "local") or not isinstance(api_key, str):
+            return None, (jsonify({"error": "Invalid api_type"}), 400)
+        if api_endpoint not in allowed_endpoints:
+            return None, (jsonify({"error": "api_endpoint is not allowed"}), 400)
+        return (messages, api_key, api_type, api_endpoint), None
+
+    def handle(**kwargs):
+        parsed, err = parse_request()
+        if err:
+            return err
+        messages, api_key, api_type, api_endpoint = parsed
+        try:
+            return jsonify(chat_huggingface(messages, api_key, api_type, api_endpoint, **kwargs))
+        except Exception:
+            logger.exception("request failed")  # detaily jen do logu, ne klientovi
+            return jsonify({"error": "Internal server error"}), 500
+
     @app.route('/tasks', methods=['POST'])
     def tasks():
-        data = request.get_json()
-        messages = data["messages"]
-        api_key = data.get("api_key", API_KEY)
-        api_endpoint = data.get("api_endpoint", API_ENDPOINT)
-        api_type = data.get("api_type", API_TYPE)
-        if api_key is None or api_type is None or api_endpoint is None:
-            return jsonify({"error": "Please provide api_key, api_type and api_endpoint"}) 
-        response = chat_huggingface(messages, api_key, api_type, api_endpoint, return_planning=True)
-        return jsonify(response)
+        return handle(return_planning=True)
 
-    @cross_origin()
     @app.route('/results', methods=['POST'])
     def results():
-        data = request.get_json()
-        messages = data["messages"]
-        api_key = data.get("api_key", API_KEY)
-        api_endpoint = data.get("api_endpoint", API_ENDPOINT)
-        api_type = data.get("api_type", API_TYPE)
-        if api_key is None or api_type is None or api_endpoint is None:
-            return jsonify({"error": "Please provide api_key, api_type and api_endpoint"}) 
-        response = chat_huggingface(messages, api_key, api_type, api_endpoint, return_results=True)
-        return jsonify(response)
+        return handle(return_results=True)
 
-    @cross_origin()
     @app.route('/hugginggpt', methods=['POST'])
     def chat():
-        data = request.get_json()
-        messages = data["messages"]
-        api_key = data.get("api_key", API_KEY)
-        api_endpoint = data.get("api_endpoint", API_ENDPOINT)
-        api_type = data.get("api_type", API_TYPE)
-        if api_key is None or api_type is None or api_endpoint is None:
-            return jsonify({"error": "Please provide api_key, api_type and api_endpoint"}) 
-        response = chat_huggingface(messages, api_key, api_type, api_endpoint)
-        return jsonify(response)
+        return handle()
     print("server running...")
     waitress.serve(app, host=host, port=port)
 

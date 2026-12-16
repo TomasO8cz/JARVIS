@@ -145766,7 +145766,7 @@
                         "name": "key",
                         "type": "STRING",
                         "description": "",
-                        "default": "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"
+                        "default": ""
                     }
                 ],
                 "Example": {
@@ -145774,7 +145774,7 @@
                     "Parameters": {
                         "repo": "gina305/switch-code",
                         "path": "/",
-                        "key": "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"
+                        "key": ""
                     }
                 }
             }

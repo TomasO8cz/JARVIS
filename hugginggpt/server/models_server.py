@@ -5,7 +5,7 @@ import uuid
 import numpy as np
 from transformers import pipeline
 from diffusers import DiffusionPipeline, StableDiffusionControlNetPipeline, ControlNetModel, UniPCMultistepScheduler
-from diffusers.utils import load_image
+from security_utils import safe_load_image as load_image
 from diffusers import DiffusionPipeline, DPMSolverMultistepScheduler
 from diffusers.utils import export_to_video
 from transformers import SpeechT5Processor, SpeechT5ForTextToSpeech, SpeechT5HifiGan, SpeechT5ForSpeechToSpeech
@@ -16,7 +16,6 @@ from PIL import Image
 import flask
 from flask import request, jsonify
 import waitress
-from flask_cors import CORS
 import io
 from torchvision import transforms
 import torch
@@ -38,6 +37,7 @@ import soundfile as sf
 from asteroid.models import BaseModel
 import traceback
 import os
+import subprocess
 import yaml
 
 warnings.filterwarnings("ignore")
@@ -54,7 +54,7 @@ formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(messag
 handler.setFormatter(formatter)
 logger.addHandler(handler)
 
-config = yaml.load(open(args.config, "r"), Loader=yaml.FullLoader)
+config = yaml.safe_load(open(args.config, "r"))
 
 # host = config["local_inference_endpoint"]["host"]
 port = config["local_inference_endpoint"]["port"]
@@ -68,8 +68,7 @@ if config["proxy"]:
         "https": config["proxy"],
     }
 
-app = flask.Flask(__name__)
-CORS(app)
+app = flask.Flask(__name__)  # interní služba, bez CORS: volá ji jen awesome_chat.py
 
 start = time.time()
 
@@ -363,6 +362,8 @@ def status(model_id):
 
 @app.route('/models/<path:model_id>', methods=['POST'])
 def models(model_id):
+    if model_id not in pipes:
+        return jsonify({"error": {"message": "Unknown model"}}), 404
     while "using" in pipes[model_id] and pipes[model_id]["using"]:
         print(f"[ inference {model_id} ] waiting")
         time.sleep(0.1)
@@ -390,7 +391,8 @@ def models(model_id):
             video_frames = pipe(prompt, num_inference_steps=50, num_frames=40).frames
             video_path = export_to_video(video_frames)
             file_name = str(uuid.uuid4())[:4]
-            os.system(f"LD_LIBRARY_PATH=/usr/local/lib /usr/local/bin/ffmpeg -i {video_path} -vcodec libx264 public/videos/{file_name}.mp4")
+            subprocess.run(["/usr/local/bin/ffmpeg", "-i", str(video_path), "-vcodec", "libx264", f"public/videos/{file_name}.mp4"],
+                           env={**os.environ, "LD_LIBRARY_PATH": "/usr/local/lib"}, check=True)
             result = {"path": f"/videos/{file_name}.mp4"}
 
         # controlnet
@@ -632,4 +634,4 @@ if __name__ == '__main__':
     if not os.path.exists("public/videos"):
         os.makedirs("public/videos")
         
-    waitress.serve(app, host="0.0.0.0", port=port)
+    waitress.serve(app, host=config["local_inference_endpoint"].get("bind_host", "127.0.0.1"), port=port)

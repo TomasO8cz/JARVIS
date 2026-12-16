@@ -6,8 +6,8 @@ pydub==0.25.1
 espnet==202301
 espnet_model_zoo==0.1.7
 flask==2.2.3
-flask_cors==3.0.10
-waitress==2.1.2
+flask_cors==6.0.0
+waitress==3.0.2
 datasets==2.11.0
 asteroid==0.6.0
 speechbrain==0.5.14

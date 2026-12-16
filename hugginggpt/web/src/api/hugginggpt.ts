@@ -23,6 +23,10 @@ export async function hugginggpt(messageList: CleanChatMessage[]) {
       data: response.data.message,
     };
   } catch (error: any) {
+    // served by hugginggpt/remote: the sign-in expired, so go back to the password page
+    if (import.meta.env.VITE_PHONE && error?.response?.status === 401) {
+      window.location.href = "login";
+    }
     return {
       status: "error",
       message: error.message

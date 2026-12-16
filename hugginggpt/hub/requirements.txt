@@ -1,0 +1,5 @@
+# Jarvis Hub (hugginggpt/hub): settings app. Small on purpose; no Node or Flask needed.
+ruamel.yaml>=0.18  # writes the config and keeps its comments
+pyyaml>=6.0  # checks that Jarvis (PyYAML) reads values the same way
+psutil>=5.9  # CPU, RAM and drives on the dashboard
+pywebview>=5.0; sys_platform == "win32"  # the Hub's own window (Edge WebView2); without it Edge opens in app mode

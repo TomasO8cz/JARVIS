@@ -1,3 +1,11 @@
+# ORION
+
+**Operational Reasoning and Intelligent Orchestration Network** – *the intelligence behind everything.*
+
+ORION is a personal assistant for your PC, built on this repository's JARVIS/HuggingGPT. It talks with you in Czech or English and is the main brain that plans every request and hands the work to a local LLM, Claude, ChatGPT and the expert models: local first, online when needed, with or without subscriptions. Setup and documentation: [hugginggpt/README.md](hugginggpt/README.md).
+
+---
+
 # JARVIS
 
 

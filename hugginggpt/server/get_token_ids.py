@@ -34,20 +34,37 @@ max_length = {
     "ada": 2049
 }
 
+# Fallbacks for models that are not OpenAI models (e.g. local models served by
+# Ollama, llama.cpp or vLLM). Their real tokenizer is unknown here, so we use
+# cl100k_base as an approximation for counting tokens.
+DEFAULT_ENCODING = tiktoken.get_encoding("cl100k_base")
+DEFAULT_MAX_CONTEXT_LENGTH = 4096
+
+def is_openai_model(model_name):
+    return model_name in encodings
+
+def get_encoding(model_name):
+    return encodings.get(model_name, DEFAULT_ENCODING)
+
+def set_default_max_context_length(length):
+    global DEFAULT_MAX_CONTEXT_LENGTH
+    if length:
+        DEFAULT_MAX_CONTEXT_LENGTH = int(length)
+
 def count_tokens(model_name, text):
-    return len(encodings[model_name].encode(text))
+    return len(get_encoding(model_name).encode(text))
 
 def get_max_context_length(model_name):
-    return max_length[model_name]
+    return max_length.get(model_name, DEFAULT_MAX_CONTEXT_LENGTH)
 
 def get_token_ids_for_task_parsing(model_name):
     text = '''{"task": "text-classification",  "token-classification", "text2text-generation", "summarization", "translation",  "question-answering", "conversational", "text-generation", "sentence-similarity", "tabular-classification", "object-detection", "image-classification", "image-to-image", "image-to-text", "text-to-image", "visual-question-answering", "document-question-answering", "image-segmentation", "text-to-speech", "text-to-video", "automatic-speech-recognition", "audio-to-audio", "audio-classification", "canny-control", "hed-control", "mlsd-control", "normal-control", "openpose-control", "canny-text-to-image", "depth-text-to-image", "hed-text-to-image", "mlsd-text-to-image", "normal-text-to-image", "openpose-text-to-image", "seg-text-to-image", "args", "text", "path", "dep", "id", "<GENERATED>-"}'''
-    res = encodings[model_name].encode(text)
+    res = get_encoding(model_name).encode(text)
     res = list(set(res))
     return res
 
 def get_token_ids_for_choose_model(model_name):
     text = '''{"id": "reason"}'''
-    res = encodings[model_name].encode(text)
+    res = get_encoding(model_name).encode(text)
     res = list(set(res))
     return res

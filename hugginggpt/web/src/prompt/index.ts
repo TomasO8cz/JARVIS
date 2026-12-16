@@ -1,9 +1,10 @@
 import type {Collection, ChatMessage } from "@/types";
+import { TEXTS } from "@/config";
 
 const ChatGPTTerminalMessage:ChatMessage[] = [
   {
     role: "assistant",
-    content: "Hi there! I am OpenAI ChatGPT, an AI assistant for you. How can I help you? ",
+    content: TEXTS.chatGreeting,
     type: "text",
     first: true
   },
@@ -24,7 +25,7 @@ const ChatGPTTerminalMessage:ChatMessage[] = [
 const ChatGPTPolishMessage:ChatMessage[] = [
     {
       role: "assistant",
-      content: "Hi there! I am OpenAI ChatGPT, an AI assistant for you. How can I help you? ",
+      content: TEXTS.chatGreeting,
       type: "text",
       first: true
     },
@@ -45,7 +46,7 @@ const ChatGPTPolishMessage:ChatMessage[] = [
 const ChatGPTTranslationMessage:ChatMessage[] = [
   {
     role: "assistant",
-    content: "Hi there! I am OpenAI ChatGPT, an AI assistant for you. How can I help you? ",
+    content: TEXTS.chatGreeting,
     type: "text",
     first: true
   },
@@ -67,7 +68,7 @@ const ChatGPTTranslationMessage:ChatMessage[] = [
 const defaultChatGPTMessage:ChatMessage[] = [
   {
     role: "assistant",
-    content: "Hi there! I am OpenAI ChatGPT, an AI assistant for you. How can I help you? ",
+    content: TEXTS.chatGreeting,
     type: "text",
     first: true
   }
@@ -76,7 +77,7 @@ const defaultChatGPTMessage:ChatMessage[] = [
 const defaultHuggingGPTMessage:ChatMessage[] = [
   {
     role: "assistant",
-    content: "Hi there, I am HuggingGPT empowered by Huggingface family! Yes, I can provide thousands of models for dozens of tasks. For more fun and creativity, I have invited Diffusers family to join our team. Feel free to experience it!",
+    content: TEXTS.greeting,
     type: "text",
     first: true
   }

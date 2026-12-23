@@ -1,4 +1,19 @@
-# Odinstalace ORIONa: zůstane jen herní režim
+# Úplné odstranění ORIONa (včetně herního režimu)
+
+Dvojklik na **`Odinstalovat ORION uplne.bat`** (vedle něj musí ležet `odinstalovat-orion-uplne.ps1`). Zip se nepotřebuje.
+
+- Funguje na celý ORION i na to, co zbylo po dřívější odinstalaci (složka `Herni rezim`, zástupce *ORION herní režim* v Po spuštění, *ORION stav PC* na ploše, běžící `orion_herni_rezim.py`).
+- Nanečisto (jen vypíše): `"Odinstalovat ORION uplne.bat" -Nanecisto`.
+- Před smazáním vypíše procesy, úlohy, zástupce, obsah složky s velikostmi a **dokumenty a návody**, které ve složce najde. Napiš **ANO**; pak se zeptá, jestli je zkopírovat na plochu do `ORION-dokumenty` (výchozí ano), a jestli odinstalovat Ollamu.
+- Herní režim nejdřív zastaví jeho vlastním `--stop`, takže vrátí plán napájení a priority.
+- **Budík zůstává:** úloha *Budik Spotify* a složka `T:\ORION local ai\Budik` (log budíku) se nemažou, i když leží ve složce ORIONa. Složka ORIONa tak zůstane jen s `Budik`.
+- Nemaže repozitář na GitHubu ani soubory projektu. Programy Git, uv, Node.js, FFmpeg, Claude Code, Codex a Tailscale zůstanou.
+- Záznam: soubor `odinstalace-orion-log.txt` na ploše.
+
+---
+
+# (Starší varianta) Odinstalace ORIONa: zůstane jen herní režim
+
 
 Tímhle ORIONa vypneš a smažeš. Zůstane z něj jen **herní režim s hlídáním výkonu PC**. Je to pořád ORIONův kód a tvoje nastavení, jen bez AI, chatu, Hubu, iPhonu a modelů.
 
